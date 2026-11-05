@@ -11,10 +11,12 @@ import {
 } from "@/components/ui/icons";
 import {
   getParamChartConfig,
+  getParamChartExpiries,
   getParamChartMonth,
   patchParamChartConfig,
   type ParamChartAdminConfig,
   type ParamChartDay,
+  type ParamChartExpiryChoice,
   type ParamChartMetricValue,
   type ParamChartMonthSnapshot,
   type ParamChartSharedMetric,
@@ -49,6 +51,8 @@ import {
   isSessionOpenBar,
 } from "./paramChartSession";
 import { mergeMonthStreamPatch } from "./paramChartStreamPatch";
+import { ParamChartLiveStrip } from "./paramChartLiveStrip";
+import { ParamChartExpiryPicker } from "./ParamChartExpiryPicker";
 import {
   clampView,
   ensureIndexVisible,
@@ -1660,6 +1664,11 @@ export function ParamChartPanel({
   const [sharedMetrics, setSharedMetrics] = useState<ParamChartSharedMetric[]>(
     [],
   );
+  const [liveStripMetrics, setLiveStripMetrics] = useState<
+    ParamChartSharedMetric[]
+  >([]);
+  const [expiries, setExpiries] = useState<ParamChartExpiryChoice[]>([]);
+  const [expiriesLoading, setExpiriesLoading] = useState(false);
   const [month, setMonth] = useState<ParamChartMonthSnapshot | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [paramSearch, setParamSearch] = useState("");
@@ -1732,6 +1741,9 @@ export function ParamChartPanel({
       setDraftEntryPe(String(snap.config.entry_pe_premium ?? ""));
     }
     if (snap.shared_metrics) setSharedMetrics(snap.shared_metrics);
+    if (snap.live_strip_metrics?.length) {
+      setLiveStripMetrics(snap.live_strip_metrics);
+    }
     setSelectedDate((prev) => {
       if (prev && snap.days?.some((d) => d.date === prev)) return prev;
       const today = snap.days?.find((d) => d.is_today)?.date;
@@ -1798,6 +1810,21 @@ export function ParamChartPanel({
     [active, config, getAccessToken, instrument, isLoaded, isSignedIn],
   );
 
+  const loadExpiries = useCallback(
+    async (token: string, underlying?: string | null) => {
+      setExpiriesLoading(true);
+      try {
+        const res = await getParamChartExpiries(token, underlying);
+        if (res.ok) setExpiries(res.expiries || []);
+      } catch {
+        setExpiries([]);
+      } finally {
+        setExpiriesLoading(false);
+      }
+    },
+    [],
+  );
+
   const refresh = useCallback(
     async (opts?: { force?: boolean }) => {
       if (!isLoaded || !isSignedIn || !active) return;
@@ -1806,13 +1833,18 @@ export function ParamChartPanel({
       setBuildNotice(null);
       try {
         const token = await getAccessToken();
+        const underlyingScope = instrument?.trim() || null;
         const [cfg, snap] = await Promise.all([
           getParamChartConfig(token),
           loadMonthUntilReady(token, {
             refresh: Boolean(opts?.force),
-            underlying: instrument?.trim() || null,
+            underlying: underlyingScope,
           }),
         ]);
+        void loadExpiries(
+          token,
+          underlyingScope || cfg.config?.underlying_symbol || null,
+        );
         // A pinned window is served a scoped config by `month_state`; writing
         // the tenant desk config over it would name the wrong instrument.
         if (cfg.ok && !pinned) {
@@ -1824,6 +1856,11 @@ export function ParamChartPanel({
           setDraftEntryPe(String(cfg.config.entry_pe_premium ?? ""));
           setPresets(cfg.presets || []);
           setSharedMetrics(cfg.shared_metrics || []);
+          setLiveStripMetrics(
+            cfg.live_strip_metrics?.length ?
+              cfg.live_strip_metrics
+            : cfg.shared_metrics || [],
+          );
         } else if (cfg.error) {
           setError(cfg.error);
         }
@@ -1853,6 +1890,7 @@ export function ParamChartPanel({
       isLoaded,
       isSignedIn,
       loadMonthUntilReady,
+      loadExpiries,
       pinned,
     ],
   );
@@ -1884,6 +1922,14 @@ export function ParamChartPanel({
         setDraftEntryPe(String(res.config.entry_pe_premium ?? ""));
         setPresets(res.presets || []);
         setSharedMetrics(res.shared_metrics || []);
+        setLiveStripMetrics(
+          res.live_strip_metrics?.length ?
+            res.live_strip_metrics
+          : res.shared_metrics || [],
+        );
+        if (Object.keys(patch).length === 1 && patch.live_expiry_code) {
+          return;
+        }
         // Unblock controls before the (possibly year-long) month rebuild.
         setSaving(false);
         setLoading(true);
@@ -1906,7 +1952,7 @@ export function ParamChartPanel({
         setSaving(false);
       }
     },
-    [applySnapshot, getAccessToken, loadMonthUntilReady],
+    [applySnapshot, getAccessToken, loadExpiries, loadMonthUntilReady],
   );
 
   // The workspace's instrument is request-scoped: it rides on ?underlying= for
@@ -2146,25 +2192,39 @@ export function ParamChartPanel({
         </select>
 
         <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
-        <label className="flex items-center gap-1 text-xs text-slate-muted">
-          Strike
-          <input
-            type="number"
-            className="w-24 rounded border border-line bg-raised px-2 py-1 font-mono text-sm"
+        <div className="flex items-center gap-1 text-xs text-slate-muted">
+          <label className="flex items-center gap-1">
+            Strike
+            <input
+              type="number"
+              className="w-24 rounded border border-line bg-raised px-2 py-1 font-mono text-sm"
+              disabled={!config || saving || pinned}
+              title={
+                pinned
+                  ? "Set on the desk chart — a pinned window resolves this from live spot"
+                  : "Leave empty or use ATM for live at-the-money strike"
+              }
+              value={draftStrike}
+              onChange={(e) => setDraftStrike(e.target.value)}
+              onBlur={() => commitNumeric("strike", draftStrike)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="rounded border border-line bg-raised px-2 py-1 font-mono text-xs text-slate hover:bg-surface disabled:opacity-50"
             disabled={!config || saving || pinned}
-            title={
-              pinned
-                ? "Set on the desk chart — a pinned window resolves this from live spot"
-                : undefined
-            }
-            value={draftStrike}
-            onChange={(e) => setDraftStrike(e.target.value)}
-            onBlur={() => commitNumeric("strike", draftStrike)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            title="Set strike to at-the-money from live spot"
+            onClick={() => {
+              setDraftStrike("");
+              void patchConfig({ strike: null });
             }}
-          />
-        </label>
+          >
+            ATM
+          </button>
+        </div>
 
         <label className="flex items-center gap-1 text-xs text-slate-muted">
           Entry CE
@@ -2277,6 +2337,23 @@ export function ParamChartPanel({
             </option>
           ))}
         </select>
+
+        <span aria-hidden className="h-5 w-px shrink-0 bg-line" />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-muted">
+            Live expiry
+          </span>
+          <ParamChartExpiryPicker
+            expiries={expiries}
+            selected={
+              config?.live_expiry_code?.trim() ||
+              expiries[0]?.code ||
+              ""
+            }
+            loading={expiriesLoading || saving}
+            onSelect={(code) => void patchConfig({ live_expiry_code: code })}
+          />
+        </div>
 
         <div className="ml-auto flex items-center gap-2">
           {config?.strike != null ? (
@@ -2540,6 +2617,12 @@ export function ParamChartPanel({
                 </p>
               );
             })()}
+            <ParamChartLiveStrip
+              metrics={month?.live_metrics}
+              defs={liveStripMetrics}
+              fetchedAt={month?.fetched_at}
+              streamIntervalMs={month?.stream_interval_ms ?? 1000}
+            />
           </div>
         </div>
       </div>

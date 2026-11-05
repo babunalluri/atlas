@@ -48,6 +48,7 @@ export function instrumentToolPath(
   const name = tool.trim().toLowerCase();
   if (name === "signal") return `/t/${slug}/signal/${seg}`;
   if (name === "chart") return `/t/${slug}/chart/${seg}`;
+  if (name === "sheet") return `/t/${slug}/sheet`;
   const toolQuery =
     name === "chain" || name === "bots" || name === "automation"
       ? name === "bots" || name === "automation"

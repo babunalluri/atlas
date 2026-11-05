@@ -29,9 +29,10 @@ from app.domains.param_chart import (
     heal_option_symbols_for_month,
     param_chart_watch_symbols,
     refresh_overlay_from_cache,
+    _is_intraday_interval,
 )
+from app.domains.param_chart_constants import PARAM_CHART_STREAM_INTERVAL_MS
 from app.domains.signal_engine_constants import (
-    STREAM_INTERVAL_MS,
     TICKER_IDLE_POLL_SECONDS,
     TIER_A_REST_GAP_FILL_MS,
 )
@@ -75,6 +76,96 @@ def _kite_sync_due(tenant_id: str, symbols: tuple[str, ...]) -> bool:
 def reset_param_chart_worker_gates_for_tests() -> None:
     _REST_GAP_MS.clear()
     _KITE_SYNC_AT.clear()
+
+
+async def refresh_pe_leg_adx_for_watch(
+    tenant_id: str, underlying: str | None = None
+) -> None:
+    """Background: PE 1m ADX for Kite option-chart parity (~30s gate)."""
+    import uuid
+
+    from app.db.models import Role
+    from app.db.session import SessionFactory, apply_tenant_guc
+    from app.tenancy.context import TenantContext
+
+    cfg = await config_from_setup_cache(tenant_id)
+    if cfg is None:
+        return
+    if underlying and underlying.strip():
+        from app.domains.param_chart import config_for_underlying
+
+        cfg = config_for_underlying(cfg, underlying)
+    y, m = cfg.resolved_year_month()
+    cfg = heal_option_symbols_for_month(cfg, year=y, month=m)
+    try:
+        tid = uuid.UUID(tenant_id)
+    except ValueError:
+        return
+    context = TenantContext(
+        tenant_id=tid,
+        user_id="param-chart-pe-adx",
+        role=Role.tenant_admin,
+        auth_org_id="param-chart-pe-adx",
+        principal_type="scheduler",
+    )
+    try:
+        async with SessionFactory() as session:
+            async with session.begin():
+                await apply_tenant_guc(session, tid)
+                service = ParamChartService(session, context)
+                await service.refresh_pe_leg_adx_if_due(cfg)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "param_chart_pe_adx_failed",
+            tenant_id=tenant_id,
+            underlying=underlying or "-",
+            error=str(exc)[:200],
+        )
+
+
+async def refresh_intraday_tail_for_watch(
+    tenant_id: str, underlying: str | None = None
+) -> None:
+    """Background: extend today's intraday bars from Kite (~1/min gate)."""
+    import uuid
+
+    from app.db.models import Role
+    from app.db.session import SessionFactory, apply_tenant_guc
+    from app.tenancy.context import TenantContext
+
+    cfg = await config_from_setup_cache(tenant_id)
+    if cfg is None or not _is_intraday_interval(cfg.interval):
+        return
+    if underlying and underlying.strip():
+        from app.domains.param_chart import config_for_underlying
+
+        cfg = config_for_underlying(cfg, underlying)
+    y, m = cfg.resolved_year_month()
+    cfg = heal_option_symbols_for_month(cfg, year=y, month=m)
+    try:
+        tid = uuid.UUID(tenant_id)
+    except ValueError:
+        return
+    context = TenantContext(
+        tenant_id=tid,
+        user_id="param-chart-tail",
+        role=Role.tenant_admin,
+        auth_org_id="param-chart-tail",
+        principal_type="scheduler",
+    )
+    try:
+        async with SessionFactory() as session:
+            async with session.begin():
+                await apply_tenant_guc(session, tid)
+                service = ParamChartService(session, context)
+                await service.refresh_intraday_tail_if_due(cfg)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "param_chart_intraday_tail_failed",
+            tenant_id=tenant_id,
+            underlying=underlying or "-",
+            error=str(exc)[:200],
+        )
 
 
 async def refresh_param_chart_overlay(
@@ -278,7 +369,7 @@ async def _clear_param_chart_source(tenant_id: str) -> None:
 
 
 class ParamChartWorker:
-    """Ticks watched Param Chart desks: overlay at ~8 Hz, kite sync ~2 s."""
+    """Ticks watched Param Chart desks: overlay at 1 Hz, kite sync ~2 s."""
 
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
@@ -307,7 +398,7 @@ class ParamChartWorker:
             self._task = None
 
     async def _loop(self) -> None:
-        active_interval = STREAM_INTERVAL_MS / 1000
+        active_interval = PARAM_CHART_STREAM_INTERVAL_MS / 1000
         while not self._stop.is_set():
             try:
                 has_watchers = await self.tick()
@@ -366,8 +457,20 @@ class ParamChartWorker:
             asyncio.create_task(refresh_param_chart_overlay(tenant_key, underlying))
             for tenant_key, underlying in watched_pairs
         ]
+        tail_tasks = [
+            asyncio.create_task(refresh_intraday_tail_for_watch(tenant_key, underlying))
+            for tenant_key, underlying in watched_pairs
+        ]
+        pe_adx_tasks = [
+            asyncio.create_task(refresh_pe_leg_adx_for_watch(tenant_key, underlying))
+            for tenant_key, underlying in watched_pairs
+        ]
         if overlay_tasks:
             await asyncio.gather(*overlay_tasks, return_exceptions=True)
+        if tail_tasks:
+            await asyncio.gather(*tail_tasks, return_exceptions=True)
+        if pe_adx_tasks:
+            await asyncio.gather(*pe_adx_tasks, return_exceptions=True)
 
         if not get_settings().kite_ticker_enabled:
             return True

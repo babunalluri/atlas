@@ -15,23 +15,45 @@ from app.core.logging import get_logger
 from app.domains import param_chart_cache as pc_cache
 from app.domains import param_chart_metrics_store as metrics_store
 from app.domains import signal_engine_cache as signal_cache
-from app.domains.options_lab import suggest_fut_symbol
+from app.domains.param_chart_expiry import (
+    expiry_code_from_fut,
+    fut_symbol_for_expiry_code,
+    list_expiries_from_rows,
+    option_symbols_for_expiry,
+    pick_default_live_expiry,
+    fallback_monthly_expiries,
+)
 from app.domains.param_chart_constants import (
     DEFAULT_PARAM_CHART_CONFIG,
     PARAM_CHART_INTERVALS,
     PARAM_CHART_SETTINGS_KEY,
+    PARAM_CHART_STREAM_INTERVAL_MS,
+    PARAM_CHART_LIVE_STRIP_FEED_KEYS,
+    INTRADAY_INTERVALS,
+    INTRADAY_TAIL_REFRESH_MS,
+    PARAM_CHART_PE_ADX_REFRESH_MS,
     merge_desk_instrument_into_chart,
     project_metrics_from_signal_rows,
     shared_categories,
     shared_metric_defs,
+    live_strip_metric_defs,
+)
+from app.domains.options_lab import suggest_fut_symbol
+from app.domains.signal_engine_chain import (
+    build_chain_symbols,
+    chain_metrics_from_quotes,
 )
 from app.domains.signal_engine import (
     UNDERLYING_PRESETS,
     SignalEngineService,
+    _compute_adx,
+    _estimate_pcr,
     _extract_candle_rows,
     _find_quote_row,
+    _merge_option_iv,
+    _parse_historical_candles,
 )
-from app.domains.signal_engine_constants import STREAM_INTERVAL_MS
+from app.domains.signal_matrix import row_metric_id
 
 logger = get_logger(__name__)
 IST = ZoneInfo("Asia/Kolkata")
@@ -83,6 +105,10 @@ def _tenant_key(context: Any) -> str:
 
 def _ist_today() -> date:
     return datetime.now(IST).date()
+
+
+def _ist_now() -> datetime:
+    return datetime.now(IST)
 
 
 def _pick_float(row: dict[str, Any] | None, *keys: str) -> float | None:
@@ -228,6 +254,154 @@ def _today_bar_indices(days: list[Any], today_s: str) -> list[int]:
         for i, d in enumerate(days)
         if isinstance(d, dict) and str(d.get("date") or "").startswith(today_s)
     ]
+
+
+def _is_intraday_interval(interval: str | None) -> bool:
+    return _normalize_interval(interval or "1D") in INTRADAY_INTERVALS
+
+
+def _intraday_bar_key(interval: str, when: datetime) -> str:
+    """Bucket key aligned with ``_candle_ohlc_by_bucket(..., grain='raw')``."""
+    iv = _normalize_interval(interval)
+    if iv == "1H":
+        return when.strftime("%Y-%m-%dT%H:00")
+    if iv == "5m":
+        floored = when.replace(minute=(when.minute // 5) * 5, second=0, microsecond=0)
+        return floored.strftime("%Y-%m-%dT%H:%M")
+    if iv == "15m":
+        floored = when.replace(minute=(when.minute // 15) * 15, second=0, microsecond=0)
+        return floored.strftime("%Y-%m-%dT%H:%M")
+    return when.strftime("%Y-%m-%dT%H:%M")
+
+
+def _nse_session_open_now(now: datetime | None = None) -> bool:
+    now = now or _ist_now()
+    if now.weekday() >= 5:
+        return False
+    hm = (now.hour, now.minute)
+    return (9, 15) <= hm <= (15, 30)
+
+
+def _intraday_last_bar_key(pack: dict[str, Any]) -> str | None:
+    days = pack.get("days") if isinstance(pack.get("days"), list) else []
+    today_s = _ist_today().isoformat()
+    idxs = _today_bar_indices(days, today_s)
+    if not idxs:
+        return None
+    last = days[idxs[-1]]
+    if not isinstance(last, dict):
+        return None
+    key = str(last.get("date") or "").strip()
+    return key or None
+
+
+def _merge_intraday_spot_bars(
+    cfg: ParamChartConfig,
+    days: list[dict[str, Any]],
+    spot_by_key: dict[str, dict[str, float]],
+    *,
+    ce_closes: dict[str, float] | None = None,
+    pe_closes: dict[str, float] | None = None,
+) -> list[dict[str, Any]]:
+    """Replace today's intraday spot bars from a Kite tail fetch."""
+    if not spot_by_key:
+        return days
+    today_s = _ist_today().isoformat()
+    hist = [d for d in days if not str(d.get("date") or "").startswith(today_s)]
+    entry_total = cfg.entry_total()
+    ce_closes = ce_closes or {}
+    pe_closes = pe_closes or {}
+    tail: list[dict[str, Any]] = []
+    for i, (key, ohlc) in enumerate(sorted(spot_by_key.items()), start=1):
+        if not str(key).startswith(today_s):
+            continue
+        label_date = key[:10] if len(key) >= 10 else key
+        try:
+            d0 = date.fromisoformat(label_date)
+            weekday = d0.strftime("%a")
+        except ValueError:
+            weekday = ""
+        row: dict[str, Any] = {
+            "date": key,
+            "day_index": len(hist) + i,
+            "weekday": weekday,
+            "open": ohlc.get("open"),
+            "high": ohlc.get("high"),
+            "low": ohlc.get("low"),
+            "close": ohlc.get("close"),
+            "volume": ohlc.get("volume"),
+            "chg": None,
+            "ce": ce_closes.get(label_date),
+            "pe": pe_closes.get(label_date),
+            "total": None,
+            "pct_vs_entry": None,
+            "metrics": {},
+            "is_today": True,
+        }
+        ce = row.get("ce")
+        pe = row.get("pe")
+        if ce is not None and pe is not None and entry_total:
+            row = _apply_premiums(row, ce=float(ce), pe=float(pe), entry_total=entry_total)
+        tail.append(row)
+    return [*hist, *tail]
+
+
+def _apply_intraday_live_minute(
+    cfg: ParamChartConfig,
+    days: list[Any],
+    *,
+    spot_close: float | None,
+) -> list[Any]:
+    """Append/update the current intraday bucket from live LTP between Kite tail pulls."""
+    if spot_close is None:
+        return days
+    now = _ist_now()
+    if not _nse_session_open_now(now):
+        return days
+    today_s = _ist_today().isoformat()
+    bar_key = _intraday_bar_key(cfg.interval, now)
+    out = list(days)
+    today_idxs = _today_bar_indices(out, today_s)
+    if today_idxs:
+        last_key = str(out[today_idxs[-1]].get("date") or "")
+        if last_key > bar_key:
+            return out
+        if last_key == bar_key:
+            row = dict(out[today_idxs[-1]])
+            ltp = float(spot_close)
+            row["close"] = ltp
+            row["high"] = max(float(row.get("high") or ltp), ltp)
+            row["low"] = min(float(row.get("low") or ltp), ltp)
+            row["is_today"] = True
+            out[today_idxs[-1]] = row
+            return out
+    # New bucket — append (gaps until next tail refresh are ok).
+    try:
+        d0 = _ist_today()
+        weekday = d0.strftime("%a")
+    except ValueError:
+        weekday = ""
+    ltp = float(spot_close)
+    out.append(
+        {
+            "date": bar_key,
+            "day_index": len(out) + 1,
+            "weekday": weekday,
+            "open": ltp,
+            "high": ltp,
+            "low": ltp,
+            "close": ltp,
+            "volume": None,
+            "chg": None,
+            "ce": None,
+            "pe": None,
+            "total": None,
+            "pct_vs_entry": None,
+            "metrics": {},
+            "is_today": True,
+        }
+    )
+    return out
 
 
 def _candle_ohlc_by_day(hist: Any) -> dict[str, dict[str, float]]:
@@ -519,6 +693,7 @@ class ParamChartConfig:
     entry_pe_premium: float = 900.0
     ce_symbol: str = ""
     pe_symbol: str = ""
+    live_expiry_code: str = ""
     year: int | None = None
     month: int | None = None
     interval: str = "1D"
@@ -548,6 +723,7 @@ class ParamChartConfig:
             entry_pe_premium=_parse_float(data.get("entry_pe_premium"), 900.0),
             ce_symbol=str(data.get("ce_symbol") or ""),
             pe_symbol=str(data.get("pe_symbol") or ""),
+            live_expiry_code=str(data.get("live_expiry_code") or ""),
             year=year_i,
             month=month_i,
             interval=_normalize_interval(data.get("interval")),
@@ -565,6 +741,7 @@ class ParamChartConfig:
             "entry_pe_premium": self.entry_pe_premium,
             "ce_symbol": self.ce_symbol,
             "pe_symbol": self.pe_symbol,
+            "live_expiry_code": self.live_expiry_code,
             "year": self.year or today.year,
             "month": self.month or today.month,
             "interval": _normalize_interval(self.interval),
@@ -640,22 +817,295 @@ async def _book_quotes(tenant_id: str, symbols: list[str]) -> dict[str, Any]:
     return soft or {}
 
 
+def cfg_for_live_overlay(cfg: ParamChartConfig) -> ParamChartConfig:
+    """Today's live CE/PE/FUT — uses ``live_expiry_code``, not the hist month roll."""
+    strike = int(cfg.strike or 0)
+    if strike <= 0:
+        return cfg
+    code = (cfg.live_expiry_code or "").strip().upper()
+    if not code:
+        code = expiry_code_from_fut(cfg.fut_symbol or suggest_fut_symbol(cfg.underlying_symbol)) or ""
+    if not code:
+        y, m = cfg.resolved_year_month()
+        healed = heal_option_symbols_for_month(cfg, year=y, month=m)
+        return healed
+    ce, pe = option_symbols_for_expiry(cfg.underlying_symbol, strike, code)
+    fut = fut_symbol_for_expiry_code(cfg.underlying_symbol, code) or cfg.fut_symbol
+    if not fut:
+        fut = suggest_fut_symbol(cfg.underlying_symbol) or cfg.fut_symbol
+    return replace(cfg, ce_symbol=ce, pe_symbol=pe, fut_symbol=fut, live_expiry_code=code)
+
+
+async def cfg_for_pe_adx(tenant_id: str, cfg: ParamChartConfig) -> ParamChartConfig:
+    """ATM PE symbols for live ADX — Kite option charts default to spot ATM."""
+    symbol = (cfg.underlying_symbol or "").strip()
+    base = cfg_for_live_overlay(cfg)
+    if not symbol:
+        return base
+    quotes = await _book_quotes(tenant_id, [symbol])
+    row = _find_quote_row(quotes, symbol)
+    spot = _pick_float(row, "last_price", "ltp", "last")
+    if spot is None or spot <= 0:
+        return base
+    step = max(1, int(cfg.strike_step or 50))
+    atm = int(round(float(spot) / step) * step)
+    if int(cfg.strike or 0) == atm:
+        return base
+    return cfg_for_live_overlay(replace(cfg, strike=atm))
+
+
+def _touch_ohlc_with_live_ltp(
+    highs: list[float],
+    lows: list[float],
+    closes: list[float],
+    ltp: float,
+) -> tuple[list[float], list[float], list[float]]:
+    """Merge ticker LTP into the last minute bar (Kite forming-candle parity)."""
+    if not closes or ltp <= 0:
+        return highs, lows, closes
+    out_h, out_l, out_c = list(highs), list(lows), list(closes)
+    out_c[-1] = ltp
+    out_h[-1] = max(out_h[-1], ltp)
+    out_l[-1] = min(out_l[-1], ltp)
+    return out_h, out_l, out_c
+
+
+async def _chain_feed_from_book(
+    tenant_id: str,
+    cfg: ParamChartConfig,
+) -> dict[str, float]:
+    """Light PCR / max pain from ATM±5 when Signal snapshot is cold."""
+    strike = int(cfg.strike or 0)
+    fut = cfg.fut_symbol or suggest_fut_symbol(cfg.underlying_symbol)
+    if strike <= 0 or not fut:
+        return {}
+    try:
+        _strikes, ce_syms, pe_syms = build_chain_symbols(
+            fut, strike, max(int(cfg.strike_step or 50), 1), wings=5
+        )
+        symbols = list(dict.fromkeys([*ce_syms, *pe_syms]))
+        quotes = await _book_quotes(tenant_id, symbols)
+        if not quotes:
+            return {}
+        return chain_metrics_from_quotes(
+            quotes,
+            find_row=_find_quote_row,
+            strikes=_strikes,
+            ce_symbols=ce_syms,
+            pe_symbols=pe_syms,
+        )
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _live_strip_pin_field(underlying: str) -> str:
+    return f"param_chart:live_strip:{underlying}"
+
+
+def _pe_trend_cache_id(pe_symbol: str) -> str:
+    return f"param_chart:pe_trend:{pe_symbol.strip()}"
+
+
+def _pe_adx_gate_id(pe_symbol: str) -> str:
+    return f"param_chart:pe_adx_gate:{pe_symbol.strip()}"
+
+
+def _pe_adx_strip_hint(pe_symbol: str) -> str:
+    """Short label for the live strip, e.g. ``24050 PE 1m``."""
+    import re
+
+    sym = pe_symbol.strip().upper()
+    m = re.search(r"(\d+)PE$", sym.rsplit(":", 1)[-1])
+    if m:
+        return f"{m.group(1)} PE 1m"
+    return "PE 1m"
+
+
+async def _read_pe_leg_adx(
+    tenant_id: str,
+    pe_symbol: str,
+) -> tuple[float | None, str | None]:
+    cached = await signal_cache.get_metric(tenant_id, _pe_trend_cache_id(pe_symbol))
+    if isinstance(cached, dict) and cached.get("adx") is not None:
+        try:
+            return float(cached["adx"]), pe_symbol
+        except (TypeError, ValueError):
+            pass
+    return None, None
+
+
+async def _apply_live_strip_pins(
+    tenant_id: str,
+    underlying: str | None,
+    feed: dict[str, Any],
+) -> None:
+    """Keep last-good ADX/ATM IV when tier-B Redis caches expire between refills."""
+    if not underlying:
+        return
+    pin_keys = ("adx", "iv")
+    field = _live_strip_pin_field(underlying)
+    pin = await signal_cache.get_session_value(tenant_id, field)
+    if not isinstance(pin, dict):
+        pin = {}
+    updated = False
+    for key in pin_keys:
+        if feed.get(key) is not None:
+            if pin.get(key) != feed[key]:
+                pin[key] = feed[key]
+                updated = True
+        elif pin.get(key) is not None:
+            feed[key] = pin[key]
+    if updated:
+        await signal_cache.set_session_value(tenant_id, field, pin)
+
+
+async def _resolve_live_metrics(
+    tenant_id: str,
+    cfg: ParamChartConfig,
+    *,
+    quotes: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Live strip values — Signal frame + tier-B caches + book fallbacks."""
+    from app.domains.options_lab_iv import ivp_for_symbol
+
+    live_cfg = await cfg_for_pe_adx(tenant_id, cfg)
+    underlying = live_cfg.underlying_symbol
+    pe_symbol = (live_cfg.pe_symbol or "").strip()
+    await signal_cache.touch_watcher(tenant_id)
+    if underlying:
+        await signal_cache.touch_watcher(tenant_id, instrument=underlying)
+
+    frame = await signal_cache.merged_frame(tenant_id, instrument=underlying)
+    metrics = project_metrics_from_signal_rows(
+        frame.get("metrics") if isinstance(frame, dict) else None
+    )
+
+    feed: dict[str, Any] = {}
+    index_adx: float | None = None
+    if underlying:
+        trend = await signal_cache.get_metric(
+            tenant_id, row_metric_id("trend", underlying)
+        )
+        if isinstance(trend, dict):
+            for key in ("adx", "rsi"):
+                if trend.get(key) is not None:
+                    feed[key] = trend[key]
+            if trend.get("adx") is not None:
+                try:
+                    index_adx = float(trend["adx"])
+                except (TypeError, ValueError):
+                    pass
+
+        chain = await signal_cache.get_metric(
+            tenant_id, row_metric_id("option_chain", underlying)
+        )
+        if isinstance(chain, dict):
+            for key in ("pcr", "max_pain", "ivp"):
+                if chain.get(key) is not None:
+                    feed[key] = chain[key]
+
+        atm_iv_cached = await signal_cache.get_metric(
+            tenant_id, row_metric_id("atm_iv", underlying)
+        )
+        if atm_iv_cached is not None:
+            try:
+                feed["iv"] = float(atm_iv_cached)
+            except (TypeError, ValueError):
+                pass
+
+    if pe_symbol:
+        pe_adx, pe_src = await _read_pe_leg_adx(tenant_id, pe_symbol)
+        if pe_adx is not None:
+            feed["adx"] = pe_adx
+            feed["adx_source"] = pe_src
+            feed["adx_hint"] = _pe_adx_strip_hint(pe_symbol)
+        elif index_adx is not None:
+            feed["adx_hint"] = "NIFTY 1m"
+
+    if quotes:
+        ce_row = _find_quote_row(quotes, live_cfg.ce_symbol)
+        pe_row = _find_quote_row(quotes, live_cfg.pe_symbol)
+        fut_row = _find_quote_row(quotes, live_cfg.fut_symbol) if live_cfg.fut_symbol else None
+        iv = _merge_option_iv(ce_row, pe_row)
+        if iv is not None:
+            feed["iv"] = iv
+        if feed.get("pcr") is None:
+            pcr = _estimate_pcr(ce_row, pe_row)
+            if pcr is not None:
+                feed["pcr"] = pcr
+        if feed.get("oi") is None and fut_row:
+            oi = _pick_float(fut_row, "oi", "open_interest")
+            if oi is not None:
+                feed["oi"] = oi
+
+    if feed.get("pcr") is None or feed.get("max_pain") is None:
+        chain_live = await _chain_feed_from_book(tenant_id, cfg)
+        for key in ("pcr", "max_pain"):
+            if feed.get(key) is None and chain_live.get(key) is not None:
+                feed[key] = chain_live[key]
+
+    if feed.get("ivp") is None and feed.get("iv") is not None and underlying:
+        try:
+            ivp = await ivp_for_symbol(
+                tenant_id, underlying, float(feed["iv"]), mock=False
+            )
+            if ivp is not None:
+                feed["ivp"] = ivp
+        except Exception:  # noqa: BLE001
+            pass
+
+    await _apply_live_strip_pins(tenant_id, underlying, feed)
+
+    defs_by_id = {d["id"]: d for d in live_strip_metric_defs()}
+    for mid, fkey in PARAM_CHART_LIVE_STRIP_FEED_KEYS.items():
+        existing = metrics.get(mid)
+        # Param Chart prefers live PE-leg ADX over the desk Signal index row.
+        if (
+            mid != "chk_003"
+            and isinstance(existing, dict)
+            and existing.get("value") is not None
+        ):
+            continue
+        val = feed.get(fkey)
+        if val is None:
+            continue
+        meta = defs_by_id.get(mid) or {}
+        row: dict[str, Any] = {
+            "id": mid,
+            "check_no": meta.get("check_no"),
+            "label": meta.get("label"),
+            "category": meta.get("category"),
+            "value": val,
+            "passed": existing.get("passed") if isinstance(existing, dict) else None,
+        }
+        if mid == "chk_003" and feed.get("adx_hint"):
+            row["hint"] = feed["adx_hint"]
+        metrics[mid] = row
+    return metrics
+
+
 async def live_quote_overlay(tenant_id: str, cfg: ParamChartConfig) -> dict[str, Any]:
     """Book-first spot/CE/PE + Signal shared metrics (no hist, no REST)."""
-    metrics: dict[str, Any] = {}
-    snap = await signal_cache.get_snapshot(tenant_id)
-    if isinstance(snap, dict):
-        metrics = project_metrics_from_signal_rows(snap.get("metrics"))
-
+    cfg = cfg_for_live_overlay(cfg)
     ce = pe = total = pct = None
     spot_close = spot_open = spot_high = spot_low = None
     quote_error: str | None = None
     quote_stale = False
     allow_stale = _nse_pre_open()
+    quotes: dict[str, Any] = {}
     try:
-        symbols = [
-            s for s in (cfg.underlying_symbol, cfg.ce_symbol, cfg.pe_symbol) if s
-        ]
+        symbols = list(
+            dict.fromkeys(
+                s
+                for s in (
+                    cfg.underlying_symbol,
+                    cfg.fut_symbol,
+                    cfg.ce_symbol,
+                    cfg.pe_symbol,
+                )
+                if s
+            )
+        )
         quotes = await _book_quotes(tenant_id, symbols)
         spot_row = _find_quote_row(quotes, cfg.underlying_symbol)
         spot_close, spot_stale = _quote_ltp(
@@ -691,6 +1141,8 @@ async def live_quote_overlay(tenant_id: str, cfg: ParamChartConfig) -> dict[str,
         quote_error = str(exc)[:200]
         logger.warning("param_chart_today_quote_failed", tenant_id=tenant_id)
 
+    metrics = await _resolve_live_metrics(tenant_id, cfg, quotes=quotes)
+
     kite_live: dict[str, Any] = {
         "source": "book",
         "spot": spot_close,
@@ -722,70 +1174,88 @@ def apply_today_overlay(
     pack: dict[str, Any],
     live: dict[str, Any],
 ) -> dict[str, Any]:
-    """Paint today's bar from a live overlay onto a cached month pack."""
+    """Paint today's bar(s) from a live overlay onto a cached month pack."""
     today = _ist_today()
     days = list(pack.get("days") or [])
     today_s = today.isoformat()
-    today_idxs = _today_bar_indices(days, today_s)
-    today_row = days[today_idxs[-1]] if today_idxs else None
+    ui_iv = _normalize_interval(cfg.interval)
 
     metrics = live["live_metrics"] if isinstance(live.get("live_metrics"), dict) else {}
     spot_close = live.get("spot_close")
-    spot_open = live.get("spot_open")
-    spot_high = live.get("spot_high")
-    spot_low = live.get("spot_low")
     ce = live.get("ce")
     pe = live.get("pe")
     total = live.get("total")
     pct = live.get("pct")
 
-    if today_row is not None and today_idxs:
-        updated = dict(today_row)
-        updated["is_today"] = True
-        updated["metrics"] = {}
-        if spot_open is not None:
-            updated["open"] = spot_open
-        if spot_high is not None:
-            updated["high"] = spot_high
-        if spot_low is not None:
-            updated["low"] = spot_low
-        if spot_close is not None:
-            updated["close"] = spot_close
-            if updated.get("open") is None:
-                updated["open"] = spot_close
-            if updated.get("high") is None:
-                updated["high"] = spot_close
-            if updated.get("low") is None:
-                updated["low"] = spot_close
-        if ce is not None or pe is not None:
-            updated = _apply_premiums(
-                updated, ce=ce, pe=pe, entry_total=cfg.entry_total()
-            )
-        elif total is not None:
-            updated["total"] = total
-            updated["pct_vs_entry"] = pct
-        days = list(days)
-        days[today_idxs[-1]] = updated
-        for i in today_idxs[:-1]:
-            row = dict(days[i])
+    if _is_intraday_interval(ui_iv):
+        days = _apply_intraday_live_minute(cfg, days, spot_close=spot_close)
+        today_idxs = _today_bar_indices(days, today_s)
+        if today_idxs and (ce is not None or pe is not None):
+            row = dict(days[today_idxs[-1]])
+            if ce is not None or pe is not None:
+                row = _apply_premiums(
+                    row, ce=ce, pe=pe, entry_total=cfg.entry_total()
+                )
+            elif total is not None:
+                row["total"] = total
+                row["pct_vs_entry"] = pct
             row["is_today"] = True
             row["metrics"] = {}
-            days[i] = row
-    elif today.weekday() < 5 and (
-        pack.get("year") == today.year and pack.get("month") == today.month
-    ):
-        row = _empty_day(today, day_index=len(days) + 1)
-        row["metrics"] = {}
-        if spot_close is not None:
-            row["open"] = spot_open or spot_close
-            row["high"] = spot_high or spot_close
-            row["low"] = spot_low or spot_close
-            row["close"] = spot_close
-        if ce is not None or pe is not None:
-            row = _apply_premiums(
-                row, ce=ce, pe=pe, entry_total=cfg.entry_total()
-            )
-        days = [*days, row]
+            days[today_idxs[-1]] = row
+    else:
+        today_idxs = _today_bar_indices(days, today_s)
+        today_row = days[today_idxs[-1]] if today_idxs else None
+        spot_open = live.get("spot_open")
+        spot_high = live.get("spot_high")
+        spot_low = live.get("spot_low")
+
+        if today_row is not None and today_idxs:
+            updated = dict(today_row)
+            updated["is_today"] = True
+            updated["metrics"] = {}
+            if spot_open is not None:
+                updated["open"] = spot_open
+            if spot_high is not None:
+                updated["high"] = spot_high
+            if spot_low is not None:
+                updated["low"] = spot_low
+            if spot_close is not None:
+                updated["close"] = spot_close
+                if updated.get("open") is None:
+                    updated["open"] = spot_close
+                if updated.get("high") is None:
+                    updated["high"] = spot_close
+                if updated.get("low") is None:
+                    updated["low"] = spot_close
+            if ce is not None or pe is not None:
+                updated = _apply_premiums(
+                    updated, ce=ce, pe=pe, entry_total=cfg.entry_total()
+                )
+            elif total is not None:
+                updated["total"] = total
+                updated["pct_vs_entry"] = pct
+            days = list(days)
+            days[today_idxs[-1]] = updated
+            for i in today_idxs[:-1]:
+                row = dict(days[i])
+                row["is_today"] = True
+                row["metrics"] = {}
+                days[i] = row
+        elif today.weekday() < 5 and (
+            pack.get("year") == today.year and pack.get("month") == today.month
+        ):
+            row = _empty_day(today, day_index=len(days) + 1)
+            row["metrics"] = {}
+            if spot_close is not None:
+                row["open"] = spot_open or spot_close
+                row["high"] = spot_high or spot_close
+                row["low"] = spot_low or spot_close
+                row["close"] = spot_close
+            if ce is not None or pe is not None:
+                row = _apply_premiums(
+                    row, ce=ce, pe=pe, entry_total=cfg.entry_total()
+                )
+            days = [*days, row]
 
     metrics_by_day = metrics_store.normalize_metrics_by_day(
         pack.get("metrics_by_day")
@@ -810,7 +1280,7 @@ def apply_today_overlay(
         "live_metrics": metrics,
         "kite_live": kite_live,
         "fetched_at": int(time.time()),
-        "stream_interval_ms": STREAM_INTERVAL_MS,
+        "stream_interval_ms": PARAM_CHART_STREAM_INTERVAL_MS,
     }
     if live.get("quote_stale"):
         out["quote_stale"] = True
@@ -877,6 +1347,7 @@ async def refresh_overlay_from_cache(
         interval=cfg.interval,
         underlying=cfg.underlying_symbol,
     )
+    await pc_cache.touch_watcher(tenant_id, underlying=underlying)
     live = await live_quote_overlay(tenant_id, cfg)
     if isinstance(pack, dict) and pack.get("days"):
         merged = apply_today_overlay(cfg, pack, live)
@@ -900,7 +1371,7 @@ async def refresh_overlay_from_cache(
             "live_metrics": live_metrics,
             "kite_live": live.get("kite_live") or {"source": "book", "error": None},
             "fetched_at": int(time.time()),
-            "stream_interval_ms": STREAM_INTERVAL_MS,
+            "stream_interval_ms": PARAM_CHART_STREAM_INTERVAL_MS,
             "config": cfg.to_admin_dict(),
         }
         if live.get("quote_stale"):
@@ -957,6 +1428,7 @@ class ParamChartService:
             "config": cfg.to_admin_dict(),
             "presets": list(UNDERLYING_PRESETS),
             "shared_metrics": shared_metric_defs(),
+            "live_strip_metrics": live_strip_metric_defs(),
             "shared_categories": shared_categories(),
             "intervals": list(PARAM_CHART_INTERVALS),
             "tool_bound": tool is not None,
@@ -964,6 +1436,21 @@ class ParamChartService:
             "team_ready": team_ready,
             "data_source": "kite",
         }
+
+    async def _coalesce_strike_for_save(self, merged: dict[str, Any]) -> int:
+        """Resolve strike for persistence: explicit value, live ATM, then legacy default."""
+        raw = merged.get("strike")
+        if raw not in (None, ""):
+            return int(raw)
+        cfg = ParamChartConfig.from_dict(merged)
+        resolved = await resolve_atm_strike(_tenant_key(self.context), cfg)
+        if resolved.strike and int(resolved.strike) > 0:
+            return int(resolved.strike)
+        step = int(merged.get("strike_step") or 100)
+        label = str(merged.get("underlying_label") or "").upper()
+        if "BANK" in label:
+            return int(round(57_000 / step) * step)
+        return int(round(24_000 / step) * step)
 
     async def update_admin_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         tool = await self.engine._signal_engine_tool()
@@ -991,6 +1478,7 @@ class ParamChartService:
             "entry_pe_premium",
             "ce_symbol",
             "pe_symbol",
+            "live_expiry_code",
             "year",
             "month",
             "interval",
@@ -1029,16 +1517,7 @@ class ParamChartService:
         month = int(merged.get("month") or _ist_today().month)
         merged["interval"] = _normalize_interval(merged.get("interval"))
         interval = str(merged["interval"])
-        step = int(merged.get("strike_step") or 100)
-        strike = merged.get("strike")
-        if strike in (None, ""):
-            label = str(merged.get("underlying_label") or "").upper()
-            strike = (
-                int(round(57_000 / step) * step)
-                if "BANK" in label
-                else int(round(24_000 / step) * step)
-            )
-        strike = int(strike)
+        strike = await self._coalesce_strike_for_save(merged)
         merged["strike"] = strike
 
         # Re-derive fixed-strike contracts when setup keys change (unless caller
@@ -1106,6 +1585,73 @@ class ParamChartService:
             )
         return {"ok": True, **await self.get_admin_config()}
 
+    async def _load_nfo_instrument_rows(self) -> list[dict[str, Any]]:
+        from app.domains.desk_snapshot import DESK_TEAM_SLUGS, invoke_tool
+        from app.domains.options_lab import INSTRUMENTS_CACHE_FIELD, INSTRUMENTS_CACHE_TTL_SEC
+        from app.domains.options_lab_trading import OptionsLabTradingService
+        from app.domains.options_lab_underlyings import extract_instruments_rows
+        from app.domains.signal_engine import SIGNAL_TEAM_SLUG
+        from app.domains.signal_engine_cache import get_session_value, set_session_value
+
+        tenant_id = _tenant_key(self.context)
+        cached = await get_session_value(tenant_id, INSTRUMENTS_CACHE_FIELD)
+        now = int(time.time())
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("presets"), list)
+            and int(cached.get("fetched_at") or 0) + INSTRUMENTS_CACHE_TTL_SEC > now
+        ):
+            rows = cached.get("rows")
+            if isinstance(rows, list) and rows:
+                return [r for r in rows if isinstance(r, dict)]
+
+        rows: list[dict[str, Any]] = []
+        try:
+            trading = OptionsLabTradingService(self.session, self.context)
+            fn, _name, _ = await trading._find_tool(
+                ("get_instruments", "list_instruments"),
+                team_slugs=(SIGNAL_TEAM_SLUG, *DESK_TEAM_SLUGS),
+            )
+            if fn is not None:
+                raw = await invoke_tool(fn, {"exchange": "NFO"})
+                parsed = extract_instruments_rows(raw)
+                if parsed:
+                    rows = parsed
+        except Exception:  # noqa: BLE001
+            rows = []
+
+        if rows:
+            await set_session_value(
+                tenant_id,
+                INSTRUMENTS_CACHE_FIELD,
+                {
+                    "fetched_at": now,
+                    "source": "param_chart",
+                    "presets": cached.get("presets") if isinstance(cached, dict) else [],
+                    "rows": rows,
+                },
+            )
+        return rows
+
+    async def list_live_expiries(
+        self, underlying: str | None = None
+    ) -> dict[str, Any]:
+        cfg = await self._read_config()
+        sym = (underlying or cfg.underlying_symbol or "").strip()
+        if not sym:
+            return {"ok": False, "error": "underlying required", "expiries": []}
+        rows = await self._load_nfo_instrument_rows()
+        expiries = list_expiries_from_rows(sym, rows)
+        if not expiries:
+            expiries = fallback_monthly_expiries(sym)
+        default = (cfg.live_expiry_code or "").strip() or pick_default_live_expiry(expiries)
+        return {
+            "ok": True,
+            "underlying_symbol": sym,
+            "expiries": expiries,
+            "default_code": default or None,
+        }
+
     async def _kite_hist(
         self,
         token: int,
@@ -1131,7 +1677,7 @@ class ParamChartService:
         )
         refresh_year = year
         if stored is not None and not candle_store.should_refresh_month_dump(
-            stored, year=refresh_year, month=refresh_month
+            stored, year=refresh_year, month=refresh_month, interval=ui_iv
         ):
             return stored
 
@@ -1507,6 +2053,161 @@ class ParamChartService:
         meta["premium_days"] = premium_hits
         return _attach_day_deltas(out), meta
 
+    async def refresh_intraday_tail_if_due(
+        self,
+        cfg: ParamChartConfig,
+        *,
+        pack: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Extend today's 1m/5m/15m/1H bars from Kite — gated to ~1/min."""
+        ui_iv = _normalize_interval(cfg.interval)
+        if ui_iv not in INTRADAY_INTERVALS:
+            return None
+        y, m = cfg.resolved_year_month()
+        today = _ist_today()
+        if y != today.year or m != today.month or not _nse_session_open_now():
+            return None
+        tenant_id = _tenant_key(self.context)
+        gate = f"param_chart:intraday_tail:{cfg.underlying_symbol}:{ui_iv}"
+        if await signal_cache.get_metric(tenant_id, gate) is not None:
+            return None
+        await signal_cache.set_metric(
+            tenant_id, gate, "fast", True, ttl_ms=INTRADAY_TAIL_REFRESH_MS
+        )
+        scope = cfg.underlying_symbol
+        if pack is None:
+            pack = await pc_cache.get_month_pack(
+                tenant_id, year=y, month=m, interval=ui_iv, underlying=scope
+            )
+        if not isinstance(pack, dict):
+            return None
+        try:
+            _quotes, spot_tok, _ce_tok, _pe_tok = await self._kite_tokens(cfg)
+        except Exception:  # noqa: BLE001
+            return None
+        if not spot_tok:
+            return None
+        hist = await self.engine._invoke_broker_tool(
+            "get_historical_candles",
+            {
+                "instrument_token": int(spot_tok),
+                "interval": _kite_interval_for(ui_iv),
+                "from_date": f"{today.isoformat()} 09:15:00",
+                "to_date": _ist_now().strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        )
+        spot_by_key = _candle_ohlc_by_bucket(hist, grain="raw")
+        if not spot_by_key:
+            return None
+        days = list(pack.get("days") or [])
+        merged_days = _merge_intraday_spot_bars(cfg, days, spot_by_key)
+        if merged_days == days:
+            return None
+        lean_days = metrics_store.strip_embedded_metrics(_attach_day_deltas(merged_days))
+        updated = {
+            **pack,
+            "days": lean_days,
+            "interval": ui_iv,
+            "built_at": int(time.time()),
+            "intraday_tail_at": int(time.time()),
+        }
+        await pc_cache.set_month_pack(
+            tenant_id,
+            updated,
+            year=y,
+            month=m,
+            interval=ui_iv,
+            underlying=scope,
+        )
+        logger.info(
+            "param_chart_intraday_tail_refreshed",
+            tenant_id=tenant_id,
+            underlying=scope,
+            interval=ui_iv,
+            today_bars=len(_today_bar_indices(lean_days, today.isoformat())),
+            last_bar=_intraday_last_bar_key(updated),
+        )
+        return updated
+
+    async def refresh_pe_leg_adx_if_due(self, cfg: ParamChartConfig) -> float | None:
+        """ADX(14) on live ATM PE 1m — matches Kite option-chart ADX."""
+        tenant_id = _tenant_key(self.context)
+        live_cfg = await cfg_for_pe_adx(tenant_id, cfg)
+        pe_sym = (live_cfg.pe_symbol or "").strip()
+        if not pe_sym:
+            return None
+        cache_id = _pe_trend_cache_id(pe_sym)
+        if await signal_cache.get_metric(tenant_id, _pe_adx_gate_id(pe_sym)) is not None:
+            pe_adx, _ = await _read_pe_leg_adx(tenant_id, pe_sym)
+            return pe_adx
+        await signal_cache.set_metric(
+            tenant_id,
+            _pe_adx_gate_id(pe_sym),
+            "fast",
+            True,
+            ttl_ms=PARAM_CHART_PE_ADX_REFRESH_MS,
+        )
+        token = 0
+        pe_ltp: float | None = None
+        try:
+            _quotes, _spot, _ce_tok, pe_tok = await self._kite_tokens(live_cfg)
+            token = int(pe_tok or 0)
+        except Exception:  # noqa: BLE001
+            token = 0
+        q = await self.engine._fetch_quote(
+            [pe_sym], prefer="get_quote", allow_sandbox=False
+        )
+        pe_row = _find_quote_row(q, pe_sym)
+        if pe_row:
+            pe_ltp = _pick_float(pe_row, "last_price", "ltp", "last")
+            if token <= 0:
+                try:
+                    token = int(pe_row.get("instrument_token") or 0)
+                except (TypeError, ValueError):
+                    token = 0
+        if token <= 0:
+            return None
+        now = _ist_now()
+        hist = await self.engine._invoke_broker_tool(
+            "get_historical_candles",
+            {
+                "instrument_token": token,
+                "interval": "minute",
+                "from_date": (now - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"),
+                "to_date": now.strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        )
+        highs, lows, closes = _parse_historical_candles(hist)
+        if pe_ltp is not None:
+            highs, lows, closes = _touch_ohlc_with_live_ltp(
+                highs, lows, closes, pe_ltp
+            )
+        adx_val = _compute_adx(highs, lows, closes)
+        if adx_val is None:
+            return None
+        from app.domains.signal_engine_constants import TREND_TTL_MS
+
+        await signal_cache.set_metric(
+            tenant_id,
+            cache_id,
+            "medium",
+            {"adx": adx_val, "symbol": pe_sym},
+            ttl_ms=TREND_TTL_MS,
+        )
+        pin_field = _live_strip_pin_field(live_cfg.underlying_symbol)
+        pin = await signal_cache.get_session_value(tenant_id, pin_field)
+        if not isinstance(pin, dict):
+            pin = {}
+        pin["adx"] = adx_val
+        await signal_cache.set_session_value(tenant_id, pin_field, pin)
+        logger.info(
+            "param_chart_pe_adx_refreshed",
+            tenant_id=tenant_id,
+            pe_symbol=pe_sym,
+            adx=adx_val,
+        )
+        return adx_val
+
     async def _ensure_month_skeleton(
         self,
         cfg: ParamChartConfig,
@@ -1822,9 +2523,10 @@ class ParamChartService:
                 "live_metrics": live_metrics,
                 "kite_live": live.get("kite_live") or {"source": "book", "error": None},
                 "fetched_at": int(time.time()),
-                "stream_interval_ms": STREAM_INTERVAL_MS,
+                "stream_interval_ms": PARAM_CHART_STREAM_INTERVAL_MS,
                 "config": admin_cfg,
                 "shared_metrics": shared_metric_defs(),
+                "live_strip_metrics": live_strip_metric_defs(),
                 "shared_categories": shared_categories(),
             }
             if live.get("quote_stale"):
@@ -1848,9 +2550,10 @@ class ParamChartService:
             "ok": True,
             "config": admin_cfg,
             "shared_metrics": shared_metric_defs(),
+            "live_strip_metrics": live_strip_metric_defs(),
             "shared_categories": shared_categories(),
             "data_source": "kite",
-            "poll_ms": STREAM_INTERVAL_MS,
+            "poll_ms": PARAM_CHART_STREAM_INTERVAL_MS,
         }
 
     async def persist_metrics_from_signal_snapshot(
@@ -1985,7 +2688,8 @@ def _slim_stream_frame(state: dict[str, Any]) -> dict[str, Any]:
         "kite": state.get("kite"),
         "config": state.get("config"),
         "fetched_at": state.get("fetched_at"),
-        "stream_interval_ms": state.get("stream_interval_ms") or STREAM_INTERVAL_MS,
+        "stream_interval_ms": state.get("stream_interval_ms")
+        or PARAM_CHART_STREAM_INTERVAL_MS,
         "quote_stale": state.get("quote_stale"),
         "quote_reference": state.get("quote_reference"),
         # shared_metrics / categories are static — client already has them from

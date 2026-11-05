@@ -240,12 +240,13 @@ def should_refresh_month_dump(
     *,
     year: int,
     month: int,
+    interval: str = "1D",
     now_ts: int | None = None,
 ) -> bool:
-    """Past months are stable forever; current month refreshes at most once/hour.
+    """Past months are stable forever; current month TTL depends on resolution.
 
-    Design: fetch OHLC from Kite once → dump to disk/object storage → reuse.
-    Manual Refresh / missing dump is what triggers a new Kite hist pull.
+    Intraday dumps (1m/5m/15m/1H) refresh every minute during the live session
+    so the chart does not freeze at the last REST build time.
     """
     if stored is None:
         return True
@@ -260,6 +261,14 @@ def should_refresh_month_dump(
     if year != now.year or month != now.month:
         # Completed / future month — keep dump forever once we have bars.
         return False
+    from app.domains.param_chart_constants import (
+        INTRADAY_INTERVALS,
+        INTRADAY_TAIL_REFRESH_MS,
+    )
+
     fetched = int(stored.get("fetched_at") or 0)
     ts = now_ts if now_ts is not None else int(time.time())
+    iv = _canon_interval(interval)
+    if iv in INTRADAY_INTERVALS:
+        return (ts - fetched) * 1000 > INTRADAY_TAIL_REFRESH_MS
     return (ts - fetched) > 3600

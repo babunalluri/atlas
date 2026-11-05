@@ -3768,6 +3768,7 @@ export interface ParamChartAdminConfig {
   entry_pe_premium: number;
   ce_symbol: string;
   pe_symbol: string;
+  live_expiry_code?: string;
   year: number;
   month: number;
   interval?: "1m" | "5m" | "15m" | "1H" | "1D" | "1W" | "1M" | string;
@@ -3789,6 +3790,7 @@ export interface ParamChartMetricValue {
   label?: string | null;
   category?: string | null;
   check_no?: number | null;
+  hint?: string | null;
 }
 
 export interface ParamChartDay {
@@ -3816,6 +3818,7 @@ export interface ParamChartConfigResponse {
   config: ParamChartAdminConfig;
   presets: SignalUnderlyingPreset[];
   shared_metrics: ParamChartSharedMetric[];
+  live_strip_metrics?: ParamChartSharedMetric[];
   shared_categories: string[];
   intervals?: Array<{ id: string; label: string; kite?: string }>;
   tool_bound: boolean;
@@ -3848,6 +3851,7 @@ export interface ParamChartMonthSnapshot {
   live_metrics?: Record<string, ParamChartMetricValue>;
   config?: ParamChartAdminConfig;
   shared_metrics?: ParamChartSharedMetric[];
+  live_strip_metrics?: ParamChartSharedMetric[];
   shared_categories?: string[];
   poll_ms?: number;
   fetched_at?: number;
@@ -3889,6 +3893,35 @@ export async function patchParamChartConfig(
     method: "PATCH",
     body: config,
   });
+}
+
+export interface ParamChartExpiryChoice {
+  code: string;
+  expiry_date: string;
+  label: string;
+  fut_symbol?: string;
+  weekly?: boolean;
+}
+
+export interface ParamChartExpiriesResponse {
+  ok: boolean;
+  error?: string;
+  underlying_symbol?: string;
+  expiries: ParamChartExpiryChoice[];
+  default_code?: string | null;
+}
+
+export async function getParamChartExpiries(
+  accessToken: string,
+  underlying?: string | null,
+): Promise<ParamChartExpiriesResponse> {
+  const params = new URLSearchParams();
+  if (underlying?.trim()) params.set("underlying", underlying.trim());
+  const qs = params.toString();
+  return apiFetch<ParamChartExpiriesResponse>(
+    `/admin/param-chart/expiries${qs ? `?${qs}` : ""}`,
+    { accessToken },
+  );
 }
 
 export async function getParamChartMonth(

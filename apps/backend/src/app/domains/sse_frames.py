@@ -42,3 +42,46 @@ def stream_revision(payload: Mapping[str, Any]) -> tuple[Any, ...]:
         kite_live.get("pe"),
         payload.get("quote_stale"),
     )
+
+
+def param_chart_stream_revision(payload: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Param Chart overlay identity — includes live metrics + today bar fields.
+
+    ``stream_revision`` alone misses ADX/RSI and premium trail moves when spot
+    is unchanged inside the same ``fetched_at`` second.
+    """
+    live = (
+        payload.get("live_metrics")
+        if isinstance(payload.get("live_metrics"), dict)
+        else {}
+    )
+    metrics_bits = tuple(
+        sorted(
+            (
+                mid,
+                row.get("value") if isinstance(row, dict) else row,
+                row.get("passed") if isinstance(row, dict) else None,
+            )
+            for mid, row in live.items()
+        )
+    )
+    days = payload.get("days") if isinstance(payload.get("days"), list) else []
+    day_bits = tuple(
+        (
+            d.get("close"),
+            d.get("open"),
+            d.get("high"),
+            d.get("low"),
+            d.get("total"),
+            d.get("pct_vs_entry"),
+        )
+        for d in days
+        if isinstance(d, dict)
+    )
+    today_s = str(payload.get("today") or "")
+    today_bar_count = sum(
+        1
+        for d in days
+        if isinstance(d, dict) and str(d.get("date") or "").startswith(today_s)
+    ) if today_s else len(days)
+    return stream_revision(payload) + (metrics_bits, day_bits, today_bar_count)

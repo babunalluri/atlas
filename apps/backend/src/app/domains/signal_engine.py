@@ -47,6 +47,7 @@ from app.domains.signal_engine_constants import (
     STREAM_COMPUTE_WAIT_MS,
     STREAM_INTERVAL_MS,
     TIER_A_REST_GAP_FILL_MS,
+    TIER_B_CACHE_REFRESH_RATIO,
     TIER_TTL_MS,
     TREND_TTL_MS,
     Tier,
@@ -761,6 +762,26 @@ async def _cache_set(
     await cache.set_metric(tenant_id, metric_id, tier, value, ttl_ms=ttl_ms)
 
 
+async def _tier_b_should_refresh(
+    tenant_id: str,
+    metric_id: str,
+    *,
+    ts_field: str,
+    ttl_ms: int,
+) -> bool:
+    """True when cache is cold or nearing expiry so Tier-B refills before UI gaps."""
+    if await _cache_get(tenant_id, metric_id) is None:
+        return True
+    last_ts = await cache.get_session_value(tenant_id, ts_field)
+    if last_ts is None:
+        return True
+    try:
+        age_ms = (time.time() - float(last_ts)) * 1000
+    except (TypeError, ValueError):
+        return True
+    return age_ms >= ttl_ms * TIER_B_CACHE_REFRESH_RATIO
+
+
 def _row_metric(kind: str, underlying: str | None) -> str:
     """Instrument-scoped Tier-B cache id (levels/trend/chain/atm_iv)."""
     return row_metric_id(kind, underlying)
@@ -775,9 +796,17 @@ def _round_strike(ltp: float, step: int) -> int:
     return int(round(ltp / step) * step)
 
 
-def _compute_adx(highs: list[float], lows: list[float], closes: list[float], period: int = 14) -> float | None:
+def _wilder_smooth(prev: float, latest: float, period: int) -> float:
+    """Wilder smoothing: prev - prev/period + latest (not a simple EMA)."""
+    return prev - (prev / period) + latest
+
+
+def _compute_adx(
+    highs: list[float], lows: list[float], closes: list[float], period: int = 14
+) -> float | None:
+    """Wilder ADX(period) from OHLC series — not the last-bar DX alone."""
     n = min(len(highs), len(lows), len(closes))
-    if n < period + 1:
+    if n < period * 2 + 1:
         return None
     trs: list[float] = []
     plus_dm: list[float] = []
@@ -793,22 +822,34 @@ def _compute_adx(highs: list[float], lows: list[float], closes: list[float], per
         minus_dm.append(down if down > up and down > 0 else 0.0)
     if len(trs) < period:
         return None
-    atr = sum(trs[:period]) / period
-    plus = sum(plus_dm[:period]) / period
-    minus = sum(minus_dm[:period]) / period
-    for i in range(period, len(trs)):
-        atr = (atr * (period - 1) + trs[i]) / period
-        plus = (plus * (period - 1) + plus_dm[i]) / period
-        minus = (minus * (period - 1) + minus_dm[i]) / period
-    if atr <= 0:
-        return 0.0
-    plus_di = 100 * plus / atr
-    minus_di = 100 * minus / atr
-    denom = plus_di + minus_di
-    if denom <= 0:
-        return 0.0
-    dx = 100 * abs(plus_di - minus_di) / denom
-    return round(dx, 2)
+
+    atr = sum(trs[:period])
+    plus = sum(plus_dm[:period])
+    minus = sum(minus_dm[:period])
+
+    dx_values: list[float] = []
+    for i in range(period - 1, len(trs)):
+        if i >= period:
+            atr = _wilder_smooth(atr, trs[i], period)
+            plus = _wilder_smooth(plus, plus_dm[i], period)
+            minus = _wilder_smooth(minus, minus_dm[i], period)
+        if atr <= 0:
+            dx_values.append(0.0)
+            continue
+        plus_di = 100.0 * plus / atr
+        minus_di = 100.0 * minus / atr
+        denom = plus_di + minus_di
+        if denom <= 0:
+            dx_values.append(0.0)
+        else:
+            dx_values.append(100.0 * abs(plus_di - minus_di) / denom)
+
+    if len(dx_values) < period:
+        return None
+    adx = sum(dx_values[:period]) / period
+    for dx in dx_values[period:]:
+        adx = (adx * (period - 1) + dx) / period
+    return round(adx, 2)
 
 
 def _ist_now() -> datetime:
@@ -3505,7 +3546,12 @@ class SignalEngineService:
                 # ATM IV from full quote shape when ticker lacks IV.
                 ce_sym = _sanitize_option_symbol(cfg.ce_symbol)
                 pe_sym = _sanitize_option_symbol(cfg.pe_symbol)
-                if await _cache_get(tenant_id, atm_id) is None and (ce_sym or pe_sym):
+                if await _tier_b_should_refresh(
+                    tenant_id,
+                    atm_id,
+                    ts_field=f"tier_b:atm_iv_ts:{under}",
+                    ttl_ms=ATM_IV_TTL_MS,
+                ) and (ce_sym or pe_sym):
                     iv_syms = [s for s in (ce_sym, pe_sym) if s]
                     iv_quotes = await self._fetch_quote(
                         iv_syms,
@@ -3518,6 +3564,9 @@ class SignalEngineService:
                     if iv_val is not None:
                         await _cache_set(
                             tenant_id, atm_id, "medium", iv_val, ttl_ms=ATM_IV_TTL_MS
+                        )
+                        await cache.set_session_value(
+                            tenant_id, f"tier_b:atm_iv_ts:{under}", time.time()
                         )
 
             await _merge_option_chain_tier(
@@ -3537,7 +3586,12 @@ class SignalEngineService:
                 underlying=under,
             )
             # Trend (ADX/RSI) from minute history.
-            if spot_row is not None and await _cache_get(tenant_id, trend_id) is None:
+            if spot_row is not None and await _tier_b_should_refresh(
+                tenant_id,
+                trend_id,
+                ts_field=f"tier_b:trend_ts:{under}",
+                ttl_ms=TREND_TTL_MS,
+            ):
                 token_raw = spot_row.get("instrument_token")
                 try:
                     token = int(token_raw) if token_raw is not None else 0
@@ -3571,6 +3625,9 @@ class SignalEngineService:
                             "medium",
                             trend_payload,
                             ttl_ms=TREND_TTL_MS,
+                        )
+                        await cache.set_session_value(
+                            tenant_id, f"tier_b:trend_ts:{under}", time.time()
                         )
 
         async def _refresh_yahoo() -> None:

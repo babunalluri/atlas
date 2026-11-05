@@ -22,7 +22,13 @@ __all__ = [
     "PARAM_CHART_INTERVALS",
     "PARAM_CHART_INTERVAL_IDS",
     "PARAM_CHART_SETTINGS_KEY",
+    "PARAM_CHART_LIVE_STRIP_FEED_KEYS",
+    "PARAM_CHART_LIVE_STRIP_CHECK_NOS",
     "PARAM_CHART_SHARED_CHECK_NOS",
+    "PARAM_CHART_STREAM_INTERVAL_MS",
+    "INTRADAY_INTERVALS",
+    "INTRADAY_TAIL_REFRESH_MS",
+    "live_strip_metric_defs",
     "merge_desk_instrument_into_chart",
     "normalize_param_chart_interval",
     "project_metrics_from_signal_rows",
@@ -34,12 +40,38 @@ __all__ = [
 # Nested under Signal engine tool settings (same pattern as Options Lab).
 PARAM_CHART_SETTINGS_KEY = "param_chart"
 
+# Param Chart SSE / worker cadence — one visible tick per second minimum.
+PARAM_CHART_STREAM_INTERVAL_MS = 1000
+
+# Intraday OHLC must extend with new minute bars — not just repaint the last dump.
+INTRADAY_INTERVALS: frozenset[str] = frozenset({"1m", "5m", "15m", "1H"})
+# Kite tail pull for today's session (current month only).
+INTRADAY_TAIL_REFRESH_MS = 60_000
+# Live PE leg ADX (Kite option-chart parity) — refresh from 1m hist.
+PARAM_CHART_PE_ADX_REFRESH_MS = 15_000
+
+# Live strip metric id → Signal feed key (for cache/book fallback).
+PARAM_CHART_LIVE_STRIP_FEED_KEYS: dict[str, str] = {
+    "chk_003": "adx",
+    "max_pain_check": "max_pain",
+    "chk_008": "pcr",
+    "chk_006": "iv",
+    "chk_001": "oi",
+    "chk_009": "ivp",
+}
+
+# Live strip at the bottom of the chart (ordered left → right).
+PARAM_CHART_LIVE_STRIP_CHECK_NOS: tuple[int, ...] = (3, 44, 8, 6, 1, 9)
+
 # Checklist numbers from customer shared params photos (deduped annotations).
 PARAM_CHART_SHARED_CHECK_NOS: frozenset[int] = frozenset(
     {
         1,
+        3,
+        6,
         7,
         8,
+        9,
         10,
         15,
         16,
@@ -161,6 +193,15 @@ def shared_metric_defs() -> list[dict[str, Any]]:
         )
     out.sort(key=lambda m: (m["check_no"], m["id"]))
     return out
+
+
+def live_strip_metric_defs() -> list[dict[str, Any]]:
+    """Bottom live strip: ADX, Max pain, PCR, ATM IV, OI, IV percentile."""
+    allow = set(PARAM_CHART_LIVE_STRIP_CHECK_NOS)
+    by_no = {
+        m["check_no"]: m for m in shared_metric_defs() if m["check_no"] in allow
+    }
+    return [by_no[n] for n in PARAM_CHART_LIVE_STRIP_CHECK_NOS if n in by_no]
 
 
 def shared_metric_ids() -> frozenset[str]:

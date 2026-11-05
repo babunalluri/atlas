@@ -17,7 +17,9 @@ from app.domains.param_chart import (
     suggest_option_symbols,
 )
 from app.domains.param_chart_constants import (
+    PARAM_CHART_LIVE_STRIP_CHECK_NOS,
     PARAM_CHART_SHARED_CHECK_NOS,
+    live_strip_metric_defs,
     project_metrics_from_signal_rows,
     shared_categories,
     shared_metric_defs,
@@ -41,8 +43,11 @@ def _clear_pc_cache() -> None:
 def test_shared_allowlist_is_customer_photo_set() -> None:
     expected = {
         1,
+        3,
+        6,
         7,
         8,
+        9,
         10,
         15,
         16,
@@ -73,8 +78,18 @@ def test_shared_allowlist_is_customer_photo_set() -> None:
     }
     assert PARAM_CHART_SHARED_CHECK_NOS == frozenset(expected)
     defs = shared_metric_defs()
-    assert len(defs) == 30
+    assert len(defs) == 33
     assert {m["check_no"] for m in defs} == expected
+    strip = live_strip_metric_defs()
+    assert [m["check_no"] for m in strip] == list(PARAM_CHART_LIVE_STRIP_CHECK_NOS)
+    assert {m["id"] for m in strip} == {
+        "chk_003",
+        "max_pain_check",
+        "chk_008",
+        "chk_006",
+        "chk_001",
+        "chk_009",
+    }
     cats = shared_categories()
     assert "Data & Charts Watch" in cats
     assert "Trade Discipline Check" not in cats
@@ -426,6 +441,74 @@ async def test_param_chart_clears_strike_on_underlying_change(monkeypatch) -> No
     # Must not rewrite sibling desk keys.
     assert "engine_enabled" not in written
     assert "options_lab" not in written
+
+
+@pytest.mark.asyncio
+async def test_strike_null_resolves_live_atm(monkeypatch) -> None:
+    """Clearing strike must snap to live spot ATM, not a hardcoded 24000."""
+    import uuid
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.db.models import Role
+    from app.domains.param_chart import ParamChartService
+    from app.domains.param_chart_constants import PARAM_CHART_SETTINGS_KEY
+    from app.tenancy.context import TenantContext
+
+    tenant_id = uuid.uuid4()
+    session = MagicMock()
+    session.info = {"tenant_id": tenant_id}
+    context = TenantContext(
+        tenant_id=tenant_id,
+        user_id="tester",
+        role=Role.platform_admin,
+        auth_org_id="org-test",
+    )
+    svc = ParamChartService(session, context)
+    written: dict = {}
+
+    async def _settings(_tool):
+        return {
+            PARAM_CHART_SETTINGS_KEY: {
+                "underlying_symbol": "NSE:NIFTY 50",
+                "underlying_label": "NIFTY",
+                "fut_symbol": "NFO:NIFTY26AUGFUT",
+                "strike_step": 50,
+                "strike": 24000,
+                "ce_symbol": "NFO:NIFTY26AUG24000CE",
+                "pe_symbol": "NFO:NIFTY26AUG24000PE",
+                "year": 2026,
+                "month": 8,
+                "interval": "1m",
+            }
+        }
+
+    async def _patch(_tool, patch):
+        written.clear()
+        written.update(patch)
+        return patch
+
+    async def _book_quotes(_tenant_id, symbols):
+        del _tenant_id, symbols
+        return {"NSE:NIFTY 50": {"last_price": 24073.3}}
+
+    tool = MagicMock()
+    monkeypatch.setattr(svc.engine, "_signal_engine_tool", AsyncMock(return_value=tool))
+    monkeypatch.setattr(svc.engine, "_tool_settings", _settings)
+    monkeypatch.setattr(svc.engine, "_patch_tool_settings", _patch)
+    monkeypatch.setattr(svc.engine, "_load_setup", AsyncMock(return_value=(None, True, True)))
+    monkeypatch.setattr("app.domains.param_chart._book_quotes", _book_quotes)
+    monkeypatch.setattr(
+        svc,
+        "get_admin_config",
+        AsyncMock(return_value={"ok": True, "config": {}}),
+    )
+
+    result = await svc.update_admin_config({"strike": None})
+    assert result["ok"] is True
+    chart = written[PARAM_CHART_SETTINGS_KEY]
+    assert chart["strike"] == 24050
+    assert chart["ce_symbol"].endswith("24050CE")
+    assert chart["pe_symbol"].endswith("24050PE")
 
 
 @pytest.mark.asyncio
@@ -916,6 +999,48 @@ async def test_apply_today_overlay_paints_latest_today_bar() -> None:
     out = apply_today_overlay(cfg, pack, live)
     assert out["live_metrics"]["chk_008"]["value"] == 1.4
     assert out["kite_live"]["source"] == "book"
+
+
+def test_apply_intraday_overlay_appends_live_minute(monkeypatch) -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.domains.param_chart import ParamChartConfig, apply_today_overlay
+
+    ist = ZoneInfo("Asia/Kolkata")
+    fixed = datetime(2026, 8, 31, 14, 33, 0, tzinfo=ist)
+    monkeypatch.setattr("app.domains.param_chart._ist_now", lambda: fixed)
+    monkeypatch.setattr("app.domains.param_chart._ist_today", lambda: fixed.date())
+    monkeypatch.setattr("app.domains.param_chart._nse_session_open_now", lambda _now=None: True)
+
+    cfg = ParamChartConfig(
+        underlying_symbol="NSE:NIFTY 50",
+        interval="1m",
+        year=2026,
+        month=8,
+    )
+    pack = {
+        "year": 2026,
+        "month": 8,
+        "interval": "1m",
+        "days": [
+            {
+                "date": "2026-08-31T14:32",
+                "open": 24000.0,
+                "high": 24010.0,
+                "low": 23990.0,
+                "close": 24005.0,
+            },
+        ],
+    }
+    live = {
+        "live_metrics": {},
+        "kite_live": {"source": "book", "spot": 24050.0, "error": None},
+        "spot_close": 24050.0,
+    }
+    out = apply_today_overlay(cfg, pack, live)
+    assert out["days"][-1]["date"] == "2026-08-31T14:33"
+    assert out["days"][-1]["close"] == 24050.0
 
 
 @pytest.mark.asyncio

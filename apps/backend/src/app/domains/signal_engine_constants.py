@@ -28,9 +28,11 @@ TIER_TTL_MS: dict[Tier, int] = {
 # Per-metric overrides (Phase 3 first-party Kite makes these affordable).
 # Keep generic ``medium`` at 60s for Dow/aux that still share that tier name.
 OPTION_CHAIN_TTL_MS = 15_000
-TREND_TTL_MS = 30_000
+TREND_TTL_MS = 90_000
 LEVELS_TTL_MS = 30_000
-ATM_IV_TTL_MS = 15_000
+ATM_IV_TTL_MS = 45_000
+# Tier-B proactive refresh — refill before Redis TTL drops (see _tier_b_should_refresh).
+TIER_B_CACHE_REFRESH_RATIO = 0.75
 # Background Tier-B gate — must be ≤ chain TTL so PCR/IV refresh on cadence.
 TIER_B_REFRESH_GATE_MS = 12_000
 # NSE public HTTP can take minutes (homepage + several paths). Cap the asyncio

@@ -704,12 +704,14 @@ def test_parse_historical_candles_for_adx() -> None:
 
 
 def test_compute_adx_from_candles() -> None:
-    highs = [44, 44.5, 43.5, 44.8, 45, 45.2, 44.9, 45.5, 45.1, 45.8, 46, 45.7, 46.2, 46.5, 46.1]
-    lows = [43, 43.2, 42.8, 43.5, 43.8, 44, 43.9, 44.5, 44.2, 44.8, 45, 44.6, 45.1, 45.4, 45.0]
-    closes = [43.5, 44, 43.2, 44.5, 44.2, 44.8, 44.4, 45.2, 44.9, 45.5, 45.8, 45.3, 46.0, 46.2, 45.6]
+    highs = [44, 44.5, 43.5, 44.8, 45, 45.2, 44.9, 45.5, 45.1, 45.8, 46, 45.7, 46.2, 46.5, 46.1, 46.4, 46.8, 47, 46.6, 47.2, 47.5, 47.1, 47.8, 48, 47.6, 48.2, 48.5, 48.1, 48.8, 49]
+    lows = [43, 43.2, 42.8, 43.5, 43.8, 44, 43.9, 44.5, 44.2, 44.8, 45, 44.6, 45.1, 45.4, 45.0, 45.3, 45.7, 45.9, 45.5, 46.1, 46.4, 46.0, 46.7, 46.9, 46.5, 47.1, 47.4, 47.0, 47.7, 47.9]
+    closes = [43.5, 44, 43.2, 44.5, 44.2, 44.8, 44.4, 45.2, 44.9, 45.5, 45.8, 45.3, 46.0, 46.2, 45.6, 46.1, 46.5, 46.8, 46.3, 47.0, 47.3, 46.9, 47.5, 47.8, 47.2, 48.0, 48.3, 47.8, 48.5, 48.7]
     adx = _compute_adx(highs, lows, closes)
     assert adx is not None
     assert adx >= 0
+    # Wilder-smoothed ADX — not the last-bar DX (which was ~37 on this series).
+    assert adx == 47.56
 
 
 def test_entry_preview_uses_live_ce_pe() -> None:
@@ -1684,12 +1686,12 @@ def test_phase3_metric_ttls_are_shorter_than_generic_medium() -> None:
     )
 
     assert OPTION_CHAIN_TTL_MS == 15_000
-    assert TREND_TTL_MS == 30_000
+    assert TREND_TTL_MS == 90_000
     assert TIER_B_REFRESH_GATE_MS < OPTION_CHAIN_TTL_MS
     assert TIER_B_REFRESH_GATE_MS < NSE_SLOW_INFLIGHT_TTL_MS
     assert NSE_SLOW_FETCH_TIMEOUT_S == 20.0
     assert OPTION_CHAIN_TTL_MS < TIER_TTL_MS["medium"]
-    assert TREND_TTL_MS < TIER_TTL_MS["medium"]
+    # Trend/ATM IV use longer TTL + proactive Tier-B refresh (see _tier_b_should_refresh).
 
 
 @pytest.mark.asyncio

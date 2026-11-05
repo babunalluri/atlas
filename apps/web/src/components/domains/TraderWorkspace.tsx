@@ -15,6 +15,7 @@ import {
   HistoryIcon,
   LayersIcon,
   PlayIcon,
+  TableIcon,
 } from "@/components/ui/icons";
 import { DeskBooksNav } from "@/components/domains/DeskBooksNav";
 import { DeskChatDraftProvider } from "@/components/domains/DeskChatDraftContext";
@@ -128,6 +129,14 @@ const ParamChartPanel = dynamic(
   { ssr: false, loading: panelLoader("Param Chart") },
 );
 
+const NiftyEntrySheetPanel = dynamic(
+  () =>
+    import("@/components/domains/NiftyEntrySheetPanel").then(
+      (module) => module.NiftyEntrySheetPanel,
+    ),
+  { ssr: false, loading: panelLoader("NIFTY Sheet") },
+);
+
 export function TraderWorkspace({
   tenant,
   serverSession = null,
@@ -142,7 +151,7 @@ export function TraderWorkspace({
   /** From `?tool=` — which Lab overlay to open on mount. */
   tool?: string | null;
   /** Which tool owns this window. One tool per window (product rule). */
-  surface?: "lab" | "signal" | "chart";
+  surface?: "lab" | "signal" | "chart" | "sheet";
 }) {
   const router = useRouter();
   const { getAccessToken, isLoaded, isSignedIn } = useAgentOsToken();
@@ -177,13 +186,15 @@ export function TraderWorkspace({
   // Signal and Param Chart backends are AdminContext; refuse the deep link
   // instead of mounting a panel that 403s on every call it makes.
   const surfaceDenied =
-    !isAdmin && (surface === "signal" || surface === "chart");
+    !isAdmin && (surface === "signal" || surface === "chart" || surface === "sheet");
   const toolTitle =
     surface === "signal"
       ? "Signal Engine"
       : surface === "chart"
         ? "Param Chart"
-        : // `ideas` / `backtest` are no longer offered at instrument level but
+        : surface === "sheet"
+          ? "NIFTY Sheet"
+          : // `ideas` / `backtest` are no longer offered at instrument level but
           // remain valid deep links, so keep titling them correctly.
           (LAB_WINDOW_TITLES[tool ?? "chain"] ?? "Options Lab");
 
@@ -443,12 +454,17 @@ export function TraderWorkspace({
           </aside>
         ) : null}
 
-      <div className="min-h-0 min-w-0 flex-1 basis-[70%] overflow-auto px-4 py-3">
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 basis-[70%] px-4 py-3",
+          surface === "sheet" ? "overflow-hidden" : "overflow-auto",
+        )}
+      >
         {!isLoaded || !isSignedIn ? (
           <p className="px-1 py-10 text-sm text-slate-muted">
             Redirecting to sign in…
           </p>
-        ) : instrument ? (
+        ) : instrument || surface === "sheet" ? (
           <div className="flex h-full min-h-0 flex-col">
             {!adminResolved ? (
               // Hold until the role is known. Mounting read-only and flipping
@@ -484,6 +500,8 @@ export function TraderWorkspace({
               />
             ) : surface === "chart" ? (
               <ParamChartPanel active instrument={instrument} />
+            ) : surface === "sheet" ? (
+              <NiftyEntrySheetPanel active />
             ) : (
               /* Config PATCH stays admin, so end users get the chain read-only;
                  automation — Ideas / Backtest / paper Bots — is enabled for both. */
@@ -557,6 +575,9 @@ function ToolSurface({
   }
   if (tool === "chart") {
     return <ParamChartPanel active instrument={symbol} hideChartButton />;
+  }
+  if (tool === "sheet") {
+    return <NiftyEntrySheetPanel active />;
   }
   return (
     <OptionsLabPanel
@@ -889,6 +910,15 @@ const DESK_TOOLS: ToolEntry[] = [
     adminOnly: true,
   },
   {
+    tool: "sheet",
+    label: "NIFTY Sheet",
+    hint: "11-row entry checklist",
+    perInstrument: false,
+    icon: TableIcon,
+    tone: "text-teal",
+    adminOnly: true,
+  },
+  {
     tool: "chart",
     label: "Param Chart",
     hint: "Monthly OHLC & params",
@@ -920,6 +950,7 @@ const LAB_WINDOW_TITLES: Record<string, string> = {
   backtest: "Backtest",
   signal: "Signal Engine",
   chart: "Param Chart",
+  sheet: "NIFTY Sheet",
 };
 
 function InstrumentPicker({

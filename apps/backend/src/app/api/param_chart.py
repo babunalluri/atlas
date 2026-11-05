@@ -15,14 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import require_roles
 from app.db.models import Role
 from app.db.session import SessionFactory, apply_tenant_guc, tenant_session
+from app.domains import param_chart_cache as pc_cache
 from app.domains.param_chart import (
     ParamChartService,
     month_state_for_stream,
     overlay_frame_from_cache,
     refresh_overlay_from_cache,
 )
-from app.domains.signal_engine_constants import STREAM_INTERVAL_MS
-from app.domains.sse_frames import SSE_KEEPALIVE, stream_revision
+from app.domains.param_chart_constants import PARAM_CHART_STREAM_INTERVAL_MS
+from app.domains.sse_frames import SSE_KEEPALIVE, param_chart_stream_revision
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/param-chart", tags=["admin-param-chart"])
@@ -47,6 +48,7 @@ class ParamChartConfigPatchIn(BaseModel):
     entry_pe_premium: float | None = None
     ce_symbol: str | None = None
     pe_symbol: str | None = None
+    live_expiry_code: str | None = None
     year: int | None = None
     month: int | None = None
     interval: str | None = None
@@ -68,6 +70,17 @@ async def patch_param_chart_config(
 ) -> dict[str, Any]:
     patch = body.model_dump(exclude_unset=True)
     return await ParamChartService(session, context).update_admin_config(patch)
+
+
+@router.get("/expiries")
+async def get_param_chart_expiries(
+    context: AdminContext,
+    session: TenantSession,
+    underlying: str | None = Query(None),
+) -> dict[str, Any]:
+    return await ParamChartService(session, context).list_live_expiries(
+        underlying=underlying
+    )
 
 
 @router.get("/month")
@@ -129,7 +142,7 @@ async def stream_param_chart(
         description="Instrument to watch. Defaults to the desk instrument.",
     ),
 ) -> StreamingResponse:
-    """SSE: today overlay from Redis (book + Signal snapshot), ~8 Hz."""
+    """SSE: today overlay from Redis (book + Signal snapshot), 1 Hz."""
 
     async def event_stream() -> AsyncIterator[bytes]:
         tenant_key = str(context.tenant_id)
@@ -139,11 +152,14 @@ async def stream_param_chart(
             while True:
                 if await request.is_disconnected():
                     break
-                payload = await overlay_frame_from_cache(tenant_key, selected)
+                await pc_cache.touch_watcher(tenant_key, underlying=selected)
+                # Always repaint while the client is connected — do not serve a
+                # stale Redis overlay for up to 1s when the worker is off.
+                payload = await refresh_overlay_from_cache(
+                    tenant_key, underlying=selected
+                )
                 if payload is None:
-                    payload = await refresh_overlay_from_cache(
-                        tenant_key, underlying=selected
-                    )
+                    payload = await overlay_frame_from_cache(tenant_key, selected)
                 if payload is None:
                     async with SessionFactory() as session:
                         async with session.begin():
@@ -151,14 +167,14 @@ async def stream_param_chart(
                             payload = await month_state_for_stream(
                                 session, context, selected
                             )
-                rev = stream_revision(payload)
+                rev = param_chart_stream_revision(payload)
                 if rev == last_rev:
                     yield SSE_KEEPALIVE
                 else:
                     last_rev = rev
                     frame = json.dumps(payload, separators=(",", ":"))
                     yield f"data: {frame}\n\n".encode()
-                await asyncio.sleep(STREAM_INTERVAL_MS / 1000)
+                await asyncio.sleep(PARAM_CHART_STREAM_INTERVAL_MS / 1000)
         except asyncio.CancelledError:
             raise
 
