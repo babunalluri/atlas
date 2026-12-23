@@ -1046,6 +1046,7 @@ interface BackendTenantUser {
   sign_in_url?: string | null;
   workflow_ids: string[];
   team_ids?: string[];
+  wing_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1065,6 +1066,7 @@ function mapTenantUser(row: BackendTenantUser): TenantUser {
     signInUrl: row.sign_in_url ?? null,
     workflowIds: row.workflow_ids ?? [],
     teamIds: row.team_ids ?? [],
+    wingIds: row.wing_ids ?? [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1108,6 +1110,7 @@ export async function createTenantUser(
         timezone: input.timezone || "UTC",
         workflow_ids: input.workflowIds,
         team_ids: input.teamIds,
+        ...(input.wingIds ? { wing_ids: input.wingIds } : {}),
         ...(input.password
           ? {
               password: input.password,
@@ -1143,6 +1146,7 @@ export async function updateTenantUser(
           ? { workflow_ids: input.workflowIds }
           : {}),
         ...(input.teamIds !== undefined ? { team_ids: input.teamIds } : {}),
+        ...(input.wingIds !== undefined ? { wing_ids: input.wingIds } : {}),
         ...(input.password
           ? {
               password: input.password,

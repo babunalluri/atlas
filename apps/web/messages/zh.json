@@ -35,6 +35,8 @@
     "items": {
       "workflows": "工作流",
       "workflowsHint": "用户和 API 可运行的内容",
+      "wings": "Wings",
+      "wingsHint": "将团队、工作流、工具和仪表板组合在一起的业务角色",
       "teams": "团队",
       "teamsHint": "协调多个智能体",
       "agents": "智能体",

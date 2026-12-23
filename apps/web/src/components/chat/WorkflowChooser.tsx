@@ -11,6 +11,8 @@ import type {
   AvailableWorkflow,
   TenantBranding,
 } from "@/lib/api/types";
+import { listAvailableWings, type AvailableWing } from "@/lib/api/wings";
+import { WingAvatar } from "@/components/wings/WingList";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { cn } from "@/lib/utils";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -30,6 +32,7 @@ export function WorkflowChooser({
   const { getAccessToken, isSignedIn, isLoaded } = useAgentOsToken();
   const [workflows, setWorkflows] = useState<AvailableWorkflow[]>([]);
   const [teams, setTeams] = useState<AvailableTeam[]>([]);
+  const [wings, setWings] = useState<AvailableWing[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -49,13 +52,15 @@ export function WorkflowChooser({
     void (async () => {
       try {
         const token = await getAccessToken();
-        const [workflowRows, teamRows] = await Promise.all([
+        const [workflowRows, teamRows, wingRows] = await Promise.all([
           listAvailableWorkflows(token),
           listAvailableTeams(token),
+          listAvailableWings(token).catch(() => [] as AvailableWing[]),
         ]);
         if (!cancelled) {
           setWorkflows(workflowRows);
           setTeams(teamRows);
+          setWings(wingRows);
           setError(null);
         }
       } catch (reason) {
@@ -94,8 +99,8 @@ export function WorkflowChooser({
     });
   }, [filter, query, teams, workflows]);
 
-  const emptyAssigned = workflows.length === 0 && teams.length === 0;
-  const emptyFiltered = !emptyAssigned && items.length === 0;
+  const emptyAssigned = workflows.length === 0 && teams.length === 0 && wings.length === 0;
+  const emptyFiltered = workflows.length + teams.length > 0 && items.length === 0;
   const showFilter = workflows.length + teams.length > 3;
 
   return (
@@ -176,6 +181,37 @@ export function WorkflowChooser({
             <div className="mt-12 rounded-2xl border border-amber/40 bg-amber/10 px-5 py-4 text-sm text-amber">
               {error}
             </div>
+          ) : null}
+
+          {isLoaded && isSignedIn && !loading && !error && wings.length > 0 ? (
+            <section className="portal-rise portal-rise-delay-2 mt-12" aria-labelledby="wings-heading">
+              <h2
+                id="wings-heading"
+                className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-slate-muted"
+              >
+                Your wings
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3">
+                {wings.map((wing) => (
+                  <Link
+                    key={wing.id}
+                    href={`/t/${tenant.slug}/wings/${wing.id}`}
+                    className="group flex items-center gap-3 rounded-2xl border border-line bg-raised/70 p-4 transition hover:-translate-y-0.5 hover:border-[var(--tenant-accent)]/55"
+                  >
+                    <WingAvatar wing={wing} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-display text-lg font-semibold text-ink">
+                        {wing.name}
+                      </span>
+                      <span className="block truncate text-xs text-slate-muted">
+                        {wing.designation ||
+                          `${wing.members.length} item${wing.members.length === 1 ? "" : "s"}`}
+                      </span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </section>
           ) : null}
 
           {isLoaded && isSignedIn && !loading && !error ? (

@@ -97,6 +97,52 @@ Content-Type: application/json
 Custom HTML dashboards on a wing use the same rules from inside the browser.
 They run in a sandboxed iframe with no tokens. They reach teams, agents and
 tools only through the host page, and only the targets the dashboard's
-allowlist names. That allowlist can include only members of the wing. Every
+allowlist names. Teams, workflows and tools on that allowlist must be members
+of the wing; agents can be any agent in the workspace. Every
 saved change to a dashboard creates a new version. Any version can be opened
 or restored. A restore also creates a new version, so history is never lost.
+
+Admins write dashboards under **Admin → Wings → (wing) → Dashboards**, with a
+live preview beside the HTML. People open them from **Your wings** in their
+workspace (`/t/{tenant}/wings/{wing}`).
+
+### The `window.atlas` SDK
+
+Atlas adds this object to every dashboard before the dashboard's own scripts
+run. Each call returns a promise. A target is named by its slug or its id, and
+must be on the dashboard's allowlist; anything else is refused before any
+request leaves the browser, and the server checks again.
+
+| Call | Result |
+| --- | --- |
+| `atlas.context()` | `{ wing, dashboard, targets, preview }`: where the dashboard runs and what it may use |
+| `atlas.runTeam(ref, message, { sessionId })` | `{ session_id, run_id, status, content, error, approval_ids }` |
+| `atlas.runWorkflow(ref, message, { sessionId })` | Same as `runTeam` |
+| `atlas.runAgent(ref, message, { sessionId })` | Same shape; runs a published agent once |
+| `atlas.callTool(ref, functionName, args)` | What the tool function returned |
+| `atlas.describeTool(ref)` | The tool's functions and their parameters |
+
+Pass the `session_id` from one run as `sessionId` in the next to continue the
+same conversation. At most 4 calls may be in flight at once, and a message may
+be at most 32,000 characters.
+
+A dashboard has no access to the Atlas page, its cookies, its storage or the
+user's token. It can load scripts from a CDN, so React works:
+
+```html
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<div id="root"></div>
+<script>
+  const h = React.createElement;
+  function App() {
+    const [reply, setReply] = React.useState("");
+    const ask = async () => setReply((await atlas.runTeam("sales", "Summarise today's pipeline")).content);
+    return h("div", null, h("button", { onClick: ask }, "Summarise"), h("pre", null, reply));
+  }
+  ReactDOM.createRoot(document.getElementById("root")).render(h(App));
+</script>
+```
+
+In the editor preview, tool calls work only after the dashboard has been saved
+once, because the server checks tool calls against the saved allowlist.

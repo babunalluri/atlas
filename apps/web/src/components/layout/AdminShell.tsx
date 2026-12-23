@@ -58,6 +58,13 @@ const icons = {
       <path d="M5 20c1.5-3.2 4-5 7-5s5.5 1.8 7 5" />
     </>,
   ),
+  wings: icon(
+    <>
+      <path d="M12 6.5c-1.8-2-4.8-2.6-8.5-1.5.3 5.6 3.4 9 8.5 10.5" />
+      <path d="M12 6.5c1.8-2 4.8-2.6 8.5-1.5-.3 5.6-3.4 9-8.5 10.5" />
+      <path d="M12 6.5V20" />
+    </>,
+  ),
   teams: icon(
     <>
       <circle cx="9" cy="9" r="3.5" />
@@ -216,6 +223,7 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       {
         label: t("groups.build"),
         items: [
+          item("/admin/wings", "wings", icons.wings),
           item("/admin/teams", "teams", icons.teams),
           item("/admin/workflows", "workflows", icons.workflows),
           item("/admin/agents", "agents", icons.agents),

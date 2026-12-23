@@ -95,6 +95,8 @@
     "items": {
       "workflows": "Workflows",
       "workflowsHint": "What users and APIs can run",
+      "wings": "Wings",
+      "wingsHint": "Business roles that group teams, workflows, tools and dashboards",
       "teams": "Teams",
       "teamsHint": "Coordinate multiple agents",
       "agents": "Agents",

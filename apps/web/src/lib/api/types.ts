@@ -522,6 +522,7 @@ export interface TenantUser {
   signInUrl?: string | null;
   workflowIds: string[];
   teamIds: string[];
+  wingIds: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -536,6 +537,7 @@ export interface TenantUserInput {
   timezone: string;
   workflowIds: string[];
   teamIds: string[];
+  wingIds?: string[];
   password?: string;
   passwordConfirm?: string;
 }

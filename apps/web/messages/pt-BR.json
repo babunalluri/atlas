@@ -35,6 +35,8 @@
     "items": {
       "workflows": "Fluxos de trabalho",
       "workflowsHint": "O que usuários e APIs podem executar",
+      "wings": "Wings",
+      "wingsHint": "Funções de negócio que agrupam equipes, fluxos, ferramentas e painéis",
       "teams": "Equipes",
       "teamsHint": "Coordenar vários agentes",
       "agents": "Agentes",

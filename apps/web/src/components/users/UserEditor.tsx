@@ -32,6 +32,7 @@ import {
   isTakenEmail,
 } from "@/lib/validation/email";
 import { formatRelative } from "@/lib/utils";
+import type { WingSummary } from "@/lib/api/wings";
 import { UserVaultSection } from "@/components/vault/UserVaultSection";
 import { DeleteUserDialog } from "@/components/users/DeleteUserDialog";
 import { passwordError } from "@/components/users/SetPasswordForm";
@@ -40,6 +41,7 @@ export function UserEditor({
   initial,
   workflows,
   teams,
+  wings = [],
   mode,
   defaultDisplayName = "",
   takenEmails = [],
@@ -47,6 +49,7 @@ export function UserEditor({
   initial?: TenantUser;
   workflows: WorkflowSummary[];
   teams: TeamSummary[];
+  wings?: WingSummary[];
   mode: "create" | "edit";
   defaultDisplayName?: string;
   takenEmails?: string[];
@@ -66,6 +69,7 @@ export function UserEditor({
           timezone: initial.timezone || browserTimezone(),
           workflowIds: initial.workflowIds,
           teamIds: initial.teamIds,
+          wingIds: initial.wingIds,
         }
       : {
           displayName: defaultDisplayName,
@@ -76,6 +80,7 @@ export function UserEditor({
           timezone: browserTimezone(),
           workflowIds: [],
           teamIds: [],
+          wingIds: [],
         },
   );
   const [busy, setBusy] = useState<"save" | "delete" | "sync" | null>(null);
@@ -117,6 +122,16 @@ export function UserEditor({
         ? current.teamIds.filter((id) => id !== teamId)
         : [...current.teamIds, teamId],
     }));
+  }
+
+  function toggleWing(wingId: string) {
+    setForm((current) => {
+      const ids = current.wingIds ?? [];
+      return {
+        ...current,
+        wingIds: ids.includes(wingId) ? ids.filter((id) => id !== wingId) : [...ids, wingId],
+      };
+    });
   }
 
   function showError(message: string) {
@@ -179,6 +194,7 @@ export function UserEditor({
         timezone: form.timezone,
         workflowIds: form.workflowIds,
         teamIds: form.teamIds,
+        wingIds: form.wingIds,
         ...(password
           ? { password, passwordConfirm }
           : {}),
@@ -193,6 +209,7 @@ export function UserEditor({
         timezone: updated.timezone || "UTC",
         workflowIds: updated.workflowIds,
         teamIds: updated.teamIds,
+        wingIds: updated.wingIds,
       });
       setPassword("");
       setPasswordConfirm("");
@@ -242,6 +259,7 @@ export function UserEditor({
         timezone: updated.timezone || "UTC",
         workflowIds: updated.workflowIds,
         teamIds: updated.teamIds,
+        wingIds: updated.wingIds,
       });
       showSuccess(
         updated.temporaryPassword
@@ -616,6 +634,41 @@ export function UserEditor({
           ) : null}
         </ul>
       </section>
+
+      {wings.length > 0 ? (
+        <section className="rounded-xl border border-line bg-raised/40 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">Wings</h2>
+              <p className="text-xs text-slate-muted">
+                Business roles this user holds. Active wings show in their workspace.
+              </p>
+            </div>
+            <Badge tone="info">{(form.wingIds ?? []).length} selected</Badge>
+          </div>
+          <ul className="max-h-72 divide-y divide-line overflow-y-auto rounded-md border border-line">
+            {wings.map((wing) => (
+              <li key={wing.id}>
+                <label className="flex cursor-pointer items-center gap-2.5 px-2.5 py-1.5 hover:bg-mist/60">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-teal"
+                    checked={(form.wingIds ?? []).includes(wing.id)}
+                    onChange={() => toggleWing(wing.id)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{wing.name}</span>
+                    <span className="mono-cell block truncate text-[11px] text-slate-muted">
+                      {wing.designation || wing.slug}
+                    </span>
+                  </span>
+                  {wing.status !== "active" ? <Badge tone="warning">{wing.status}</Badge> : null}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {confirmDelete && initial ? (
         <DeleteUserDialog
