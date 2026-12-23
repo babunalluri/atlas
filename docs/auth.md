@@ -8,7 +8,7 @@ JWKS. Claims stay stable so tenant RBAC does not change.
 | Layer | Choice | Why |
 | --- | --- | --- |
 | **Identity (IdP)** | **Keycloak** (Apache 2.0, self-hosted) | Free forever on OCI/local; orgs/groups; OIDC; Admin UI for users/invites |
-| **Web session** | **Auth.js** (`next-auth`) Keycloak provider | Open-source session layer; no SaaS fee |
+| **Web session** | **Atlas API `/auth/*`** (backend-for-frontend) | Static React app holds no client secret; refresh token in an httpOnly cookie |
 | **API trust** | FastAPI JWKS verify | RS256 + issuer/audience — point at Keycloak |
 | **Edge / API gateway** | **Optional Traefik or Apache APISIX** | TLS, routing, rate limits only — **not** a user database |
 | **Customer chat OTP / PATs** | Unchanged | Never went through staff IdP |
@@ -18,8 +18,8 @@ do not give you signup, orgs, or invites. Put Keycloak (or Zitadel) behind the
 gateway if you want one public entrypoint.
 
 ```text
-Browser → (optional Traefik) → Next.js (Auth.js)
-                ↓ OIDC login
+Browser (React SPA) → (optional Traefik) → Atlas API /auth/*
+                ↓ password grant or OIDC code + PKCE
             Keycloak
                 ↓ access JWT (org_id, org_role, platform_admin, …)
             Atlas API (JWKS verify) → tenants.auth_org_id / memberships
@@ -52,43 +52,71 @@ AUTH_JWKS_URL=http://localhost:8080/realms/atlas/protocol/openid-connect/certs
 AUTH_AUDIENCE=atlas-web
 KEYCLOAK_ADMIN_URL=http://localhost:8080
 # KEYCLOAK_ADMIN / KEYCLOAK_ADMIN_PASSWORD — see `.env.example`
-# Web (Auth.js)
-AUTH_URL=http://localhost:3000
-AUTH_SECRET=<random 32+ chars>
-AUTH_KEYCLOAK_ID=atlas-web
-AUTH_KEYCLOAK_SECRET=<from Keycloak client>
-AUTH_KEYCLOAK_ISSUER=http://localhost:8080/realms/atlas
-# Docker Compose web container also sets:
-# AUTH_KEYCLOAK_INTERNAL_ISSUER=http://keycloak:8080/realms/atlas
-NEXT_PUBLIC_AUTH_PROVIDER=keycloak
+# Browser sign-in (API /auth/*, confidential client)
+KEYCLOAK_CLIENT_ID=atlas-web
+KEYCLOAK_CLIENT_SECRET=<from Keycloak client>   # alias: AUTH_KEYCLOAK_SECRET
+API_PUBLIC_URL=http://localhost:7777   # OIDC redirect = API_PUBLIC_URL/auth/oidc/callback
+APP_PUBLIC_URL=http://localhost:3000   # web origin to return to after sign-in
+CORS_ORIGINS=http://localhost:3000     # must include the web origin
+AUTH_SOCIAL_PROVIDERS=google,microsoft # Keycloak IdP aliases shown as buttons
+# AUTH_COOKIE_SECURE=true              # optional override (default: Secure outside development)
+
+# Web (Vite, compiled into the bundle at build time)
+VITE_API_URL=http://localhost:7777
+VITE_APP_URL=http://localhost:3000
+VITE_KEYCLOAK_ISSUER=http://localhost:8080/realms/atlas
 ```
 
-Set `AUTH_DISABLED=false` and `NEXT_PUBLIC_DEV_AUTH=false` for real OIDC locally.
-
-**Production fail-closed:** the web app refuses committed placeholder values for
-`AUTH_SECRET` / `AUTH_KEYCLOAK_SECRET` when `NODE_ENV=production`. Missing or
-placeholder config returns **503** on non-public routes instead of minting
-sessions with a known secret.
+Set `AUTH_DISABLED=false` and `VITE_DEV_AUTH=false` for real OIDC locally.
+`VITE_DEV_AUTH=true` skips sign-in and sends `x-dev-*` headers
+(`VITE_DEV_TENANT_ID`, `VITE_DEV_USER_ID`, `VITE_DEV_ROLE`); it only works with
+backend `AUTH_DISABLED=true` and never belongs in shared environments.
 
 **Compose split-horizon:** browsers use `localhost:8080` (authorization + `iss`);
-the `web` service talks to Keycloak via `AUTH_KEYCLOAK_INTERNAL_ISSUER`
-(`http://keycloak:8080/...`) for token exchange. `KC_HOSTNAME=localhost` keeps
-token `iss` aligned with `AUTH_ISSUER`.
+the backend talks to Keycloak via `KEYCLOAK_ADMIN_URL`
+(`http://keycloak:8080` in Compose) for token exchange. `KC_HOSTNAME=localhost`
+keeps token `iss` aligned with `AUTH_ISSUER`.
 
-Access tokens are short-lived; Auth.js refreshes them via the Keycloak refresh
-token before calling the Atlas API. Access tokens must include `org_id`,
+**Session model:** the web app is a static bundle and cannot keep a client
+secret, so sign-in lives in the API:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /auth/config` | Sign-in options (password + `AUTH_SOCIAL_PROVIDERS`) |
+| `POST /auth/login` | Username + password (Direct Access Grants) |
+| `GET /auth/oidc/start?provider=google\|microsoft&return_to=…` | Authorization code + PKCE redirect to Keycloak (`kc_idp_hint`) |
+| `GET /auth/oidc/callback` | Code exchange, then back to `APP_PUBLIC_URL` |
+| `POST /auth/refresh` | New access token from the refresh cookie |
+| `POST /auth/logout` | End the Keycloak session, clear the cookie |
+
+The refresh token lives in an httpOnly cookie `atlas_rt` scoped to
+`Path=/auth` (`SameSite=Lax`, `Secure` outside development). The browser keeps
+only the short-lived access token in memory and renews it via `/auth/refresh`.
+State-changing `/auth` calls require the header `X-Atlas-Auth: 1`, which forces a
+CORS preflight against `CORS_ORIGINS` (CSRF defence). Web and API must be
+**same-site** (e.g. `pilot.example.com` and `api.pilot.example.com`) so the
+cookie is sent with `credentials: 'include'`.
+
+Access tokens must include `org_id`,
 `org_role`, `platform_admin` (optional), `email` (for invite binding), and
 audience `atlas-web` (realm client mappers in `infra/keycloak/atlas-realm.json`).
 
-**Sign in:** Atlas opens a modal on the home page and exchanges username/password
-for tokens via Keycloak **Direct Access Grants** (Resource Owner Password
-Credentials). Auth.js stores the same JWT session as the OIDC provider
-(`access_token`, refresh, `org_id`). The browser does **not** redirect to
-Keycloak’s hosted login for the happy path. **Forgot Password?** still uses
+**Sign in:** Atlas opens a modal on the home page and posts username/password to
+`POST /auth/login`, which exchanges them for tokens via Keycloak **Direct Access
+Grants** (Resource Owner Password Credentials) using the confidential client.
+The browser does **not** redirect to Keycloak’s hosted login for the happy path. **Forgot Password?** still uses
 Keycloak’s reset URL (`…/login-actions/reset-credentials`). Client `atlas-web`
 must have Direct Access Grants enabled (set in `atlas-realm.json`; on an
 existing volume, enable it in Admin → Clients → atlas-web, or Atlas can PATCH
 it via the Admin API).
+
+**Continue with Google / Microsoft:** buttons come from `AUTH_SOCIAL_PROVIDERS`
+(default `google,microsoft`) — each value is a Keycloak identity-provider alias.
+Configure those IdPs in the realm (Identity providers → Google / Microsoft) with
+your Google and Microsoft Entra client credentials, and add
+`API_PUBLIC_URL/auth/oidc/callback` to **Clients → atlas-web → Valid redirect
+URIs**. The flow goes `/auth/oidc/start` → Keycloak (`kc_idp_hint`) → provider →
+`/auth/oidc/callback` → `APP_PUBLIC_URL`.
 
 **Branded login UI:** custom theme `atlas` in `infra/keycloak/themes/` (Atlas fonts/colors;
 see [Keycloak themes](https://www.keycloak.org/ui-customization/themes)). Fresh Compose imports
@@ -104,8 +132,8 @@ In Keycloak Admin → Realm settings → User profile, set unmanaged attribute
 policy to **Enabled** so `org_id` / `org_role` / `platform_admin` can be edited
 on users.
 
-Sign-out uses Keycloak RP-initiated logout (`end_session_endpoint`) so the SSO
-session ends — not only the Auth.js cookie.
+Sign-out (`POST /auth/logout`) revokes the refresh token at Keycloak’s logout
+endpoint so the SSO session ends — not only the `atlas_rt` cookie.
 
 If you already imported the realm before mapper updates, either delete the
 `keycloak_data` volume and re-import, or add the mappers manually in the Admin UI.

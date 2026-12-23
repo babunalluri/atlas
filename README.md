@@ -1,6 +1,6 @@
 # Multi-Tenant Agent SaaS
 
-A branded platform for configuring and operating tenant-isolated Agno agents. The runtime uses AgentOS over FastAPI, Postgres/pgvector for durable state, **Keycloak (OIDC)** for staff identity, and Next.js for the admin and customer experiences.
+A branded platform for configuring and operating tenant-isolated Agno agents. The runtime uses AgentOS over FastAPI, Postgres/pgvector for durable state, **Keycloak (OIDC)** for staff identity, and a Vite + React single-page app for the admin and customer experiences.
 
 ## Architecture
 
@@ -17,7 +17,7 @@ See [docs/architecture.md](docs/architecture.md), [docs/auth.md](docs/auth.md), 
 
 ```text
 apps/backend   Python AgentOS API, factories, RLS, admin routes
-apps/web       Next.js admin + branded customer chat
+apps/web       Vite + React SPA: admin + branded customer chat
 packages/contracts  Shared / generated OpenAPI types
 docker-compose.yml  Postgres (pgvector) + backend + web
 ```
@@ -28,7 +28,7 @@ docker-compose.yml  Postgres (pgvector) + backend + web
    ```sh
    cp .env.example .env
    ```
-2. Default local auth is **Keycloak OIDC** (`AUTH_DISABLED=false`, `NEXT_PUBLIC_DEV_AUTH=false`). Start Keycloak with Compose (port 8080). Put secrets in `.env` / `apps/web/.env.local`. For a no-IdP bypass only, set both auth flags to `true` (never in shared environments).
+2. Default local auth is **Keycloak OIDC** (`AUTH_DISABLED=false`, `VITE_DEV_AUTH=false`). Start Keycloak with Compose (port 8080). Put secrets in `.env` (the web app holds none; sign-in runs through the API's `/auth/*` endpoints). For a no-IdP bypass only, set both auth flags to `true` (never in shared environments).
 3. Start the stack:
    ```sh
    docker compose up --build
@@ -68,7 +68,7 @@ for the implementation template and security requirements.
 ## Staff authentication (Keycloak)
 
 See [docs/auth.md](docs/auth.md). Atlas verifies OIDC JWTs via JWKS (`AUTH_ISSUER` /
-`AUTH_JWKS_URL`). Web sign-in uses Auth.js + Keycloak — **Clerk is not required**.
+`AUTH_JWKS_URL`). Web sign-in goes through the API (`/auth/*`, backend-for-frontend with an httpOnly refresh cookie) to Keycloak — **Clerk is not required**.
 
 IdP access-token claims should include:
 

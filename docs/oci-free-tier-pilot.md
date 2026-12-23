@@ -88,18 +88,21 @@ or public IP.
 ENVIRONMENT=staging
 LOG_LEVEL=INFO
 
-# Public URLs (must match what browsers hit)
-APP_PUBLIC_URL=https://pilot.example.com
-NEXT_PUBLIC_APP_URL=https://pilot.example.com
-NEXT_PUBLIC_AGENTOS_URL=https://pilot.example.com
-BACKEND_URL=https://pilot.example.com
-CORS_ORIGINS=https://pilot.example.com
+# Public URLs (must match what browsers hit). Web and API must be same-site
+# (e.g. pilot.example.com + api.pilot.example.com) for the sign-in cookie.
+# docker-compose.pilot.yml turns these into the web build args
+# (VITE_APP_URL / VITE_API_URL / VITE_KEYCLOAK_ISSUER) and the backend's
+# APP_PUBLIC_URL / API_PUBLIC_URL / CORS_ORIGINS.
+PUBLIC_WEB_URL=https://pilot.example.com
+PUBLIC_AGENTOS_URL=https://api.pilot.example.com
+PUBLIC_KEYCLOAK_ISSUER=https://auth.pilot.example.com/realms/atlas
+BACKEND_URL=https://api.pilot.example.com
 
 # Strong secrets — generate fresh values; never reuse dev defaults
 POSTGRES_PASSWORD=<random>
 POSTGRES_APP_PASSWORD=<random>
 CREDENTIAL_ENCRYPTION_KEY=<fernet-key>
-AUTH_SECRET=<random-32+-chars>
+AUTH_KEYCLOAK_SECRET=<atlas-web client secret>   # backend KEYCLOAK_CLIENT_SECRET
 SANDBOX_INTERNAL_TOKEN=<random>
 REDIS_PASSWORD=<random>
 
@@ -107,16 +110,14 @@ REDIS_PASSWORD=<random>
 AUTH_ISSUER=https://auth.pilot.example.com/realms/atlas
 AUTH_JWKS_URL=http://keycloak:8080/realms/atlas/protocol/openid-connect/certs
 AUTH_AUDIENCE=atlas-web
-AUTH_URL=https://pilot.example.com
-AUTH_KEYCLOAK_ISSUER=https://auth.pilot.example.com/realms/atlas
-NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER=https://auth.pilot.example.com/realms/atlas
+# Optional: Keycloak IdP aliases for "Continue with Google / Microsoft"
+# AUTH_SOCIAL_PROVIDERS=google,microsoft
 
 # Redis (in-compose — not OCI Cache)
 REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0
 
 # Keep auth on
 AUTH_DISABLED=false
-NEXT_PUBLIC_DEV_AUTH=false
 
 # Outbound hosts that REST / MCP tools may call
 REST_TOOL_ALLOWED_HOSTS=httpbin.org
@@ -125,8 +126,8 @@ REST_TOOL_ALLOWED_HOSTS=httpbin.org
 OPENAI_API_KEY=
 ```
 
-Create `apps/web/.env.local` with the same Auth.js / Keycloak values if you
-override web-only settings.
+The web image has no runtime env: its URLs are compiled into the bundle from
+the `PUBLIC_*` values above, so rebuild `web` whenever they change.
 
 ### Keycloak hostname
 
@@ -144,44 +145,42 @@ services:
     environment:
       TZ: Asia/Kolkata
       WEB_CONCURRENCY: "1"
+      CORS_ORIGINS: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
+      APP_PUBLIC_URL: ${PUBLIC_WEB_URL}
+      API_PUBLIC_URL: ${PUBLIC_AGENTOS_URL:?set PUBLIC_AGENTOS_URL}
   web:
-    # Prefer production Next image on Always Free (next dev ≈ 4–5 GiB).
-    # Prefer the IP-ready template `docker-compose.pilot.oci.example.yml` on the
-    # host (operator-owned; never blind rsync). Plain `volumes: []` does NOT
-    # clear base bind mounts — use Compose `!reset` (requires Compose >= 2.24):
+    # Production image = nginx serving the static build on :3000 (no Node).
+    # Plain `volumes: []` does NOT clear base bind mounts — use Compose
+    # `!reset` (requires Compose >= 2.24):
     build:
       context: ./apps/web
       target: production
-    environment:
-      TZ: Asia/Kolkata
-      AUTH_KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/atlas
-      AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
-      AUTH_KEYCLOAK_SECRET: ${AUTH_KEYCLOAK_SECRET:?set AUTH_KEYCLOAK_SECRET}
+      args:
+        VITE_API_URL: ${PUBLIC_AGENTOS_URL:?set PUBLIC_AGENTOS_URL}
+        VITE_APP_URL: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
+        VITE_KEYCLOAK_ISSUER: ${PUBLIC_KEYCLOAK_ISSUER:?set PUBLIC_KEYCLOAK_ISSUER}
     volumes: !reset []
     command: !reset null
+    environment: !reset {}
 ```
 
-> **Verified Aug 2026 (OCI pilot `137.23.61.107`):** the live host
-> `docker-compose.pilot.yml` was a **thin IP-only** overlay (CORS / Keycloak /
-> `NEXT_PUBLIC_*`). Compose still used the base **`next dev`** web service
-> (`Cmd=npm run dev`, no `/app/server.js`, ~1.3 GiB `next-server` RSS at idle).
-> That matches the “event loop starvation / OOM” risk on 2 OCPU / 12 GB.
->
-> Copy [`docker-compose.pilot.oci.example.yml`](../docker-compose.pilot.oci.example.yml)
-> to the host as `docker-compose.pilot.yml` (operator copy — never blind rsync).
-> Then rebuild web:
+> **Use the production web image on the pilot.** The base `docker-compose.yml`
+> `web` service is the Vite dev server (`npm run dev`, bind-mounted source) —
+> fine on a laptop, wasteful on 2 OCPU / 12 GB. The pilot overlay must switch it
+> to the nginx `production` target as above. Then rebuild and check web:
 >
 > ```bash
 > docker compose -f docker-compose.yml -f docker-compose.pilot.yml up -d --build web
-> docker exec atlas-web-1 ls /app/server.js          # must exist
-> docker exec atlas-web-1 ls /app/node_modules/next  # must exist (standalone deps)
-> docker inspect atlas-web-1 --format '{{json .Config.Cmd}}'  # expect ["node","server.js"]
+> docker exec atlas-web-1 wget -qO- http://127.0.0.1:3000/healthz   # expect ok
+> docker inspect atlas-web-1 --format '{{json .Config.Cmd}}'  # expect ["nginx","-g","daemon off;"]
 > ```
 >
-> Also ensure base `docker-compose.yml` passes `AUTH_KEYCLOAK_SECRET` from `.env`
-> (not the hardcoded `atlas-web-dev-secret-change-me`); production `NODE_ENV`
-> rejects that placeholder and the web app returns 500.
-Register Keycloak redirect URIs for `https://pilot.example.com/*`.
+> Set `AUTH_KEYCLOAK_SECRET` in `.env` — base `docker-compose.yml` passes it to
+> the backend as `KEYCLOAK_CLIENT_SECRET` and otherwise falls back to the dev
+> placeholder `atlas-web-dev-secret-change-me`.
+
+Register the Keycloak redirect URI `https://api.pilot.example.com/auth/oidc/callback`
+(Clients → atlas-web → Valid redirect URIs).
 
 ## 3. Build sandbox image and start
 
@@ -204,20 +203,23 @@ curl -sf -o /dev/null -w '%{http_code}\n' http://localhost:3000
 
 **Option A — Always Free Load Balancer (recommended)**
 
-- Backend set: VM port **3000** (web) — Next.js proxies API to backend internally
-- Or route `/` → web, `/v1` + `/admin` → backend if you split paths
+- Host rules: `pilot.example.com` → VM :3000 (web), `api.pilot.example.com` →
+  VM :7777 (backend), `auth.pilot.example.com` → VM :8080 (Keycloak). The web
+  container serves static files only — it does **not** proxy the API.
 - Terminate TLS on the LB with your certificate
-- Point DNS `pilot.example.com` → LB IP
-- Point DNS `auth.pilot.example.com` → same LB with host rule → Keycloak :8080
+- Point DNS for all three hosts → LB IP
 
 **Option B — Caddy/nginx on the VM**
 
-- Reverse proxy `:443` → `web:3000` and `auth.*` → `keycloak:8080`
+- Reverse proxy `:443` → `web:3000`, `api.*` → `backend:7777` and `auth.*` →
+  `keycloak:8080` (see [`oci-pilot-tls.md`](./oci-pilot-tls.md))
 - Use Let's Encrypt (Certbot or Caddy auto-TLS)
 - Simpler; no LB quota used
 
-For a quick IP-only smoke test (no TLS): use `http://<public-ip>:3000` and
-adjust Keycloak `KC_HOSTNAME` accordingly — OIDC in browsers prefers HTTPS.
+For a quick IP-only smoke test (no TLS): use `http://<public-ip>:3000` (web) and
+`http://<public-ip>:7777` (API) as `PUBLIC_WEB_URL` / `PUBLIC_AGENTOS_URL`,
+adjust Keycloak `KC_HOSTNAME` accordingly, and set `AUTH_COOKIE_SECURE=false`
+so the sign-in cookie works over plain HTTP — OIDC in browsers prefers HTTPS.
 
 ## 5. Post-deploy checklist
 
@@ -234,12 +236,12 @@ adjust Keycloak `KC_HOSTNAME` accordingly — OIDC in browsers prefers HTTPS.
 | Postgres | ~1 GB |
 | Keycloak | ~1 GB |
 | Backend (2 workers) | ~1–1.5 GB |
-| Web (Next.js) | ~512 MB–1 GB (**production** target); `next dev` can use **4–5 GiB** — avoid on Always Free |
+| Web (nginx, static files) | ~10–50 MB (**production** target); avoid the Vite dev server on Always Free |
 | Redis | ~256 MB |
 | MinIO + sandbox-manager | ~512 MB |
 | OS + Docker | ~1 GB |
 
-Total ≈ **5–6 GB** with production web — comfortable headroom for pilot. If
+Total ≈ **5 GB** with production web — comfortable headroom for pilot. If
 tight, stop unused services and set `WEB_CONCURRENCY=1`.
 
 Set container `TZ=Asia/Kolkata` (Compose defaults this) so backend/web logs match

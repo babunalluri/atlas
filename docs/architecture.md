@@ -3,7 +3,8 @@
 ## Runtime topology
 
 ```text
-Browser (Next.js)
+Browser (Vite + React SPA, static files from nginx)
+  ├─ Sign-in ──cookie──▶ AgentOS /auth/* (BFF → Keycloak)
   ├─ Admin UI ──JWT──▶ AgentOS /admin/* + /v1/agents/tenant-agent/runs
   │                    + /interfaces/agui|a2a (JWT, factory-backed)
   └─ Customer chat / embed ──guest──▶ AgentOS /public/t/{slug}/…/runs

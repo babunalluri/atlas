@@ -15,7 +15,7 @@ For a **$0 non-production pilot** on one Always Free VM, see
 | Concern | OCI service |
 | --- | --- |
 | Backend / AgentOS | **OKE** Deployment (or Container Instances) behind a Flexible Load Balancer |
-| Frontend (Next.js) | OKE Deployment / Container Instances, or Object Storage + CDN if statically exportable |
+| Frontend (Vite + React SPA) | Static build: the nginx `production` image on OKE / Container Instances, or `apps/web/dist` on Object Storage + CDN (SPA fallback to `index.html`); `VITE_*` URLs are baked in at build time |
 | Database | **PostgreSQL** (BaseDB / HeatWave MySQL is **not** a drop-in — use Postgres) with **pgvector** |
 | Documents / exports | **Object Storage** + pre-authenticated or signed URLs |
 | Container images | **OCIR** (Oracle Cloud Infrastructure Registry) |
