@@ -43,7 +43,9 @@
       "secret": "atlas-web-dev-secret-change-me",
       "redirectUris": [
         "http://localhost:3000/*",
-        "http://127.0.0.1:3000/*"
+        "http://127.0.0.1:3000/*",
+        "http://localhost:7777/auth/oidc/callback",
+        "http://127.0.0.1:7777/auth/oidc/callback"
       ],
       "webOrigins": [
         "http://localhost:3000",

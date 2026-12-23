@@ -72,6 +72,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
             or path.startswith("/api/billing/webhooks/")
             or path.startswith("/admin/onboarding")
             or path.startswith("/internal/sandbox/")
+            or path.startswith("/auth/")
         ):
             return await call_next(request)
 

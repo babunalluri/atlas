@@ -75,6 +75,7 @@ from app.api import workflow_access as workflow_access_api
 from app.api import customers as customers_api
 from app.api import dashboard as dashboard_api
 from app.api import wing_api
+from app.auth import session_api
 from app.api import wings as wings_api
 from app.api import users as users_api
 from app.auth.dependencies import require_tenant
@@ -626,6 +627,7 @@ def create_app() -> FastAPI:
     base_app.include_router(wings_api.departments_router)
     base_app.include_router(wings_api.access_router)
     base_app.include_router(wing_api.router)
+    base_app.include_router(session_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
     base_app.include_router(sessions_api.router)

@@ -367,6 +367,21 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("APP_PUBLIC_URL", "NEXT_PUBLIC_APP_URL"),
         description="Public web origin for approval links in email auto-replies.",
     )
+    api_public_url: str = Field(
+        default="http://localhost:7777",
+        validation_alias=AliasChoices("API_PUBLIC_URL", "BACKEND_API_PUBLIC_URL"),
+        description="Origin browsers use to reach this API (OIDC redirect URI).",
+    )
+    auth_social_providers: Annotated[list[str], NoDecode] = Field(
+        default=["google", "microsoft"],
+        validation_alias=AliasChoices("AUTH_SOCIAL_PROVIDERS", "BACKEND_AUTH_SOCIAL_PROVIDERS"),
+        description="Keycloak identity-provider aliases offered as sign-in buttons.",
+    )
+    auth_cookie_secure: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AUTH_COOKIE_SECURE", "BACKEND_AUTH_COOKIE_SECURE"),
+        description="Secure flag for session cookies. Empty: on outside development.",
+    )
     dev_user_password: SecretStr = Field(
         default=SecretStr("atlas-dev-password"),
         validation_alias=AliasChoices("DEV_USER_PASSWORD", "BACKEND_DEV_USER_PASSWORD"),
@@ -431,6 +446,13 @@ class Settings(BaseSettings):
     def require_async_driver(cls, value: str) -> str:
         if value.startswith("postgresql://"):
             return value.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return value
+
+    @field_validator("auth_social_providers", mode="before")
+    @classmethod
+    def parse_social_providers(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip().lower() for item in value.split(",") if item.strip()]
         return value
 
     @field_validator("cors_origins", mode="before")
