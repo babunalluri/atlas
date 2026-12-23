@@ -2616,6 +2616,18 @@ class ToolDefinitionRepository(TenantRepository):
         )
         return rows.all()
 
+    async def categories(self) -> Sequence[str]:
+        rows = await self.session.scalars(
+            select(ToolDefinition.category)
+            .where(
+                ToolDefinition.tenant_id == self.context.tenant_id,
+                ToolDefinition.category.is_not(None),
+            )
+            .distinct()
+            .order_by(ToolDefinition.category)
+        )
+        return [row for row in rows.all() if row]
+
     async def get(
         self, definition_id: uuid.UUID, *, lock: bool = False
     ) -> ToolDefinition | None:

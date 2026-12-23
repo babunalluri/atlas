@@ -1,8 +1,11 @@
+import logging
+import time
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,7 +33,13 @@ from app.db.repositories import (
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 from app.tools.custom import CUSTOM_TOOL_BY_KEY
-from app.tools.direct_call import DirectCallError, describe_tool_functions
+from app.tools.direct_call import (
+    DirectCallError,
+    check_arguments,
+    describe_tool_functions,
+    invoke_tool_function,
+    prepare_tool_function,
+)
 from app.tools.providers import (
     PROVIDERS,
     custom_tool_catalog,
@@ -46,6 +55,8 @@ from app.tools.sandbox.templates import (
 from app.tools.sandbox.validator import SandboxValidationError, validate_dependencies
 from app.tools.toolkit_catalog import TOOLKIT_BY_KEY, toolkit_availability
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/admin/tools", tags=["admin-tools"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
@@ -59,6 +70,7 @@ def _out(row: ToolDefinition) -> ToolDefinitionOut:
         name=row.name,
         slug=row.slug,
         description=row.description,
+        category=row.category,
         kind=row.kind,
         http_method=row.http_method,
         base_url=row.base_url,
@@ -129,6 +141,7 @@ def _row_values(row: ToolDefinition) -> dict[str, Any]:
         "name": row.name,
         "slug": row.slug,
         "description": row.description,
+        "category": row.category,
         "kind": row.kind,
         "http_method": row.http_method,
         "base_url": row.base_url,
@@ -340,6 +353,12 @@ async def list_providers(context: AdminContext) -> list[ToolProviderCatalogOut]:
     return [ToolProviderCatalogOut.model_validate(item) for item in provider_catalog()]
 
 
+@router.get("/categories", response_model=list[str])
+async def list_tool_categories(context: AdminContext, session: TenantSession) -> list[str]:
+    """Categories already used by this workspace's tools, for suggestions."""
+    return await ToolDefinitionRepository(session, context).categories()
+
+
 @router.get("/toolkits")
 async def list_toolkits(context: AdminContext) -> list[dict[str, Any]]:
     return toolkit_catalog()
@@ -443,14 +462,22 @@ async def get_tool(
 
 @router.get("/{tool_id}/functions")
 async def list_tool_functions(
-    tool_id: uuid.UUID, context: AdminContext, session: TenantSession
+    tool_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+    version: Annotated[Literal["draft", "published"], Query()] = "published",
 ) -> dict[str, Any]:
-    """The functions a tool exposes, for picking one in a flow tool step."""
+    """The functions a tool exposes, for a flow tool step or the test panel.
+
+    ``version=draft`` describes an editable Python tool's latest saved draft.
+    """
     row = await ToolDefinitionRepository(session, context).get(tool_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Tool not found")
     try:
-        functions = await describe_tool_functions(session, context, row)
+        functions = await describe_tool_functions(
+            session, context, row, prefer_draft=version == "draft"
+        )
     except DirectCallError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return {"id": str(row.id), "slug": row.slug, "name": row.name, "functions": functions}
@@ -699,6 +726,87 @@ async def test_tool(
     return await _inspect_definition(row, context, session, settings, test=True)
 
 
+class ToolRunIn(BaseModel):
+    function: str = Field(min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    # Editable Python tools: run the latest saved draft instead of the live version.
+    version: Literal["draft", "published"] = "published"
+    # A function that needs approval runs only when the admin confirmed it.
+    confirm: bool = False
+
+
+class ToolRunOut(BaseModel):
+    function: str
+    ok: bool
+    result: Any = None
+    error: str | None = None
+    duration_ms: int
+
+
+MAX_RUN_ERROR_CHARS = 2000
+
+
+@router.post("/{tool_id}/run", response_model=ToolRunOut)
+async def run_tool_function(
+    tool_id: uuid.UUID,
+    body: ToolRunIn,
+    context: AdminContext,
+    session: TenantSession,
+) -> ToolRunOut:
+    """Call one function of a tool with the given arguments (the Test Tool panel).
+
+    The tool is built exactly as an agent run builds it, so the same outbound
+    allowlist, credentials and sandbox apply. Every run is audited.
+    """
+    repo = ToolDefinitionRepository(session, context)
+    row = await repo.get(tool_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        target = await prepare_tool_function(
+            session,
+            context,
+            row,
+            body.function,
+            prefer_draft=body.version == "draft",
+            approved=body.confirm,
+        )
+    except DirectCallError as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                status_code=403,
+                detail="This function needs approval. Confirm the run to call it.",
+            ) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    try:
+        check_arguments(target, body.arguments)
+    except DirectCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    started = time.monotonic()
+    ok, result, error = True, None, None
+    try:
+        result = await invoke_tool_function(target, body.arguments)
+    except DirectCallError as exc:  # timeouts, oversized results
+        ok, error = False, str(exc)
+    except Exception as exc:  # the tool's own failure is the test result
+        ok, error = False, (str(exc) or type(exc).__name__)[:MAX_RUN_ERROR_CHARS]
+    duration_ms = int((time.monotonic() - started) * 1000)
+    await repo.audit(
+        action="tool.run",
+        resource_type="tool_definition",
+        resource_id=str(row.id),
+        details={
+            "function": body.function,
+            "version": body.version,
+            "ok": ok,
+            "confirmed": bool(body.confirm and target.requires_approval),
+        },
+    )
+    return ToolRunOut(
+        function=body.function, ok=ok, result=result, error=error, duration_ms=duration_ms
+    )
+
+
 @router.get("/{tool_id}/capabilities", response_model=ToolValidationOut)
 async def enumerate_tool_capabilities(
     tool_id: uuid.UUID,
@@ -728,3 +836,63 @@ async def delete_tool(
     if not deleted:
         raise HTTPException(status_code=404, detail="Tool not found")
     return Response(status_code=204)
+
+
+assist_router = APIRouter(prefix="/admin/tool-assist", tags=["admin-tools"])
+
+
+class GeneratePythonToolIn(BaseModel):
+    prompt: str = Field(min_length=10, max_length=4000)
+    model_id: str = "openai:gpt-4.1-mini"
+
+
+class GeneratedPythonToolOut(BaseModel):
+    name: str
+    slug: str
+    description: str
+    category: str | None
+    source_code: str
+    settings: dict[str, Any]
+    functions: list[str]
+    # Set when the sandbox validator rejects the draft; the admin can fix it.
+    problem: str | None = None
+
+
+@assist_router.post("/generate-python", response_model=GeneratedPythonToolOut)
+async def generate_python_tool(
+    body: GeneratePythonToolIn, context: AdminContext, session: TenantSession
+) -> GeneratedPythonToolOut:
+    """Draft an editable Python tool from a description. Nothing is saved."""
+    from app.billing.enforcement import require_credits_for_run
+    from app.db.repositories import clean_category
+    from app.teams.assist import slugify
+    from app.tools import assist
+
+    await require_credits_for_run(session, context, preview=True)
+    try:
+        draft = await assist.generate_python_tool(
+            session,
+            context,
+            prompt=body.prompt,
+            model_id=body.model_id,
+            categories=await ToolDefinitionRepository(session, context).categories(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # model/provider failures: log, don't echo internals
+        logger.exception("Python tool generation failed")
+        raise HTTPException(
+            status_code=502, detail="The model could not draft a tool"
+        ) from exc
+    check = assist.check_source(draft.source_code)
+    slug = slugify(draft.name)
+    return GeneratedPythonToolOut(
+        name=draft.name,
+        slug="python-tool" if slug == "team" else slug,
+        description=draft.description,
+        category=clean_category(draft.category),
+        source_code=draft.source_code,
+        settings=dict(draft.settings),
+        functions=check.functions,
+        problem=check.problem,
+    )

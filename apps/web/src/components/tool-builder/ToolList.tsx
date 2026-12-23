@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClassName } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Field";
+import { Input, Select } from "@/components/ui/Field";
 import {
   CloneIcon,
   ChevronLeftIcon,
@@ -32,6 +32,9 @@ import { cn, formatRelative } from "@/lib/utils";
 
 type ToolFamily = "api" | "python" | "mcp" | "toolkits";
 type StatusFilter = "all" | "active" | "inactive";
+
+/** Category filter values: every tool, tools with none, or one category name. */
+const ALL_CATEGORIES = "__all__";
 
 type ViewingSource = {
   version: number;
@@ -99,6 +102,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
   const [family, setFamily] = useState<ToolFamily>("api");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [category, setCategory] = useState<string>(ALL_CATEGORIES);
   const [page, setPage] = useState(1);
 
   const [versionsTool, setVersionsTool] = useState<ToolDefinition | null>(null);
@@ -111,6 +115,17 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
 
   const tabs = PRIMARY_TABS;
 
+  const categories = useMemo(() => {
+    const kinds = FAMILY_KINDS[family];
+    return [
+      ...new Set(
+        tools
+          .filter((tool) => kinds.includes(tool.kind) && tool.category)
+          .map((tool) => tool.category as string),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  }, [family, tools]);
+
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase();
     const kinds = FAMILY_KINDS[family];
@@ -118,13 +133,14 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
       if (!kinds.includes(tool.kind)) return false;
       if (status === "active" && !tool.active) return false;
       if (status === "inactive" && tool.active) return false;
+      if (category !== ALL_CATEGORIES && (tool.category ?? "") !== category) return false;
       if (!query) return true;
-      const haystack = [tool.name, tool.slug, tool.description]
+      const haystack = [tool.name, tool.slug, tool.description, tool.category ?? ""]
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [family, q, status, tools]);
+  }, [category, family, q, status, tools]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -356,6 +372,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
               aria-selected={selected}
               onClick={() => {
                 setFamily(tab.id);
+                setCategory(ALL_CATEGORIES);
                 setPage(1);
               }}
               className={cn(
@@ -376,7 +393,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
           <div className="flex flex-wrap items-center gap-2">
             <Input
               value={q}
-              placeholder="Search by name or slug…"
+              placeholder="Search by name, slug or category…"
               className="min-w-[220px] flex-1"
               onChange={(event) => {
                 setQ(event.target.value);
@@ -407,6 +424,24 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                 {label}
               </button>
             ))}
+            <div className="w-44">
+              <Select
+                aria-label="Filter by category"
+                value={category}
+                onChange={(event) => {
+                  setCategory(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value={ALL_CATEGORIES}>All categories</option>
+                <option value="">No category</option>
+                {categories.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-muted">
             <p>
@@ -443,8 +478,9 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
         </div>
 
         <div className="hidden items-center gap-3 border-b border-line px-4 py-2.5 md:flex">
-          <div className="grid min-w-0 flex-1 grid-cols-[1.6fr_0.7fr_0.55fr] gap-3">
+          <div className="grid min-w-0 flex-1 grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr] gap-3">
             <span className="th-label">Name</span>
+            <span className="th-label">Category</span>
             <span className="th-label">Kind</span>
             <span className="th-label">Status</span>
           </div>
@@ -458,7 +494,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
               <div className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-mist/70">
                 <Link
                   href={`/admin/tools/${tool.id}`}
-                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.7fr_0.55fr]"
+                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr]"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{tool.name}</p>
@@ -468,6 +504,9 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                         : `/${tool.slug}`}
                     </p>
                   </div>
+                  <p className="truncate text-sm text-ink-soft">
+                    {tool.category ?? <span className="text-slate-muted">—</span>}
+                  </p>
                   <div>
                     <Badge tone="info">{kindLabel(tool)}</Badge>
                   </div>

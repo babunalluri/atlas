@@ -133,6 +133,8 @@ class ToolDefinitionBase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=100)
     description: str | None = Field(default=None, max_length=4000)
+    # Free text that groups tools in the list; blank means none.
+    category: str | None = Field(default=None, max_length=100)
     kind: Literal[
         "http",
         "openapi",
@@ -190,6 +192,8 @@ class ToolDefinitionBase(BaseModel):
 
     @model_validator(mode="after")
     def validate_provider(self) -> "ToolDefinitionBase":
+        if self.category is not None:
+            self.category = " ".join(self.category.split()) or None
         parsed = validate_provider_config(self.kind, self.config)
         self.config = parsed.model_dump(mode="json", exclude_none=True)
         if self.kind == "http":
@@ -212,6 +216,8 @@ class ToolDefinitionCreateIn(ToolDefinitionBase):
 class ToolDefinitionUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=4000)
+    # "" clears the category.
+    category: str | None = Field(default=None, max_length=100)
     kind: Literal[
         "http", "openapi", "python_toolkit", "custom_python", "tenant_python", "mcp"
     ] | None = None

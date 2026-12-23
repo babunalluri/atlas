@@ -199,6 +199,7 @@ async def _collect_tool(
         "credential_id": None,
         "approval_required": row.approval_required,
         "active": row.active,
+        "category": row.category,
     }
     version_payload: dict[str, Any] | None = None
     if row.kind == "tenant_python":

@@ -667,6 +667,7 @@ class ToolDefinition(Base, TenantScoped, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     http_method: Mapped[str | None] = mapped_column(String(10), nullable=True)
     base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -688,6 +689,7 @@ class ToolDefinition(Base, TenantScoped, TimestampMixin):
     __table_args__ = (
         Index("uq_tool_definition_tenant_slug", "tenant_id", "slug", unique=True),
         Index("ix_tool_definitions_tenant_kind_active", "tenant_id", "kind", "active"),
+        Index("ix_tool_definitions_tenant_category", "tenant_id", "category"),
         UniqueConstraint("tenant_id", "id", name="uq_tool_definition_tenant_id"),
         ForeignKeyConstraint(
             ["tenant_id", "credential_id"],

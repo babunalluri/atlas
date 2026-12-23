@@ -78,7 +78,11 @@ def collect_functions(built: Any, *, approval_required: bool) -> dict[str, Calla
 
 
 async def _build_functions(
-    session: AsyncSession, context: TenantContext, tool: ToolDefinition
+    session: AsyncSession,
+    context: TenantContext,
+    tool: ToolDefinition,
+    *,
+    prefer_draft: bool = False,
 ) -> dict[str, CallableFunction]:
     from app.agent_runtime.factory import AgentFactoryService
 
@@ -88,20 +92,27 @@ async def _build_functions(
         tool_definition_id=tool.id, tool_key=None, config={}, credential_id=None
     )
     try:
-        built = await AgentFactoryService(session, context)._build_tool(binding)
+        built = await AgentFactoryService(session, context)._build_tool(
+            binding, prefer_draft=prefer_draft
+        )
     except Exception as exc:  # provider/config problems surface as one message
         raise DirectCallError(f"Tool could not be prepared: {exc}", status_code=422) from exc
     return collect_functions(built, approval_required=tool.approval_required)
 
 
 async def describe_tool_functions(
-    session: AsyncSession, context: TenantContext, tool: ToolDefinition
+    session: AsyncSession,
+    context: TenantContext,
+    tool: ToolDefinition,
+    *,
+    prefer_draft: bool = False,
 ) -> list[dict[str, Any]]:
     """Name, description, JSON-schema parameters and approval flag per function."""
     from agno.tools.function import Function
 
+    built = await _build_functions(session, context, tool, prefer_draft=prefer_draft)
     described: list[dict[str, Any]] = []
-    for name, fn in sorted((await _build_functions(session, context, tool)).items()):
+    for name, fn in sorted(built.items()):
         try:
             parsed = Function.from_callable(fn.entrypoint)
             parameters = parsed.parameters
@@ -120,19 +131,27 @@ async def describe_tool_functions(
 
 
 async def prepare_tool_function(
-    session: AsyncSession, context: TenantContext, tool: ToolDefinition, function: str
+    session: AsyncSession,
+    context: TenantContext,
+    tool: ToolDefinition,
+    function: str,
+    *,
+    prefer_draft: bool = False,
+    approved: bool = False,
 ) -> CallableFunction:
     """Build the tool now and return one function, ready to invoke later.
 
     Flow steps call this while the flow is built (the DB session is open) and
-    invoke the function when the step runs.
+    invoke the function when the step runs. ``approved`` is only for an admin
+    who confirmed, in the tool test panel, a function that needs approval:
+    that confirmation is the human approval.
     """
-    functions = await _build_functions(session, context, tool)
+    functions = await _build_functions(session, context, tool, prefer_draft=prefer_draft)
     target = functions.get(function)
     if target is None:
         names = ", ".join(sorted(functions)) or "none"
         raise DirectCallError(f"Unknown function {function!r}. Available: {names}", status_code=404)
-    if target.requires_approval:
+    if target.requires_approval and not approved:
         raise DirectCallError(
             "This function needs human approval. Run it through a team or agent instead.",
             status_code=403,
@@ -140,9 +159,27 @@ async def prepare_tool_function(
     return target
 
 
+def check_arguments(target: CallableFunction, arguments: dict[str, Any]) -> None:
+    """Refuse unknown or missing arguments before anything runs.
+
+    Sandboxed functions take ``**kwargs`` behind a declared signature, so a
+    plain call would pass anything through; the declared signature is the
+    contract, as it is when a model calls the tool.
+    """
+    try:
+        signature = inspect.signature(target.entrypoint)
+    except (TypeError, ValueError):
+        return
+    try:
+        signature.bind(**arguments)
+    except TypeError as exc:
+        raise DirectCallError(f"Bad arguments for {target.name}: {exc}") from exc
+
+
 async def invoke_tool_function(target: CallableFunction, arguments: dict[str, Any]) -> Any:
     if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
         raise DirectCallError("Tool arguments are too large")
+    check_arguments(target, arguments)
     try:
         if inspect.iscoroutinefunction(target.entrypoint):
             result = await asyncio.wait_for(

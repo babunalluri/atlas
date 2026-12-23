@@ -241,7 +241,7 @@ async def test_factory_builds_parallel_and_tool_steps(session, tenant_a, monkeyp
         calls.append(kwargs)
         return {"found": kwargs["customer_id"]}
 
-    async def fake_build(_session, _context, built_tool):
+    async def fake_build(_session, _context, built_tool, **_kwargs):
         assert built_tool.id == tool.id
         return {
             "customer_lookup": CallableFunction(
@@ -306,7 +306,7 @@ async def test_factory_refuses_approval_gated_function(session, tenant_a, monkey
     )
     await repo.publish(version.id)
 
-    async def gated_build(_session, _context, _tool):
+    async def gated_build(_session, _context, _tool, **_kwargs):
         return {
             "refund": CallableFunction(
                 name="refund", entrypoint=lambda: None, requires_approval=True, description=""
@@ -361,7 +361,7 @@ async def test_flow_steps_over_http(http_db, monkeypatch):
         tool = await _tool(session, ctx)
         await session.commit()
 
-    async def fake_build(_session, _context, _tool):
+    async def fake_build(_session, _context, _tool, **_kwargs):
         return {
             "customer_lookup": CallableFunction(
                 name="customer_lookup",

@@ -620,6 +620,7 @@ def create_app() -> FastAPI:
     base_app.include_router(team_tasks_api.templates_router)
     base_app.include_router(team_tasks_api.assist_router)
     base_app.include_router(tools_api.router)
+    base_app.include_router(tools_api.assist_router)
     base_app.include_router(sandbox_internal_api.router)
     base_app.include_router(public_api.router)
     base_app.include_router(public_chat_api.router)

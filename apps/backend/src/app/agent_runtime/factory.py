@@ -518,7 +518,14 @@ class AgentFactoryService:
             tools.extend(built if isinstance(built, list) else [built])
         return tools, skipped
 
-    async def _build_tool(self, binding: AgentToolBinding | TeamToolBinding) -> Any:
+    async def _build_tool(
+        self, binding: AgentToolBinding | TeamToolBinding, *, prefer_draft: bool = False
+    ) -> Any:
+        """Build one bound tool as Agno tools.
+
+        ``prefer_draft`` is for an admin testing an editable Python tool: its
+        latest saved draft is built instead of the published version.
+        """
         if binding.tool_definition_id is not None:
             definition = await self.tool_definitions.get(binding.tool_definition_id)
             if definition is None or not definition.active:
@@ -544,11 +551,15 @@ class AgentFactoryService:
                 else definition.config
             )
             if provider_key == "tenant_python":
-                if definition.published_version_id is None:
-                    raise ValueError("Editable Python tool has no published version")
-                published = await self.tool_versions.get(definition.published_version_id)
-                if published is None or published.status != "published":
-                    raise ValueError("Editable Python published version was not found")
+                published = (
+                    await self.tool_versions.latest_draft(definition.id) if prefer_draft else None
+                )
+                if published is None:
+                    if definition.published_version_id is None:
+                        raise ValueError("Editable Python tool has no published version")
+                    published = await self.tool_versions.get(definition.published_version_id)
+                    if published is None or published.status != "published":
+                        raise ValueError("Editable Python published version was not found")
                 config = {
                     "source_code": published.source_code,
                     "dependencies": published.dependencies,

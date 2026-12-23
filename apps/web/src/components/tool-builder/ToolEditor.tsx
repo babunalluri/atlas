@@ -1,7 +1,9 @@
 import { Link, useRouter } from "@/i18n/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { PythonCodeEditor } from "@/components/tool-builder/PythonCodeEditor";
+import { PythonToolGenerateDialog } from "@/components/tool-builder/PythonToolGenerateDialog";
+import { ToolTestDialog } from "@/components/tool-builder/ToolTestDialog";
 import { BackLink } from "@/components/ui/BackLink";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +13,7 @@ import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   CheckIcon,
   PencilIcon,
+  PlayIcon,
   PublishIcon,
   SaveIcon,
   SearchIcon,
@@ -20,7 +23,9 @@ import {
   createToolDefinition,
   deleteToolDefinition,
   enumerateToolCapabilities,
+  listToolCategories,
   type CredentialSummary,
+  type GeneratedPythonTool,
   publishTenantPythonTool,
   testToolDefinition,
   updateToolDefinition,
@@ -144,6 +149,7 @@ function applySavedForm(saved: ToolDefinition): EditableTool {
     name: saved.name,
     slug: saved.slug,
     description: saved.description,
+    category: saved.category ?? null,
     kind: saved.kind,
     httpMethod: saved.httpMethod,
     baseUrl: saved.baseUrl,
@@ -238,6 +244,7 @@ export function ToolEditor({
       name: "",
       slug: "",
       description: "",
+      category: null,
       kind: createKind,
       httpMethod: "GET",
       baseUrl: "",
@@ -270,6 +277,26 @@ export function ToolEditor({
   const [savedSource, setSavedSource] = useState(() =>
     String(initial?.config.source_code ?? ""),
   );
+  const [dirty, setDirty] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listToolCategories(await getAccessToken());
+        if (live) setCategories(found);
+      } catch {
+        // Suggestions only.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
+
   const isDeprecatedKind = DEPRECATED_KINDS.has(form.kind);
   const tenantCapabilities =
     (form.config.capabilities as TenantCapability[] | undefined) ?? [];
@@ -282,10 +309,12 @@ export function ToolEditor({
     !String(form.config.source_code ?? "").trim();
 
   function update<K extends keyof EditableTool>(key: K, value: EditableTool[K]) {
+    setDirty(true);
     setForm((previous) => ({ ...previous, [key]: value }));
   }
 
   function updateConfig(key: string, value: unknown) {
+    setDirty(true);
     setForm((previous) => ({
       ...previous,
       config: { ...previous.config, [key]: value },
@@ -331,6 +360,34 @@ export function ToolEditor({
       template: form.config.template ?? null,
       version_status: form.config.version_status ?? "draft",
     };
+  }
+
+  /** Put a generated draft into the form; fields the admin already filled stay. */
+  function applyGenerated(draft: GeneratedPythonTool) {
+    setDirty(true);
+    setForm((previous) => ({
+      ...previous,
+      name: previous.name.trim() ? previous.name : draft.name,
+      slug: initial || previous.slug.trim() ? previous.slug : draft.slug,
+      description: previous.description?.trim() ? previous.description : draft.description,
+      category: previous.category?.trim() ? previous.category : draft.category,
+      config: {
+        ...previous.config,
+        source_code: draft.sourceCode,
+        capabilities: [],
+        settings: {
+          ...draft.settings,
+          ...((previous.config.settings as Record<string, unknown> | undefined) ?? {}),
+        },
+        version_status: "draft",
+      },
+    }));
+    setGenerating(false);
+    setBanner(
+      draft.problem
+        ? `Generated code added — fix it before saving: ${draft.problem}`
+        : `Generated code added (${draft.functions.join(", ")}). Review it, then save.`,
+    );
   }
 
   function unlockSource() {
@@ -427,6 +484,7 @@ export function ToolEditor({
         ? await updateToolDefinition(token, initial.id, input)
         : await createToolDefinition(token, input);
       setForm(applySavedForm(saved));
+      setDirty(false);
       if (saved.kind === "tenant_python") {
         const derived =
           (saved.config.capabilities as TenantCapability[] | undefined) ?? [];
@@ -607,6 +665,17 @@ export function ToolEditor({
           </div>
         </div>
         <EditorActions>
+          {initial && !isDeprecatedKind ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<PlayIcon />}
+              onClick={() => setTesting(true)}
+              disabled={busy !== null}
+            >
+              Test
+            </Button>
+          ) : null}
           {initial ? (
             <Button
               variant="secondary"
@@ -763,14 +832,35 @@ export function ToolEditor({
                 </div>
               </div>
 
-              <div>
-                <Label htmlFor="tool-description">Description</Label>
-                <Input
-                  id="tool-description"
-                  value={form.description ?? ""}
-                  onChange={(event) => update("description", event.target.value)}
-                  placeholder="Optional — shown to the model"
-                />
+              <div className="grid gap-4 md:grid-cols-[1fr_0.5fr]">
+                <div>
+                  <Label htmlFor="tool-description">Description</Label>
+                  <Input
+                    id="tool-description"
+                    value={form.description ?? ""}
+                    maxLength={4000}
+                    onChange={(event) => update("description", event.target.value)}
+                    placeholder="Optional — shown to the model"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="tool-category" hint="Groups tools in the list">
+                    Category
+                  </Label>
+                  <Input
+                    id="tool-category"
+                    list="tool-categories"
+                    maxLength={100}
+                    value={form.category ?? ""}
+                    placeholder="e.g. CRM"
+                    onChange={(event) => update("category", event.target.value || null)}
+                  />
+                  <datalist id="tool-categories">
+                    {categories.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               {form.kind === "http" ? (
@@ -914,6 +1004,16 @@ export function ToolEditor({
                       <Label htmlFor="tenant-python-source">
                         Editable Python Source
                       </Label>
+                      {!sourceLocked ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setGenerating(true)}
+                          disabled={busy !== null}
+                        >
+                          Generate with AI
+                        </Button>
+                      ) : null}
                       {sourceLocked ? (
                         <Button
                           size="sm"
@@ -1164,6 +1264,23 @@ export function ToolEditor({
             </div>
           </section>
         </>
+      ) : null}
+      {testing && initial ? (
+        <ToolTestDialog
+          toolId={initial.id}
+          toolName={form.name}
+          hasDraft={form.kind === "tenant_python"}
+          hasPublished={form.kind !== "tenant_python" || Boolean(form.publishedVersionId)}
+          unsaved={dirty}
+          onClose={() => setTesting(false)}
+        />
+      ) : null}
+      {generating ? (
+        <PythonToolGenerateDialog
+          replacing={Boolean(String(form.config.source_code ?? "").trim())}
+          onClose={() => setGenerating(false)}
+          onUse={applyGenerated}
+        />
       ) : null}
     </div>
   );

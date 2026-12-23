@@ -1735,10 +1735,14 @@ export interface ToolFunctionInfo {
   requiresApproval: boolean;
 }
 
-/** The functions a tool exposes, for a flow tool step. */
+/**
+ * The functions a tool exposes, for a flow tool step or the test panel.
+ * `version: "draft"` describes an editable Python tool's saved draft.
+ */
 export async function listToolFunctions(
   accessToken: string,
   toolId: string,
+  version: "draft" | "published" = "published",
 ): Promise<ToolFunctionInfo[]> {
   const raw = await apiFetch<{
     functions: Array<{
@@ -1747,13 +1751,106 @@ export async function listToolFunctions(
       parameters: Record<string, unknown>;
       requires_approval: boolean;
     }>;
-  }>(`/admin/tools/${encodeURIComponent(toolId)}/functions`, { accessToken });
+  }>(
+    `/admin/tools/${encodeURIComponent(toolId)}/functions${version === "draft" ? "?version=draft" : ""}`,
+    { accessToken },
+  );
   return raw.functions.map((fn) => ({
     name: fn.name,
     description: fn.description,
     parameters: fn.parameters,
     requiresApproval: fn.requires_approval,
   }));
+}
+
+export function listToolCategories(accessToken: string): Promise<string[]> {
+  return apiFetch<string[]>("/admin/tools/categories", { accessToken });
+}
+
+export interface ToolRunResult {
+  function: string;
+  ok: boolean;
+  result: unknown;
+  error: string | null;
+  durationMs: number;
+}
+
+/**
+ * Call one tool function (the Test Tool panel). Functions that need approval
+ * run only with `confirm: true`; every run is audited on the server.
+ */
+export async function runToolFunction(
+  accessToken: string,
+  toolId: string,
+  input: {
+    function: string;
+    arguments: Record<string, unknown>;
+    version?: "draft" | "published";
+    confirm?: boolean;
+  },
+): Promise<ToolRunResult> {
+  const raw = await apiFetch<{
+    function: string;
+    ok: boolean;
+    result: unknown;
+    error: string | null;
+    duration_ms: number;
+  }>(`/admin/tools/${encodeURIComponent(toolId)}/run`, {
+    accessToken,
+    method: "POST",
+    body: {
+      function: input.function,
+      arguments: input.arguments,
+      version: input.version ?? "published",
+      confirm: input.confirm ?? false,
+    },
+  });
+  return {
+    function: raw.function,
+    ok: raw.ok,
+    result: raw.result,
+    error: raw.error,
+    durationMs: raw.duration_ms,
+  };
+}
+
+export interface GeneratedPythonTool {
+  name: string;
+  slug: string;
+  description: string;
+  category: string | null;
+  sourceCode: string;
+  settings: Record<string, unknown>;
+  functions: string[];
+  /** The sandbox validator's objection, when it has one. */
+  problem: string | null;
+}
+
+/** Draft an editable Python tool from a description. Nothing is saved. */
+export async function generatePythonTool(
+  accessToken: string,
+  prompt: string,
+): Promise<GeneratedPythonTool> {
+  const raw = await apiFetch<{
+    name: string;
+    slug: string;
+    description: string;
+    category: string | null;
+    source_code: string;
+    settings: Record<string, unknown>;
+    functions: string[];
+    problem: string | null;
+  }>("/admin/tool-assist/generate-python", { accessToken, method: "POST", body: { prompt } });
+  return {
+    name: raw.name,
+    slug: raw.slug,
+    description: raw.description,
+    category: raw.category,
+    sourceCode: raw.source_code,
+    settings: raw.settings,
+    functions: raw.functions,
+    problem: raw.problem,
+  };
 }
 
 export async function deleteWorkflow(
@@ -3294,6 +3391,7 @@ interface BackendToolDefinition {
   name: string;
   slug: string;
   description: string | null;
+  category?: string | null;
   kind: ToolDefinition["kind"];
   http_method: ToolDefinition["httpMethod"];
   base_url: string | null;
@@ -3320,6 +3418,7 @@ function mapToolDefinition(row: BackendToolDefinition): ToolDefinition {
     name: row.name,
     slug: row.slug,
     description: row.description ?? "",
+    category: row.category ?? null,
     kind: row.kind,
     httpMethod: row.http_method ?? null,
     baseUrl: row.base_url ?? null,
@@ -3346,6 +3445,8 @@ function backendToolDefinition(input: Omit<ToolDefinition, "id" | "createdAt" | 
     name: input.name,
     slug: input.slug,
     description: input.description || null,
+    // "" clears the category on the server.
+    category: input.category?.trim() ?? "",
     kind: input.kind,
     http_method: input.httpMethod,
     base_url: input.baseUrl,

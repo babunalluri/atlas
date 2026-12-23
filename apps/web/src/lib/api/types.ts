@@ -151,6 +151,8 @@ export interface ToolDefinition {
   name: string;
   slug: string;
   description: string;
+  /** Groups tools in the list; null when none. */
+  category?: string | null;
   kind:
     | "http"
     | "openapi"
