@@ -1,4 +1,4 @@
-# Example host-local pilot overlay for the OCI Always Free VM (IP desk).
+# Example host-local pilot overlay for the OCI Always Free VM (IP-only).
 #
 # DO NOT rsync this over the VM blindly — the live host file is operator-owned.
 # When ready to switch off `next dev`, copy/adapt onto the VM as
@@ -60,7 +60,7 @@ services:
       AUTH_KEYCLOAK_ISSUER: http://137.23.61.107:8080/realms/atlas
       AUTH_KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/atlas
       # Must come from host .env — base compose used to hardcode a dev placeholder
-      # which production NODE_ENV rejects (desk 500s).
+      # which production NODE_ENV rejects (web 500s).
       AUTH_SECRET: ${AUTH_SECRET:?set AUTH_SECRET}
       AUTH_KEYCLOAK_ID: ${AUTH_KEYCLOAK_ID:-atlas-web}
       AUTH_KEYCLOAK_SECRET: ${AUTH_KEYCLOAK_SECRET:?set AUTH_KEYCLOAK_SECRET}

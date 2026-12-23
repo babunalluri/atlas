@@ -167,7 +167,7 @@ services:
       DB_MAX_OVERFLOW: "10"
       CORS_ORIGINS: http://localhost:3000
       ENVIRONMENT: development
-      # Desk / ops logs in IST when host is India-facing (override per deploy).
+      # Ops logs in IST when host is India-facing (override per deploy).
       TZ: ${TZ:-Asia/Kolkata}
       EMAIL_INBOUND_DOMAIN: ${EMAIL_INBOUND_DOMAIN:-}
       RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
@@ -177,24 +177,12 @@ services:
       SANDBOX_CALLBACK_BASE_URL: http://backend:7777
       SANDBOX_PYTHON_IMAGE: atlas-sandbox-python:local
       SANDBOX_TENANT_CONCURRENCY: "12"
-      # Desk: pre-warm Signal Engine snapshots + shared Kite WS quotes.
-      SIGNAL_ENGINE_TICKER_ENABLED: "true"
-      KITE_TICKER_ENABLED: "true"
-      OPTIONS_LAB_TICKER_ENABLED: "true"
-      PARAM_CHART_TICKER_ENABLED: "true"
-      # Armed paper bots (~60s). Requires WEB_CONCURRENCY=1 (default uvicorn).
-      OPTIONS_LAB_BOTS_ENABLED: "true"
-      # Pin single worker — Kite WS hub + paper bots disable themselves if >1.
       WEB_CONCURRENCY: "1"
-      # The desk is request-dense for a single signed-in developer: each panel
-      # loads config + chain + screener, SSE reconnects re-hit the limiter, and
-      # Next dev remounts effects on every hot reload. The production default
-      # (60/min per user) is a multi-tenant guard, not a dev budget — one person
-      # opening four tools trips it. Quotas stay ON so the code path is
-      # exercised; only the dev ceiling is raised.
+      # Next dev remounts effects on every hot reload; the production default
+      # (60/min per user) is a multi-tenant guard, not a dev budget.
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
       # SSE streams hold a concurrency slot for their whole lifetime, so a few
-      # open desk panels can exhaust the default 10.
+      # open panels can exhaust the default 10.
       TENANT_CONCURRENCY_LIMIT: ${TENANT_CONCURRENCY_LIMIT:-40}
     ports:
       - "7777:7777"

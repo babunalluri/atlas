@@ -3,7 +3,6 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { formatNotificationForDesk } from "@/components/domains/desk-chat-draft";
 import {
   getMyUnreadNotificationCount,
   listMyNotifications,
@@ -128,7 +127,7 @@ export function NotificationBell({ className }: { className?: string }) {
   }
 
   async function copyNotification(item: UserNotification) {
-    const text = formatNotificationForDesk(item);
+    const text = item.body.trim() || item.title.trim();
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(item.id);

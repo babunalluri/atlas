@@ -27,7 +27,6 @@ import {
 } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { formatRelative } from "@/lib/utils";
-import { isProvisionalSlug } from "@/lib/validation/agent-form";
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -116,12 +115,6 @@ export function TeamEditor({
       return { ...previous, memberConfigIds: next };
     });
   }
-
-  const showSignalsSlugHint =
-    form.slug !== "signals-ops" &&
-    (isProvisionalSlug(form.slug) ||
-      /signal/i.test(form.name) ||
-      form.tools.some((tool) => tool.enabled && /signal/i.test(tool.label)));
 
   async function save() {
     if (!form.name.trim() || !form.instructions.trim()) {
@@ -240,31 +233,6 @@ export function TeamEditor({
       {banner ? (
         <p className="rounded-md border border-teal/30 bg-teal/10 px-3 py-1.5 text-sm">
           {banner}
-        </p>
-      ) : null}
-
-      {showSignalsSlugHint ? (
-        <p className="rounded-md border border-amber/30 bg-amber/10 px-3 py-2 text-sm text-slate">
-          {isProvisionalSlug(form.slug) ? (
-            <>
-              This team has a temporary slug (<code>{form.slug}</code>). For the
-              Stock Broker signal engine and admin desk tab, set slug to{" "}
-              <code>signals-ops</code> and save.
-            </>
-          ) : (
-            <>
-              Stock Broker signal engine expects slug{" "}
-              <code>signals-ops</code> for the admin Signal tab and toolkit
-              binding.
-            </>
-          )}{" "}
-          <button
-            type="button"
-            className="font-medium text-teal underline-offset-2 hover:underline"
-            onClick={() => update("slug", "signals-ops")}
-          >
-            Use signals-ops
-          </button>
         </p>
       ) : null}
 

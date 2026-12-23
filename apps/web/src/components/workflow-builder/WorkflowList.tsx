@@ -49,7 +49,6 @@ function toSummary(workflow: WorkflowConfig): WorkflowSummary {
     status: workflow.status,
     stepCount: workflow.steps.length,
     publishedVersion: workflow.publishedVersion,
-    domain: workflow.domain,
     updatedAt: workflow.updatedAt,
   };
 }

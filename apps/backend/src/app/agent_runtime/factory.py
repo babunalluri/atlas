@@ -128,7 +128,7 @@ class McpToolSkipped(Exception):
     def user_message(self) -> str:
         return (
             f"Skipped MCP tool '{self.name}' ({self.slug}): {self.args[0]}. "
-            "Detach it from this team or keep only a published Python groww_toolkit."
+            "Detach it from this team or reconnect its credential."
         )
 
 

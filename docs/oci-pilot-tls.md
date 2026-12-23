@@ -1,11 +1,11 @@
 # OCI pilot — enable HTTPS (TLS)
 
-The IP-only desk (`http://137.23.61.107:3000`) works, but browsers treat it as
+The IP-only deployment (`http://137.23.61.107:3000`) works, but browsers treat it as
 **non-secure**. Keycloak then logs:
 
 > Non-secure context detected; cookies are not secured
 
-That is expected until the desk runs behind HTTPS with a real hostname.
+That is expected until the app runs behind HTTPS with a real hostname.
 
 ## Prerequisites
 
@@ -54,8 +54,8 @@ That is expected until the desk runs behind HTTPS with a real hostname.
 ## Notes
 
 - Keep **backend** on the internal Docker network; only Caddy needs public 443.
-- After TLS, use `https://pilot.example.com` everywhere (bookmarks, Kite redirect
-  URIs if any, `APP_PUBLIC_URL`).
+- After TLS, use `https://pilot.example.com` everywhere (bookmarks, OAuth redirect
+  URIs, `APP_PUBLIC_URL`).
 - Existing IP bookmarks will not share cookies with the HTTPS hostname.
 
 See also [`oci-free-tier-pilot.md`](./oci-free-tier-pilot.md) §4 (TLS options).

@@ -47,7 +47,6 @@ function toSummary(team: TeamConfig): TeamSummary {
     status: team.status,
     mode: team.mode,
     memberCount: team.members.length,
-    domain: team.domain,
     publishedVersion: team.publishedVersion,
     updatedAt: team.updatedAt,
   };

@@ -105,9 +105,9 @@ function sessionUsable(session: AtlasSession | null | undefined): string | null 
 }
 
 /**
- * Resolve a bearer token for AgentOS / desk API calls.
+ * Resolve a bearer token for AgentOS / admin API calls.
  *
- * Uses a short in-memory cache so Signal + Options Lab streams do not hit
+ * Uses a short in-memory cache so long-lived streams do not hit
  * ``/api/auth/session`` on every reconnect or config fetch. Forces a session
  * round-trip only when the cache is cold or the access token is near expiry
  * (so Auth.js JWT callbacks can still refresh). Tenant packing always uses

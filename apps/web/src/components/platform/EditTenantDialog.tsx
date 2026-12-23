@@ -16,12 +16,6 @@ import {
   isTakenEmail,
 } from "@/lib/validation/email";
 
-function domainLabel(domain: string): string {
-  if (domain === "stock_broker") return "Stock Broker";
-  if (domain === "dental_clinic") return "Dental Clinic";
-  return "General";
-}
-
 export function EditTenantDialog({
   tenant,
   getAccessToken,
@@ -125,15 +119,6 @@ export function EditTenantDialog({
           <div>
             <Label htmlFor="edit-tenant-slug">Slug</Label>
             <Input id="edit-tenant-slug" value={tenant.slug} disabled readOnly />
-          </div>
-          <div>
-            <Label htmlFor="edit-tenant-domain">Industry domain</Label>
-            <Input
-              id="edit-tenant-domain"
-              value={domainLabel(tenant.domain)}
-              disabled
-              readOnly
-            />
           </div>
           <div className="sm:col-span-2">
             <Label htmlFor="edit-tenant-org">Organization ID</Label>

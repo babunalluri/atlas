@@ -19,7 +19,7 @@ export function WorkspaceSettingsPage({
   serverSession?: Session | null;
   /**
    * Render just the settings body, for hosts that supply their own chrome
-   * (the trader workspace opens this in a dialog). Skips the page shell, the
+   * (e.g. a dialog). Skips the page shell, the
    * account bar, and the back link — the dialog already provides all three.
    */
   embedded?: boolean;

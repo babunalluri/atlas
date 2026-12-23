@@ -27,8 +27,7 @@ from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_ten
 from app.db.models import Membership, PlatformAuditEvent, Role, Tenant
 from app.db.repositories import MembershipRepository, PlatformPythonPackageRepository
 from app.db.session import SessionFactory, apply_tenant_guc
-from app.domains.setup import apply_tenant_domain
-from app.domains.types import normalize_domain
+from app.tenancy.branding import default_branding
 from app.platform.tenant_import import (
     collect_import_bundle,
     list_tenant_catalog,
@@ -59,7 +58,6 @@ class TenantCreate(BaseModel):
     auth_org_id: str = Field(min_length=1, max_length=255)
     branding: dict[str, Any] = Field(default_factory=dict)
     timezone: str = Field(default="UTC", max_length=100)
-    domain: str = Field(default="generic", max_length=50)
     owner_email: str = Field(min_length=3, max_length=320)
     owner_display_name: str | None = Field(default=None, max_length=255)
     owner_password: SecretStr = Field(min_length=1, max_length=256)
@@ -71,11 +69,6 @@ class TenantCreate(BaseModel):
         from app.core.timezones import normalize_timezone
 
         return normalize_timezone(value)
-
-    @field_validator("domain")
-    @classmethod
-    def validate_domain(cls, value: str) -> str:
-        return normalize_domain(value)
 
     @field_validator("owner_email")
     @classmethod
@@ -161,7 +154,6 @@ class TenantOut(BaseModel):
     name: str
     slug: str
     auth_org_id: str
-    domain: str
     branding: dict[str, Any]
     timezone: str = "UTC"
     is_active: bool
@@ -187,7 +179,6 @@ class TenantCatalogItemOut(BaseModel):
     slug: str
     kind: str
     status: str
-    domain: str = "generic"
 
 
 class TenantImportIn(BaseModel):
@@ -288,8 +279,6 @@ async def _attach_owner(
     password: str,
     timezone: str,
 ) -> str:
-    from app.domains.access import assign_domain_default_teams
-
     owner_name = display_name or email.split("@", 1)[0]
     scoped = _scoped_context(actor, tenant)
     await apply_tenant_guc(session, tenant.id)
@@ -311,7 +300,6 @@ async def _attach_owner(
             role=Role.tenant_admin,
             timezone=timezone,
         )
-        await assign_domain_default_teams(session, scoped, owner_user_id)
     except HTTPException:
         if client is not None:
             await client.delete_user(owner_user_id)
@@ -434,8 +422,7 @@ async def create_tenant(
         name=payload.name.strip(),
         slug=slug,
         auth_org_id=org_id,
-        domain=payload.domain,
-        branding={},
+        branding=default_branding(payload.branding),
         timezone=payload.timezone,
         is_active=True,
     )
@@ -451,13 +438,6 @@ async def create_tenant(
         ) from exc
 
     try:
-        provision = await apply_tenant_domain(
-            session,
-            tenant=tenant,
-            actor_user_id=owner_user_id,
-            domain=payload.domain,
-            branding=payload.branding,
-        )
         if session.bind and session.bind.dialect.name == "postgresql":
             await session.execute(
                 text("SELECT set_config('app.tenant_id', :tenant_id, true)"),
@@ -493,10 +473,8 @@ async def create_tenant(
         {
             "slug": tenant.slug,
             "auth_org_id": tenant.auth_org_id,
-            "domain": payload.domain,
             "owner_email": payload.owner_email,
             "owner_user_id": owner_user_id,
-            "provision": provision,
         },
     )
     await session.refresh(tenant)
@@ -677,7 +655,6 @@ async def get_tenant_catalog(
                 slug=item.slug,
                 kind=item.kind,
                 status=item.status,
-                domain=item.domain,
             )
             for item in items
         ]

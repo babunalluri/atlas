@@ -4,14 +4,10 @@ from typing import Annotated
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-# Exact hostnames only (no wildcards). Groww hosts are included so local Stock
-# Broker orgs can save Groww MCP and the Python groww_toolkit without a
-# separate ops change.
+# Exact hostnames only (no wildcards). Ops extend this with REST_TOOL_ALLOWED_HOSTS.
 DEFAULT_ALLOWED_OUTBOUND_HOSTS: frozenset[str] = frozenset(
-    {"api.example.com", "httpbin.org", "mcp.groww.in", "api.groww.in"}
+    {"api.example.com", "httpbin.org"}
 )
-GROWW_MCP_HOST = "mcp.groww.in"
-GROWW_API_HOST = "api.groww.in"
 
 
 class Settings(BaseSettings):
@@ -240,10 +236,7 @@ class Settings(BaseSettings):
         validation_alias="TENANT_CONCURRENCY_LIMIT",
         description=(
             "In-flight admin requests per tenant. An SSE stream holds a slot "
-            "for its whole life, so the desk's long-lived streams — Signal, "
-            "Options Lab, Param Chart, one per open window — consume this "
-            "budget directly. The old default of 10 let a handful of open "
-            "windows lock every other request out of the tenant."
+            "for its whole life, so long-lived streams consume this budget directly."
         ),
     )
     max_upload_bytes: int = Field(default=10_485_760, validation_alias="MAX_UPLOAD_BYTES")
@@ -299,44 +292,6 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = Field(default=True, validation_alias="SCHEDULER_ENABLED")
     scheduler_poll_seconds: int = Field(
         default=15, ge=1, validation_alias="SCHEDULER_POLL_SECONDS"
-    )
-    signal_engine_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="SIGNAL_ENGINE_TICKER_ENABLED",
-        description="Pre-compute signal snapshots for watched admin desks (~8 Hz when active).",
-    )
-    options_lab_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="OPTIONS_LAB_TICKER_ENABLED",
-        description=(
-            "Pre-compute Options Lab chain snapshots for watched desks (~8 Hz when active). "
-            "Default off; enable in desk Compose / env."
-        ),
-    )
-    param_chart_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="PARAM_CHART_TICKER_ENABLED",
-        description=(
-            "Paint Param Chart today-overlay from the ticker book and subscribe "
-            "under/FUT/CE/PE as source=param_chart. Default off; enable in desk Compose."
-        ),
-    )
-    options_lab_bots_enabled: bool = Field(
-        default=False,
-        validation_alias="OPTIONS_LAB_BOTS_ENABLED",
-        description=(
-            "Evaluate armed Options Lab paper bots ~once/minute. "
-            "Live never auto-fires. Default off; enable in desk Compose / env."
-        ),
-    )
-    kite_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="KITE_TICKER_ENABLED",
-        description=(
-            "Shared asyncio Kite WebSocket quote hub for Options Lab + Signal Engine. "
-            "Default off; enable in desk Compose / env. One hub process per API key "
-            "(Kite allows ~3 WS connections per key)."
-        ),
     )
     scheduler_run_timeout_seconds: int = Field(
         default=900,
@@ -534,15 +489,10 @@ class Settings(BaseSettings):
         return self.migration_database_url or self.database_url
 
     @model_validator(mode="after")
-    def include_local_groww_mcp_host(self) -> "Settings":
-        hosts = {host.lower().rstrip(".") for host in self.allowed_outbound_hosts}
-        # Env replaces the Python default; keep Groww hosts on local stacks so
-        # Stock Broker orgs can save MCP / groww_toolkit without editing
-        # REST_TOOL_ALLOWED_HOSTS.
-        if self.is_development:
-            hosts.add(GROWW_MCP_HOST)
-            hosts.add(GROWW_API_HOST)
-        self.allowed_outbound_hosts = hosts
+    def normalize_outbound_hosts(self) -> "Settings":
+        self.allowed_outbound_hosts = {
+            host.lower().rstrip(".") for host in self.allowed_outbound_hosts
+        }
         return self
 
     @model_validator(mode="after")

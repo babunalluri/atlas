@@ -701,7 +701,7 @@ class CustomPythonProvider(BaseProvider):
 
 
 CC_PBX_BODY_TOKEN_KEYS = frozenset({"pbx_token_id", "ccpl_token_id", "ccpl_unique_token"})
-# Broker / REST JSON credentials (Groww, Kite, …). Full JSON is never dumped
+# REST JSON credentials (partner APIs). Full JSON is never dumped
 # into guest-visible settings — only these known keys are copied.
 TENANT_PYTHON_CREDENTIAL_SETTING_KEYS = frozenset(
     {

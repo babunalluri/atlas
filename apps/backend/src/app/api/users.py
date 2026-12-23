@@ -265,10 +265,6 @@ async def create_user(
             await workflows.replace_user_assignments(membership.user_id, body.workflow_ids)
         if body.team_ids:
             await teams.replace_user_assignments(membership.user_id, body.team_ids)
-        # Starter desk teams are a create-time default, not a lock on later edits.
-        from app.domains.access import assign_domain_default_teams
-
-        await assign_domain_default_teams(session, context, membership.user_id)
     except Exception as exc:
         if rollback_identity:
             settings = get_settings()

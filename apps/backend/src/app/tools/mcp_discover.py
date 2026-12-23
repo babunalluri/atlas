@@ -10,7 +10,6 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from app.core.settings import GROWW_MCP_HOST
 from app.tools.providers import (
     MAX_TOOLS,
     Capability,
@@ -98,7 +97,7 @@ def streamable_http_required_message(url: str) -> str | None:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     path = (parts.path or "").rstrip("/")
-    if host != GROWW_MCP_HOST and path != "/mcp" and not path.endswith("/mcp"):
+    if path != "/mcp" and not path.endswith("/mcp"):
         return None
     shown = host or url
     return (

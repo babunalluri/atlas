@@ -52,7 +52,7 @@ _SENSITIVE_HEADER_NAMES = frozenset(
     }
 )
 
-# Kite (and similar) use POST + JSON for read-only margin quotes. Allow these
+# Some partner APIs use POST + JSON for read-only quotes. Allow these
 # paths on non-mutating sandbox runs without opening POST /orders.
 _READ_POST_PATH_PREFIXES = ("/margins",)
 

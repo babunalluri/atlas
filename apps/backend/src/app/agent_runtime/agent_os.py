@@ -73,12 +73,7 @@ from app.api import user_traces as user_traces_api
 from app.api import workflows as workflows_api
 from app.api import workflow_access as workflow_access_api
 from app.api import customers as customers_api
-from app.api import domains as domains_api
-from app.api import desk as desk_api
-from app.api import options_lab as options_lab_api
-from app.api import param_chart as param_chart_api
-from app.api import nifty_sheet as nifty_sheet_api
-from app.api import signals as signals_api
+from app.api import dashboard as dashboard_api
 from app.api import users as users_api
 from app.auth.dependencies import require_tenant
 from app.auth.middleware import TenantAuthMiddleware
@@ -583,15 +578,11 @@ def create_app() -> FastAPI:
         await get_redis()
         await _configure_redis_run_cancellation()
         worker = SchedulerWorker()
-        from app.domains.runtime import start_domain_services, stop_domain_services
-
         if settings.scheduler_enabled and settings.environment.lower() != "test":
             worker.start()
-        start_domain_services(settings)
         try:
             yield
         finally:
-            await stop_domain_services()
             await worker.stop()
             await close_redis()
 
@@ -628,12 +619,7 @@ def create_app() -> FastAPI:
     base_app.include_router(public_identity_api.router)
     base_app.include_router(interfaces_api.router)
     base_app.include_router(onboarding_api.router)
-    base_app.include_router(domains_api.router)
-    base_app.include_router(signals_api.router)
-    base_app.include_router(options_lab_api.router)
-    base_app.include_router(param_chart_api.router)
-    base_app.include_router(nifty_sheet_api.router)
-    base_app.include_router(desk_api.router)
+    base_app.include_router(dashboard_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
     base_app.include_router(sessions_api.router)

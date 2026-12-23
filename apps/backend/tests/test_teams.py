@@ -321,7 +321,7 @@ async def test_team_factory_skips_unusable_mcp_and_keeps_other_tools(
     assert "web_search" in names
     assert len(team.kwargs["tools"]) == 1
     assert "Skipped MCP tool 'GrowMCP'" in team.kwargs["instructions"]
-    assert "groww_toolkit" in team.kwargs["instructions"]
+    assert "reconnect its credential" in team.kwargs["instructions"]
     assert team._saas_metadata["skipped_tools"]
 
 

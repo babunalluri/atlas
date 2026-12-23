@@ -38,7 +38,6 @@ import {
   PLATFORM_TENANT_NAME_COOKIE,
 } from "@/lib/auth/access-context";
 import { useAgentOsToken } from "@/lib/auth/token";
-import { groupCatalogItems } from "@/lib/catalog/domain-groups";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = "all" | "active" | "suspended";
@@ -101,11 +100,6 @@ export function PlatformTenantsPanel({
   const start = (safePage - 1) * PAGE_SIZE;
   const pageItems = filteredTenants.slice(start, start + PAGE_SIZE);
   const end = Math.min(filteredTenants.length, start + PAGE_SIZE);
-
-  const groupedCatalog = useMemo(
-    () => groupCatalogItems(catalog),
-    [catalog],
-  );
 
   useEffect(() => {
     if (!sourceTenantId) {
@@ -334,9 +328,8 @@ export function PlatformTenantsPanel({
             </div>
           </div>
           <div className="min-w-[1100px]">
-            <div className="grid grid-cols-[1.1fr_0.7fr_0.9fr_1fr_0.55fr_0.55fr_auto] gap-3 border-b border-line px-3 py-2">
+            <div className="grid grid-cols-[1.1fr_0.9fr_1fr_0.55fr_0.55fr_auto] gap-3 border-b border-line px-3 py-2">
               <span className="th-label">Tenant</span>
-              <span className="th-label">Domain</span>
               <span className="th-label">Organization ID</span>
               <span className="th-label">Owner</span>
               <span className="th-label">Timezone</span>
@@ -356,7 +349,7 @@ export function PlatformTenantsPanel({
                 {pageItems.map((tenant) => (
                   <div
                     key={tenant.id}
-                    className="grid min-h-14 grid-cols-[1.1fr_0.7fr_0.9fr_1fr_0.55fr_0.55fr_auto] items-center gap-3 border-b border-line/60 px-3 py-2 last:border-0"
+                    className="grid min-h-14 grid-cols-[1.1fr_0.9fr_1fr_0.55fr_0.55fr_auto] items-center gap-3 border-b border-line/60 px-3 py-2 last:border-0"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium">{tenant.name}</p>
@@ -364,13 +357,6 @@ export function PlatformTenantsPanel({
                         /{tenant.slug}
                       </p>
                     </div>
-                    <Badge tone="info">
-                      {tenant.domain === "stock_broker"
-                        ? "Stock Broker"
-                        : tenant.domain === "dental_clinic"
-                          ? "Dental Clinic"
-                          : "General"}
-                    </Badge>
                     <p className="mono-cell truncate text-slate-muted">
                       {tenant.authOrgId}
                     </p>
@@ -494,13 +480,9 @@ export function PlatformTenantsPanel({
             </p>
           ) : (
             <div className="overlay-y-auto max-h-64 space-y-3 rounded-lg border border-line bg-canvas/40 p-3">
-              {groupedCatalog.map((group) => (
-                <div key={group.domain}>
-                  <p className="th-label mb-1.5">{group.label}</p>
+              <div>
                   {(["team", "workflow"] as const).map((kind) => {
-                    const rows = group.desks.flatMap((desk) =>
-                      desk.items.filter((item) => item.kind === kind),
-                    );
+                    const rows = catalog.filter((item) => item.kind === kind);
                     if (rows.length === 0) return null;
                     return (
                       <div key={kind} className="mb-2 last:mb-0">
@@ -534,8 +516,7 @@ export function PlatformTenantsPanel({
                       </div>
                     );
                   })}
-                </div>
-              ))}
+              </div>
             </div>
           )}
         </div>

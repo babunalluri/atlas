@@ -47,7 +47,6 @@ function toSummary(agent: AgentConfig): AgentSummary {
     slug: agent.slug,
     status: agent.status,
     model: agent.model,
-    domain: agent.domain,
     updatedAt: agent.updatedAt,
     publishedVersion: agent.publishedVersion,
   };

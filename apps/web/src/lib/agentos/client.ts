@@ -111,7 +111,7 @@ function humanizeApiError(message: string): string {
     return (
       "An MCP tool is attached but has no reviewed tools selected " +
       "(enumerate usually failed with 401 / no usable credential). " +
-      "Detach that MCP tool from the team and keep the published Python groww_toolkit for Live trading."
+      "Detach that MCP tool from the team or reconnect its credential."
     );
   }
   return message;

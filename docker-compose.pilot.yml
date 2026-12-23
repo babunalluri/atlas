@@ -5,8 +5,8 @@
 # The base compose is a laptop dev stack: `web` runs `next dev` (~4-5 GiB RSS,
 # constant recompiles) and `backend` runs `uvicorn --reload` (inotify watchers
 # over the whole source tree + a supervisor process). On a 2 OCPU box that
-# competes with the sandbox runners and the Kite ticker for the same cores,
-# which shows up as UI lag and slow cold Signal snapshots.
+# competes with the sandbox runners for the same cores, which shows up as
+# UI lag.
 #
 # This overlay switches both to their production forms. Nothing else changes:
 # same images, same env, same volumes for data.
@@ -17,9 +17,9 @@
 # NEXT_PUBLIC_* is compiled into the browser bundle, so they are BUILD args,
 # not runtime env. Rebuild `web` whenever they change.
 #
-#   PUBLIC_WEB_URL=https://desk.example.com
-#   PUBLIC_AGENTOS_URL=https://desk.example.com/api
-#   PUBLIC_KEYCLOAK_ISSUER=https://desk.example.com/realms/atlas
+#   PUBLIC_WEB_URL=https://atlas.example.com
+#   PUBLIC_AGENTOS_URL=https://atlas.example.com/api
+#   PUBLIC_KEYCLOAK_ISSUER=https://atlas.example.com/realms/atlas
 
 services:
   backend:
@@ -30,7 +30,7 @@ services:
       python -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))' &&
       uvicorn app.main:app --host 0.0.0.0 --port 7777"
     environment:
-      # The Kite WS hub and the paper-bot loop both assume a single process.
+      # The in-process scheduler poller assumes a single process.
       WEB_CONCURRENCY: "1"
       CORS_ORIGINS: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
       APP_PUBLIC_URL: ${PUBLIC_WEB_URL}

@@ -47,8 +47,6 @@ import type {
   WorkflowAssignments,
   WorkflowDraftInput,
   WorkflowSummary,
-  WorkspaceDomain,
-  WorkspaceDomainOption,
 } from "./types";
 import { TOOL_CATALOG, toBackendModelId } from "./types";
 import {
@@ -435,7 +433,6 @@ export async function listAgentCatalog(
       name: string;
       status: "draft" | "published" | "archived";
       model_id: string;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
     }>;
@@ -450,7 +447,6 @@ export async function listAgentCatalog(
       slug: item.slug,
       status: item.status,
       model: frontendModel(item.model_id),
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
     })),
@@ -472,7 +468,6 @@ export async function listTeamCatalog(
       status: "draft" | "published" | "archived";
       mode: "route" | "coordinate";
       member_count: number;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
     }>;
@@ -488,7 +483,6 @@ export async function listTeamCatalog(
       status: item.status,
       mode: item.mode,
       memberCount: item.member_count,
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
     })),
@@ -510,7 +504,6 @@ export async function listWorkflowCatalog(
       status: "draft" | "published" | "archived";
       mode: "sequential" | "parallel";
       step_count: number;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
     }>;
@@ -526,7 +519,6 @@ export async function listWorkflowCatalog(
       mode: item.mode,
       status: item.status,
       stepCount: item.step_count,
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
     })),
@@ -3390,13 +3382,11 @@ export async function getPublicTenantBranding(
   const result = await apiFetch<{
     slug: string;
     name: string;
-    domain?: string;
     branding: Record<string, unknown>;
   }>(`/public/tenants/${tenantSlug}`, { accessToken: "public" });
   return {
     name: result.name,
     slug: result.slug,
-    domain: result.domain || "generic",
     primaryColor:
       typeof result.branding.primaryColor === "string"
         ? result.branding.primaryColor
@@ -3440,7 +3430,6 @@ export interface WorkspaceInfo {
   id: string;
   name: string;
   slug: string;
-  domain?: string;
   branding: Record<string, unknown>;
   email_inbound_domain?: string | null;
   user_id?: string;
@@ -3476,8 +3465,8 @@ export async function getOnboardingStatus(
 
 export async function createSelfServeWorkspace(
   accessToken: string,
-  input: { name: string; slug: string; domain?: WorkspaceDomain },
-): Promise<WorkspaceInfo & { auth_org_id: string; is_active: boolean; domain: string }> {
+  input: { name: string; slug: string },
+): Promise<WorkspaceInfo & { auth_org_id: string; is_active: boolean }> {
   return apiFetch("/admin/onboarding/workspace", {
     accessToken,
     method: "POST",
@@ -3485,70 +3474,31 @@ export async function createSelfServeWorkspace(
   });
 }
 
-export interface DomainDashboardWidget {
+export interface WorkspaceDashboardWidget {
   id: string;
   label: string;
   value: string;
   hint: string;
   group?: string;
-  kind?: string;
-  columns?: string[];
-  rows?: Array<Record<string, string | number | boolean | null>>;
 }
 
-export interface DomainDeskBook {
-  id: string;
-  label: string;
-  tab: string;
-  /** "books" for the top-level nav; "bids" for the Bids sub-nav. */
-  group?: string;
-  via: string | null;
-  team_slug: string | null;
-  source: string | null;
-  columns: string[];
-  rows: Array<Record<string, string | number | boolean | null>>;
-  error: string | null;
-  empty_hint: string;
-}
-
-export interface DomainChatTarget {
+export interface WorkspaceChatTarget {
   id: string;
   slug: string;
   name: string;
   published: boolean;
 }
 
-export interface DomainBrokerTool {
-  id: string;
-  slug: string;
-  name: string;
-  kind: string;
-  active: boolean;
-  published: boolean;
-  connection_status: string;
-  via_team?: string;
-  via_team_name?: string;
-  via_agent?: string | null;
-}
-
-export interface DomainDashboard {
-  domain: WorkspaceDomain;
-  domain_label: string;
+export interface WorkspaceDashboardData {
   range_days: number;
   fetched_at: string;
-  widgets: DomainDashboardWidget[];
+  widgets: WorkspaceDashboardWidget[];
   quick_links: Array<{ label: string; href: string }>;
-  chat_targets: DomainChatTarget[];
-  broker_tools: DomainBrokerTool[];
-  desk_snapshot?: {
-    team: { id: string; slug: string; name: string } | null;
-    tools: DomainBrokerTool[];
-    widgets: DomainDashboardWidget[];
-    books?: DomainDeskBook[];
-    error: string | null;
-  } | null;
+  chat_targets: WorkspaceChatTarget[];
   metrics: MetricsDashboard;
   catalog: {
+    wings?: number;
+    active_wings?: number;
     agents: number;
     teams: number;
     workflows: number;
@@ -3556,1408 +3506,16 @@ export interface DomainDashboard {
     published_teams: number;
     published_workflows: number;
     pending_approvals: number;
-    team_slugs: string[];
-    workflow_slugs: string[];
-    teams_detail?: DomainChatTarget[];
+    teams_detail?: WorkspaceChatTarget[];
   };
 }
 
-export async function listWorkspaceDomains(
-  accessToken: string,
-): Promise<WorkspaceDomainOption[]> {
-  return apiFetch<WorkspaceDomainOption[]>("/admin/onboarding/domains", {
-    accessToken,
-  });
-}
-
-export async function getDomainDashboard(
+export async function getWorkspaceDashboard(
   accessToken: string,
   days = 30,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    days: String(days),
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/admin/domains/dashboard?${params}`, {
-    accessToken,
-  });
-}
-
-export interface SignalMetricRow {
-  id: string;
-  check_no?: number;
-  category?: string;
-  label: string;
-  value: number | null;
-  target: string;
-  rule: string;
-  tier: string;
-  passed: boolean | null;
-  gates_entry?: boolean;
-  hint?: string;
-}
-
-export type SignalEntryStatus = "ready" | "blocked" | "waiting";
-
-export interface SignalEntry {
-  side: string;
-  atm: number | null;
-  ce: number;
-  pe: number;
-  exit_pct: number;
-  label: string;
-  status?: SignalEntryStatus;
-  status_note?: string;
-}
-
-export interface SignalUnderlyingPreset {
-  label: string;
-  symbol: string;
-  strike_step: number;
-  fut_symbol?: string;
-  universe?: string;
-  lot_size?: number;
-}
-
-export interface SignalEngineAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  ce_symbol: string;
-  pe_symbol: string;
-  crude_symbol: string;
-  india_vix_symbol: string;
-  strike_step: number;
-  pcr: number | null;
-  max_pain: number | null;
-  ivp: number | null;
-  dow_change_pct: number | null;
-  oi_pct_chg?: number | null;
-  iv_chg?: number | null;
-  india_vix?: number | null;
-  fii_net?: number | null;
-  mock?: boolean;
-  engine_enabled?: boolean;
-}
-
-export interface SignalEngineConfigResponse {
-  config: SignalEngineAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  pinned_instruments?: string[];
-  tool_bound: boolean;
-  tool_slug: string | null;
-}
-
-export interface SignalEngineState {
-  metrics: SignalMetricRow[];
-  entry_ready: boolean;
-  entry: SignalEntry | null;
-  passed: number;
-  evaluable: number;
-  feed_source: string;
-  evaluated_at: number;
-  poll_ms: number;
-  broker_poll_ms?: number;
-  stream?: boolean;
-  mock?: boolean;
-  live: boolean;
-  has_broker: boolean;
-  engine_enabled?: boolean;
-  engine_active?: boolean;
-  /** True while a provisional Start snapshot is warming (SSE paint). */
-  engine_computing?: boolean;
-  /** Wall-clock ms when the snapshot was computed (worker / stream). */
-  computed_at_ms?: number;
-  /** Age of the snapshot in ms; null when computed_at_ms is unknown. */
-  data_age_ms?: number | null;
-  /** Server freshness window (ms); echoed for clients that want to display it. */
-  snapshot_fresh_ms?: number;
-  /** true when data_age_ms > snapshot_fresh_ms; null when age unknown. */
-  snapshot_stale?: boolean | null;
-  live_warnings: string[];
-  /**
-   * True when the engine is live/mock-off but underlying LTP is missing
-   * (auth failure, empty underlying, broker miss). Prefer this over regex
-   * on live_warnings for the Running / No quote badge.
-   */
-  live_quote_missing?: boolean;
-  /** True when the painted LTP is last close / previous session, not a live print. */
-  quote_stale?: boolean;
-  /** previous_close | session_close when quote_stale. */
-  quote_reference?: string | null;
-  team_slug: string;
-  underlying?: { symbol: string; label: string };
-  /** Resolved ATM options from the live feed (may auto-persist into config). */
-  ce_symbol?: string;
-  pe_symbol?: string;
-  atm?: number;
-  /** Live ticker health from the shared Kite hub (ws | rest). */
-  ticker?: {
-    connected?: boolean;
-    subscribed?: number;
-    last_tick_age_s?: number | null;
-    book_alive?: boolean;
-    path?: "ws" | "rest" | string;
-  };
-}
-
-export interface SignalPublishResult {
-  ok: boolean;
-  error?: string;
-  deduped?: boolean;
-  entry?: SignalEntry;
-  notification?: {
-    batch_id: string;
-    recipient_count: number;
-    title: string;
-    body: string;
-  };
-}
-
-export async function getSignalConfig(
-  accessToken: string,
-): Promise<SignalEngineConfigResponse> {
-  return apiFetch<SignalEngineConfigResponse>("/admin/signals/config", {
-    accessToken,
-  });
-}
-
-export async function patchSignalConfig(
-  accessToken: string,
-  config: Partial<SignalEngineAdminConfig>,
-): Promise<SignalEngineConfigResponse & { ok: boolean }> {
-  return apiFetch("/admin/signals/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export async function getSignalState(
-  accessToken: string,
-  /** Matrix row to read. Omit for the desk primary. */
-  instrument?: string | null,
-): Promise<SignalEngineState> {
-  const qs = instrument?.trim()
-    ? `?instrument=${encodeURIComponent(instrument.trim())}`
-    : "";
-  return apiFetch<SignalEngineState>(`/admin/signals/state${qs}`, {
-    accessToken,
-  });
-}
-
-export async function publishSignalEntry(
-  accessToken: string,
-  payload?: { title?: string; body?: string },
-): Promise<SignalPublishResult> {
-  return apiFetch<SignalPublishResult>("/admin/signals/publish", {
-    accessToken,
-    method: "POST",
-    body: payload && (payload.title || payload.body) ? payload : {},
-  });
-}
-
-export interface ParamChartAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  strike: number | null;
-  entry_ce_premium: number;
-  entry_pe_premium: number;
-  ce_symbol: string;
-  pe_symbol: string;
-  live_expiry_code?: string;
-  year: number;
-  month: number;
-  interval?: "1m" | "5m" | "15m" | "1H" | "1D" | "1W" | "1M" | string;
-}
-
-export interface ParamChartSharedMetric {
-  id: string;
-  check_no: number;
-  category: string;
-  label: string;
-  rule?: string | null;
-  hint?: string | null;
-}
-
-export interface ParamChartMetricValue {
-  id: string;
-  value?: unknown;
-  passed?: boolean | null;
-  label?: string | null;
-  category?: string | null;
-  check_no?: number | null;
-  hint?: string | null;
-}
-
-export interface ParamChartDay {
-  date: string;
-  day_index: number;
-  weekday: string;
-  open: number | null;
-  high: number | null;
-  low: number | null;
-  close: number | null;
-  volume?: number | null;
-  /** Day-over-day close change (for bottom Δ histogram). */
-  chg?: number | null;
-  ce: number | null;
-  pe: number | null;
-  total: number | null;
-  pct_vs_entry: number | null;
-  metrics: Record<string, ParamChartMetricValue>;
-  is_today?: boolean;
-}
-
-export interface ParamChartConfigResponse {
-  ok: boolean;
-  error?: string;
-  config: ParamChartAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  shared_metrics: ParamChartSharedMetric[];
-  live_strip_metrics?: ParamChartSharedMetric[];
-  shared_categories: string[];
-  intervals?: Array<{ id: string; label: string; kite?: string }>;
-  tool_bound: boolean;
-  has_broker: boolean;
-  team_ready: boolean;
-}
-
-export interface ParamChartMonthSnapshot {
-  ok: boolean;
-  error?: string;
-  building?: boolean;
-  /** SSE tick with today bars only — merge into the REST hist pack client-side. */
-  stream_patch?: boolean;
-  year: number;
-  month: number;
-  interval?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  strike?: number | null;
-  entry_ce_premium?: number;
-  entry_pe_premium?: number;
-  entry_total?: number;
-  ce_symbol?: string;
-  pe_symbol?: string;
-  fut_symbol?: string;
-  days: ParamChartDay[];
-  today?: string;
-  /** Calendar-day → shared checklist metrics (prefer over per-bar ``metrics``). */
-  metrics_by_day?: Record<string, Record<string, ParamChartMetricValue>>;
-  live_metrics?: Record<string, ParamChartMetricValue>;
-  config?: ParamChartAdminConfig;
-  shared_metrics?: ParamChartSharedMetric[];
-  live_strip_metrics?: ParamChartSharedMetric[];
-  shared_categories?: string[];
-  poll_ms?: number;
-  fetched_at?: number;
-  stream_interval_ms?: number;
-  data_source?: string;
-  kite?: {
-    source?: string;
-    spot_token?: number | null;
-    ce_token?: number | null;
-    pe_token?: number | null;
-    ohlc_days?: number;
-    premium_days?: number;
-    errors?: string[];
-  };
-  kite_live?: {
-    source?: string;
-    spot?: number | null;
-    ce?: number | null;
-    pe?: number | null;
-    error?: string | null;
-  };
-  stale?: boolean;
-}
-
-export async function getParamChartConfig(
-  accessToken: string,
-): Promise<ParamChartConfigResponse> {
-  return apiFetch<ParamChartConfigResponse>("/admin/param-chart/config", {
-    accessToken,
-  });
-}
-
-export async function patchParamChartConfig(
-  accessToken: string,
-  config: Partial<ParamChartAdminConfig>,
-): Promise<ParamChartConfigResponse> {
-  return apiFetch("/admin/param-chart/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export interface ParamChartExpiryChoice {
-  code: string;
-  expiry_date: string;
-  label: string;
-  fut_symbol?: string;
-  weekly?: boolean;
-}
-
-export interface ParamChartExpiriesResponse {
-  ok: boolean;
-  error?: string;
-  underlying_symbol?: string;
-  expiries: ParamChartExpiryChoice[];
-  default_code?: string | null;
-}
-
-export async function getParamChartExpiries(
-  accessToken: string,
-  underlying?: string | null,
-): Promise<ParamChartExpiriesResponse> {
-  const params = new URLSearchParams();
-  if (underlying?.trim()) params.set("underlying", underlying.trim());
-  const qs = params.toString();
-  return apiFetch<ParamChartExpiriesResponse>(
-    `/admin/param-chart/expiries${qs ? `?${qs}` : ""}`,
-    { accessToken },
-  );
-}
-
-export async function getParamChartMonth(
-  accessToken: string,
-  opts?: {
-    year?: number;
-    month?: number;
-    interval?: string;
-    /** Instrument to read. Omit for the tenant desk instrument. */
-    underlying?: string | null;
-    refresh?: boolean;
-    buildMissing?: boolean;
-  },
-): Promise<ParamChartMonthSnapshot> {
-  const params = new URLSearchParams();
-  if (opts?.year != null) params.set("year", String(opts.year));
-  if (opts?.month != null) params.set("month", String(opts.month));
-  if (opts?.interval) params.set("interval", opts.interval);
-  if (opts?.underlying?.trim()) params.set("underlying", opts.underlying.trim());
-  if (opts?.refresh) params.set("refresh", "true");
-  if (opts?.buildMissing === false) params.set("build_missing", "false");
-  const qs = params.toString();
-  return apiFetch<ParamChartMonthSnapshot>(
-    `/admin/param-chart/month${qs ? `?${qs}` : ""}`,
-    { accessToken },
-  );
-}
-
-export async function persistParamChartMetrics(
-  accessToken: string,
-): Promise<{
-  ok: boolean;
-  persisted?: boolean;
-  eod_at?: number;
-  metrics_persisted_at?: number;
-  day?: string | null;
-}> {
-  return apiFetch("/admin/param-chart/persist-metrics", {
-    accessToken,
-    method: "POST",
-    body: {},
-  });
-}
-
-export interface OptionsLabAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  mock: boolean;
-}
-
-export interface OptionsLabConfigResponse {
-  ok: boolean;
-  error?: string;
-  config: OptionsLabAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  tool_bound: boolean;
-  has_broker: boolean;
-  team_ready: boolean;
-}
-
-export async function getOptionsLabConfig(
-  accessToken: string,
-): Promise<OptionsLabConfigResponse> {
-  return apiFetch<OptionsLabConfigResponse>("/admin/options-lab/config", {
-    accessToken,
-  });
-}
-
-export async function patchOptionsLabConfig(
-  accessToken: string,
-  config: Partial<OptionsLabAdminConfig>,
-): Promise<OptionsLabConfigResponse> {
-  return apiFetch("/admin/options-lab/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export interface OptionsChainLeg {
-  symbol: string;
-  ltp: number | null;
-  oi: number | null;
-  volume: number | null;
-  iv: number | null;
-  delta: number | null;
-}
-
-export interface OptionsChainRow {
-  strike: number;
-  is_atm: boolean;
-  ce: OptionsChainLeg;
-  pe: OptionsChainLeg;
-}
-
-export interface OptionsOiChartRow {
-  strike: number;
-  is_atm: boolean;
-  ce_oi: number | null;
-  pe_oi: number | null;
-  ce_oi_chg: number | null;
-  pe_oi_chg: number | null;
-}
-
-export interface OptionsStraddlePoint {
-  t: number;
-  ce: number;
-  pe: number;
-  combined: number;
-  atm?: number | null;
-  strike?: number;
-}
-
-export interface OptionsIvPoint {
-  day: string;
-  iv: number;
-  t?: number;
-}
-
-export interface OptionsIvChart {
-  points: OptionsIvPoint[];
-  atm_iv: number | null;
-  ivp: number | null;
-  sample_days?: number;
-}
-
-export interface OptionsLabCharts {
-  oi: OptionsOiChartRow[];
-  oi_baseline_at?: number;
-  straddle: {
-    points: OptionsStraddlePoint[];
-    atm: number | null;
-    series?: Record<string, OptionsStraddlePoint[]>;
-    strikes?: number[];
-  };
-  iv?: OptionsIvChart;
-}
-
-export interface OptionsChainSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  spot: number | null;
-  atm: number | null;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  wings?: number;
-  fetched_at?: number;
-  poll_ms?: number;
-  stream?: boolean;
-  quote_source?: "ticker" | "rest" | string;
-  warnings?: string[];
-  summary?: {
-    pcr: number | null;
-    max_pain: number | null;
-    chain_ce_oi: number | null;
-    chain_pe_oi: number | null;
-    writer_grip_score: number | null;
-    atm_iv?: number | null;
-    ivp?: number | null;
-  };
-  rows?: OptionsChainRow[];
-  charts?: OptionsLabCharts;
-}
-
-export async function resetOptionsLabOiBaseline(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-oi-baseline", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export async function getOptionsChain(
-  accessToken: string,
-  wings = 15,
-  /** Pin one window to an instrument; omit to use the tenant desk config. */
-  underlying?: string | null,
-): Promise<OptionsChainSnapshot> {
-  const params = new URLSearchParams({ wings: String(wings) });
-  if (underlying?.trim()) params.set("underlying", underlying.trim());
-  return apiFetch<OptionsChainSnapshot>(`/admin/options-lab/chain?${params}`, {
-    accessToken,
-  });
-}
-
-export interface OptionsScreenerRow {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step?: number | null;
-  universe?: string | null;
-  spot: number | null;
-  /** Day change vs previous close; null when the quote carried no close. */
-  change?: number | null;
-  change_pct?: number | null;
-  atm: number | null;
-  atm_iv: number | null;
-  straddle: number | null;
-  pcr: number | null;
-  max_pain: number | null;
-  chain_ce_oi: number | null;
-  chain_pe_oi: number | null;
-  oi_pct_chg: number | null;
-  iv_chg: number | null;
-  ivp: number | null;
-  /** Free-float market cap in ₹ crore (NSE). Null until the slow tier fills it. */
-  market_cap?: number | null;
-  /** Trailing P/E — per symbol for equities, index P/E for indices. */
-  pe_ratio?: number | null;
-  error: string | null;
-}
-
-export interface OptionsScreenerSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  universe?: string;
-  mode?: "fast" | "full" | string;
-  /** True when spot/ATM only — PCR/IV/OI still enriching. */
-  partial?: boolean;
-  fetched_at?: number;
-  warnings?: string[];
-  rows?: OptionsScreenerRow[];
-}
-
-export async function getOptionsScreener(
-  accessToken: string,
-  universe = "indices",
-  mode: "fast" | "full" = "full",
-  signal?: AbortSignal,
-): Promise<OptionsScreenerSnapshot> {
-  const params = new URLSearchParams({ universe, mode });
-  return apiFetch<OptionsScreenerSnapshot>(`/admin/options-lab/screener?${params}`, {
-    accessToken,
-    signal,
-  });
-}
-
-export interface OptionsLabFlowsPoint {
-  label: string;
-  day?: string | null;
-  fii_net: number | null;
-  dii_net: number | null;
-  mock?: boolean;
-}
-
-export interface OptionsLabFlowsSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  fetched_at?: number;
-  fii_net?: number | null;
-  dii_net?: number | null;
-  advance_decline_ratio?: number | null;
-  series?: OptionsLabFlowsPoint[];
-  warnings?: string[];
-}
-
-export async function getOptionsLabFlows(
-  accessToken: string,
-): Promise<OptionsLabFlowsSnapshot> {
-  return apiFetch<OptionsLabFlowsSnapshot>(`/admin/options-lab/flows`, {
-    accessToken,
-  });
-}
-
-export interface OptionsLabGttRow {
-  trigger_id?: string | number | null;
-  status?: string | null;
-  type?: string | null;
-  trigger_values?: number[] | null;
-  tradingsymbol?: string | null;
-  symbols?: string[];
-  created_at?: string | null;
-}
-
-export interface OptionsLabGttsResponse {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  tool?: string;
-  team_slug?: string;
-  gtts?: OptionsLabGttRow[];
-  warnings?: string[];
-}
-
-export async function listOptionsLabGtts(
-  accessToken: string,
-): Promise<OptionsLabGttsResponse> {
-  return apiFetch<OptionsLabGttsResponse>(`/admin/options-lab/gtts`, {
-    accessToken,
-  });
-}
-
-export async function deleteOptionsLabGtt(
-  accessToken: string,
-  triggerId: string | number,
-): Promise<{ ok: boolean; error?: string; trigger_id?: string | number; warnings?: string[] }> {
-  return apiFetch(`/admin/options-lab/gtts/${encodeURIComponent(String(triggerId))}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function resetOptionsLabScreenerBaseline(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-screener-baseline", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export async function resetOptionsLabIvHistory(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-iv-history", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export interface OptionsIvHistoryResponse {
-  ok: boolean;
-  error?: string;
-  symbol?: string;
-  mock?: boolean;
-  points?: OptionsIvPoint[];
-  atm_iv?: number | null;
-  ivp?: number | null;
-  sample_days?: number;
-}
-
-export async function getOptionsIvHistory(
-  accessToken: string,
-  symbol: string,
-): Promise<OptionsIvHistoryResponse> {
-  const params = new URLSearchParams({ symbol });
-  return apiFetch<OptionsIvHistoryResponse>(`/admin/options-lab/iv-history?${params}`, {
-    accessToken,
-  });
-}
-
-export interface OptionsPortfolioLeg {
-  id: string;
-  side: "buy" | "sell";
-  type: "CE" | "PE";
-  strike: number;
-  qty: number;
-  entry_premium: number;
-  symbol?: string;
-  unit?: "lots" | "shares";
-  current_premium?: number | null;
-  mtm?: number | null;
-  entry_cash?: number;
-}
-
-export interface OptionsPortfolio {
-  id: string;
-  name: string;
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  source: "manual" | "builder" | "kite_import";
-  created_at: number;
-  updated_at: number;
-  legs: OptionsPortfolioLeg[];
-}
-
-export interface OptionsPortfolioListResponse {
-  ok: boolean;
-  error?: string;
-  portfolios: OptionsPortfolio[];
-  count: number;
-}
-
-export interface OptionsPortfolioMarkSummary {
-  net_entry_cash: number;
-  net_current_value: number | null;
-  total_mtm: number;
-  missing_quotes: number;
-}
-
-export interface OptionsPortfolioMarkResponse {
-  ok: boolean;
-  error?: string;
-  portfolio_id?: string;
-  name?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  mock?: boolean;
-  marked_at?: number;
-  legs?: OptionsPortfolioLeg[];
-  summary?: OptionsPortfolioMarkSummary;
-}
-
-export interface OptionsPortfolioCreateInput {
-  name: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  source?: "manual" | "builder" | "kite_import";
-  legs: Array<{
-    id?: string;
-    side: "buy" | "sell";
-    type: "CE" | "PE";
-    strike: number;
-    qty?: number;
-    entry_premium: number;
-    symbol?: string;
-  }>;
-}
-
-export async function listOptionsPortfolios(
-  accessToken: string,
-): Promise<OptionsPortfolioListResponse> {
-  return apiFetch<OptionsPortfolioListResponse>("/admin/options-lab/portfolios", {
-    accessToken,
-  });
-}
-
-export async function createOptionsPortfolio(
-  accessToken: string,
-  payload: OptionsPortfolioCreateInput,
-): Promise<{ ok: boolean; error?: string; portfolio?: OptionsPortfolio }> {
-  return apiFetch("/admin/options-lab/portfolios", {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export interface OptionsPortfolioPatchInput {
-  name?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  legs?: OptionsPortfolioCreateInput["legs"];
-}
-
-export async function updateOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-  payload: OptionsPortfolioPatchInput,
-): Promise<{ ok: boolean; error?: string; portfolio?: OptionsPortfolio }> {
-  return apiFetch(`/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}`, {
-    accessToken,
-    method: "PATCH",
-    body: payload,
-  });
-}
-
-export async function deleteOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function markOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-): Promise<OptionsPortfolioMarkResponse> {
-  return apiFetch<OptionsPortfolioMarkResponse>(
-    `/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}/mark`,
-    { accessToken },
-  );
-}
-
-export async function importOptionsPortfolioFromKite(
-  accessToken: string,
-  name?: string,
-): Promise<{
-  ok: boolean;
-  error?: string;
-  portfolio?: OptionsPortfolio;
-  mark?: OptionsPortfolioMarkResponse;
-  warnings?: string[];
-}> {
-  return apiFetch("/admin/options-lab/portfolios/import-kite", {
-    accessToken,
-    method: "POST",
-    body: name ? { name } : {},
-  });
-}
-
-export type OptionsLabBrokerReconcileResponse = {
-  ok: boolean;
-  error?: string;
-  broker_ready?: boolean;
-  mock?: boolean;
-  margin?: {
-    available_cash?: number | null;
-    used_margin?: number | null;
-    net?: number | null;
-    span?: number | null;
-    exposure?: number | null;
-    option_premium?: number | null;
-    utilization_pct?: number | null;
-    source?: string | null;
-    ok?: boolean;
-  };
-  diff?: {
-    qty_unit?: string;
-    matched?: Array<{
-      symbol: string;
-      qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    broker_only?: Array<{
-      symbol: string;
-      broker_qty: number;
-      lab_qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    lab_only?: Array<{
-      symbol: string;
-      lab_qty: number;
-      broker_qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    qty_mismatch?: Array<{
-      symbol: string;
-      broker_qty: number;
-      lab_qty: number;
-      delta: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-      lab_unit?: string;
-      lab_unit_guess?: string;
-    }>;
-    summary?: {
-      broker_symbols: number;
-      lab_symbols: number;
-      matched: number;
-      broker_only: number;
-      lab_only: number;
-      qty_mismatch: number;
-      in_sync: boolean;
-      qty_unit?: string;
-    };
-    books?: Array<{
-      id?: string;
-      name?: string;
-      source?: string;
-      leg_count?: number;
-      symbols?: string[];
-    }>;
-    bots_open?: Array<{
-      id?: string;
-      name?: string;
-      mode?: string;
-      leg_count?: number;
-      symbols?: string[];
-    }>;
-    broker_legs?: Array<{
-      symbol?: string;
-      side?: string;
-      qty?: number;
-      type?: string;
-      strike?: number;
-    }>;
-  };
-  warnings?: string[];
-};
-
-export async function getOptionsLabBrokerReconcile(
-  accessToken: string,
-): Promise<OptionsLabBrokerReconcileResponse> {
-  return apiFetch("/admin/options-lab/broker-reconcile", { accessToken });
-}
-
-export type OptionsLabMarginResponse = {
-  ok: boolean;
-  error?: string;
-  source?: string;
-  funds_needed?: number | null;
-  margin_needed?: number | null;
-  margin_final?: number | null;
-  margin_available?: number | null;
-  lot_size?: number;
-  product?: string;
-  basket?: boolean;
-  estimated?: boolean;
-  warnings?: string[];
-};
-
-export async function postOptionsLabMargins(
-  accessToken: string,
-  body: {
-    legs: Array<{
-      id?: string;
-      side: string;
-      type?: string;
-      strike?: number;
-      qty: number;
-      entry_premium?: number;
-      premium?: number;
-      symbol?: string;
-    }>;
-    lot_size?: number;
-    product?: string;
-    underlying_symbol?: string;
-    heuristic?: { marginNeeded?: number; fundsNeeded?: number };
-    mock?: boolean;
-    basket?: boolean;
-  },
-): Promise<OptionsLabMarginResponse> {
-  return apiFetch<OptionsLabMarginResponse>("/admin/options-lab/margins", {
-    accessToken,
-    method: "POST",
-    body,
-  });
-}
-
-export type OptionsLabOrderResponse = {
-  ok: boolean;
-  partial?: boolean;
-  error?: string;
-  mock?: boolean;
-  tool?: string;
-  team_slug?: string;
-  basket?: boolean;
-  submitted_count?: number;
-  failed_count?: number;
-  orders?: Array<{
-    leg_index?: number;
-    symbol?: string;
-    side?: string;
-    quantity?: number;
-    status?: string;
-    order_id?: string | null;
-    error?: string;
-  }>;
-  gtts?: Array<{
-    leg_index?: number;
-    symbol?: string;
-    status?: string;
-    trigger_id?: string | number | null;
-    trigger_type?: string;
-    trigger_values?: number[];
-    error?: string;
-  }>;
-  errors?: string[];
-  warnings?: string[];
-  draft?: { ok?: boolean; portfolio?: OptionsPortfolio; error?: string };
-};
-
-export async function postOptionsLabOrders(
-  accessToken: string,
-  body: {
-    legs: Array<{
-      id?: string;
-      side: string;
-      type?: string;
-      strike?: number;
-      qty: number;
-      entry_premium?: number;
-      premium?: number;
-      symbol?: string;
-    }>;
-    confirm: boolean;
-    live?: boolean;
-    lot_size?: number;
-    product?: string;
-    order_type?: string;
-    name?: string;
-    underlying_symbol?: string;
-    save_draft?: boolean;
-    mock?: boolean;
-    stop_loss_pct?: number;
-    target_pct?: number;
-    basket?: boolean;
-  },
-): Promise<OptionsLabOrderResponse> {
-  return apiFetch<OptionsLabOrderResponse>("/admin/options-lab/orders", {
-    accessToken,
-    method: "POST",
-    body,
-  });
-}
-
-export interface OptionsLabBacktestLegInput {
-  id?: string;
-  side: "buy" | "sell";
-  type: "CE" | "PE";
-  strike: number;
-  qty?: number;
-  premium?: number;
-  entry_premium?: number;
-  symbol?: string;
-}
-
-export interface OptionsLabBacktestStats {
-  hit_rate: number;
-  avg_pnl: number;
-  path_trough: number;
-  path_peak: number;
-}
-
-export interface OptionsLabBacktestResult {
-  fidelity: string;
-  days: number;
-  shock_pct: number;
-  path_bias: string;
-  spot: number;
-  shocks: Array<{
-    day: number;
-    up: number;
-    down: number;
-    path_spot: number;
-    pnl_up: number;
-    pnl_down: number;
-    pnl_path: number;
-  }>;
-  equity: Array<{ day: number; equity: number }>;
-  stats: OptionsLabBacktestStats;
-}
-
-export interface OptionsLabBacktestSummaryRow {
-  id?: string;
-  name?: string;
-  created_at?: number;
-  updated_at?: number;
-  fidelity?: string;
-  underlying_symbol?: string | null;
-  params?: {
-    days?: number;
-    shock_pct?: number;
-    path_bias?: string;
-    strike_step?: number | null;
-  };
-  stats?: OptionsLabBacktestStats;
-  leg_count?: number;
-}
-
-export interface OptionsLabBacktestRecord extends OptionsLabBacktestSummaryRow {
-  spot?: number;
-  legs?: OptionsLabBacktestLegInput[];
-  result?: OptionsLabBacktestResult;
-  underlying_label?: string | null;
-  source?: string;
-}
-
-export async function listOptionsLabBacktests(
-  accessToken: string,
-): Promise<{
-  ok: boolean;
-  backtests?: OptionsLabBacktestSummaryRow[];
-  count?: number;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/backtests`, { accessToken });
-}
-
-export async function createOptionsLabBacktest(
-  accessToken: string,
-  payload: {
-    name?: string;
-    legs: OptionsLabBacktestLegInput[];
-    spot: number;
-    days?: number;
-    shock_pct?: number;
-    path_bias?: string;
-    strike_step?: number;
-    underlying_symbol?: string;
-    underlying_label?: string;
-    use_historical?: boolean;
-    use_marks?: boolean;
-    iv_pct?: number;
-    entry_dte?: number;
-    closes?: number[];
-  },
-): Promise<{
-  ok: boolean;
-  backtest?: OptionsLabBacktestRecord;
-  error?: string;
-  warnings?: string[];
-}> {
-  return apiFetch(`/admin/options-lab/backtests`, {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export async function getOptionsLabBacktest(
-  accessToken: string,
-  backtestId: string,
-): Promise<{ ok: boolean; backtest?: OptionsLabBacktestRecord; error?: string }> {
-  return apiFetch(`/admin/options-lab/backtests/${encodeURIComponent(backtestId)}`, {
-    accessToken,
-  });
-}
-
-export async function deleteOptionsLabBacktest(
-  accessToken: string,
-  backtestId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/backtests/${encodeURIComponent(backtestId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function summarizeOptionsLabBacktests(
-  accessToken: string,
-  payload?: { ids?: string[]; limit?: number },
-): Promise<{
-  ok: boolean;
-  count?: number;
-  runs?: Array<{
-    id?: string;
-    name?: string;
-    hit_rate?: number;
-    avg_pnl?: number;
-    path_trough?: number;
-    path_peak?: number;
-    days?: number;
-    fidelity?: string;
-  }>;
-  stats?: {
-    avg_hit_rate: number;
-    avg_pnl: number;
-    avg_path_trough: number;
-    avg_path_peak: number;
-  } | null;
-  correlations?: Array<{
-    a?: string;
-    b?: string;
-    a_name?: string;
-    b_name?: string;
-    corr?: number;
-  }>;
-  note?: string;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/backtests/summary`, {
-    accessToken,
-    method: "POST",
-    body: payload ?? {},
-  });
-}
-
-export interface OptionsLabBotEntry {
-  min_ivp?: number | null;
-  max_ivp?: number | null;
-  min_pcr?: number | null;
-  max_pcr?: number | null;
-  max_dte?: number | null;
-}
-
-export interface OptionsLabBotSchedule {
-  days?: number[];
-  window_start?: string;
-  window_end?: string;
-}
-
-export interface OptionsLabBot {
-  id: string;
-  name: string;
-  enabled: boolean;
-  kill?: boolean;
-  mode: "paper" | "live";
-  template?: string | null;
-  backtest_id?: string | null;
-  underlying_symbol?: string | null;
-  profit_pct?: number;
-  stop_pct?: number;
-  avoid_events?: boolean;
-  max_dte_hold?: number | null;
-  schedule?: OptionsLabBotSchedule;
-  entry?: OptionsLabBotEntry;
-  cooldown_sec?: number;
-  max_runs_per_day?: number;
-  runs_today?: number;
-  runs_today_date?: string | null;
-  last_run_at?: number | null;
-  last_run_message?: string | null;
-  open_position?: boolean;
-  log?: Array<{ ts: number; ok: boolean; auto?: boolean; message: string }>;
-  created_at?: number;
-  updated_at?: number;
-  source?: string;
-  leg_count?: number;
-}
-
-export type OptionsLabBotInput = {
-  name?: string;
-  enabled?: boolean;
-  kill?: boolean;
-  mode?: "paper" | "live";
-  template?: string | null;
-  backtest_id?: string | null;
-  underlying_symbol?: string | null;
-  width_steps?: number;
-  profit_pct?: number;
-  stop_pct?: number;
-  avoid_events?: boolean;
-  max_dte_hold?: number | null;
-  clear_open_position?: boolean;
-  schedule?: OptionsLabBotSchedule;
-  entry?: OptionsLabBotEntry;
-  cooldown_sec?: number;
-  max_runs_per_day?: number;
-  source?: string;
-};
-
-export async function listOptionsLabBots(accessToken: string): Promise<{
-  ok: boolean;
-  bots?: OptionsLabBot[];
-  count?: number;
-  armed_paper?: number;
-  worker_enabled?: boolean;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/bots`, { accessToken });
-}
-
-export async function createOptionsLabBot(
-  accessToken: string,
-  payload: OptionsLabBotInput,
-): Promise<{ ok: boolean; bot?: OptionsLabBot; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots`, {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export async function updateOptionsLabBot(
-  accessToken: string,
-  botId: string,
-  payload: OptionsLabBotInput,
-): Promise<{ ok: boolean; bot?: OptionsLabBot; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}`, {
-    accessToken,
-    method: "PATCH",
-    body: payload,
-  });
-}
-
-export async function deleteOptionsLabBot(
-  accessToken: string,
-  botId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function runOptionsLabBot(
-  accessToken: string,
-  botId: string,
-  payload?: { confirm?: boolean; auto?: boolean },
-): Promise<{
-  ok: boolean;
-  skipped?: boolean;
-  message?: string;
-  error?: string;
-  bot?: OptionsLabBot;
-  mock?: boolean;
-  tool?: string;
-  submitted_count?: number;
-}> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}/run`, {
-    accessToken,
-    method: "POST",
-    body: payload ?? { confirm: true },
-  });
-}
-
-export async function evaluateOptionsLabBots(accessToken: string): Promise<{
-  ok: boolean;
-  results?: Array<Record<string, unknown>>;
-  count?: number;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/bots/evaluate`, {
-    accessToken,
-    method: "POST",
-    body: {},
-  });
-}
-
-export async function getCustomerDesk(
-  accessToken: string,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/api/desk?${params}`, { accessToken });
-}
-
-export async function getAdminDesk(
-  accessToken: string,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/admin/domains/desk?${params}`, {
+): Promise<WorkspaceDashboardData> {
+  const params = new URLSearchParams({ days: String(days) });
+  return apiFetch<WorkspaceDashboardData>(`/admin/dashboard?${params}`, {
     accessToken,
   });
 }
@@ -5284,7 +3842,6 @@ interface BackendPlatformTenant {
   name: string;
   slug: string;
   auth_org_id: string;
-  domain?: string;
   branding: Record<string, unknown>;
   timezone?: string;
   is_active: boolean;
@@ -5310,7 +3867,6 @@ function mapPlatformTenant(row: BackendPlatformTenant): PlatformTenant {
     name: row.name,
     slug: row.slug,
     authOrgId: row.auth_org_id,
-    domain: row.domain || "generic",
     branding: row.branding,
     timezone: row.timezone || "UTC",
     isActive: row.is_active,
@@ -5337,7 +3893,6 @@ export async function createPlatformTenant(
     slug: string;
     authOrgId: string;
     timezone?: string;
-    domain?: WorkspaceDomain;
     ownerEmail: string;
     ownerDisplayName?: string;
     ownerPassword: string;
@@ -5354,7 +3909,6 @@ export async function createPlatformTenant(
         slug: input.slug,
         auth_org_id: input.authOrgId,
         timezone: input.timezone || "UTC",
-        domain: input.domain || "generic",
         owner_email: input.ownerEmail,
         owner_display_name: input.ownerDisplayName || undefined,
         owner_password: input.ownerPassword,
@@ -5428,7 +3982,6 @@ export interface PlatformCatalogItem {
   slug: string;
   kind: "team" | "workflow";
   status: "draft" | "published";
-  domain: string;
 }
 
 export async function listPlatformTenantCatalog(
@@ -5442,7 +3995,6 @@ export async function listPlatformTenantCatalog(
       slug: string;
       kind: "team" | "workflow";
       status: "draft" | "published";
-      domain?: string;
     }>
   >(`/admin/platform/tenants/${tenantId}/catalog`, { accessToken });
   return rows.map((row) => ({
@@ -5451,7 +4003,6 @@ export async function listPlatformTenantCatalog(
     slug: row.slug,
     kind: row.kind,
     status: row.status,
-    domain: row.domain || "generic",
   }));
 }
 

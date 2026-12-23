@@ -127,8 +127,7 @@ Super Admin provisions a tenant with **owner email + password**. Atlas:
 **Existing tenants without an owner** (created before owner email was required):
 Super Admin → Tenants → **Edit**. Set owner email + password. Atlas creates the
 Keycloak user in that tenant’s org group (`org_id` = `auth_org_id`,
-`org_role=org:admin`), a `tenant_admin` membership, and assigns default desk
-teams. The Owner column shows **—** until you do this. Changing to a new unused
+`org_role=org:admin`) and a `tenant_admin` membership. The Owner column shows **—** until you do this. Changing to a new unused
 email creates another owner; an email that already exists in Keycloak returns
 409 (it will not steal another org’s user).
 

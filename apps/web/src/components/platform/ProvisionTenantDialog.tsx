@@ -6,14 +6,13 @@ import { AdminFormDialog } from "@/components/ui/AdminFormDialog";
 import { Button } from "@/components/ui/Button";
 import { FieldHint, Input, Label } from "@/components/ui/Field";
 import { CloseIcon, PlusIcon } from "@/components/ui/icons";
-import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   TimezoneSelect,
   browserTimezone,
 } from "@/components/ui/TimezoneSelect";
 import { passwordError } from "@/components/users/SetPasswordForm";
 import { createPlatformTenant } from "@/lib/api/admin";
-import type { PlatformTenant, WorkspaceDomain } from "@/lib/api/types";
+import type { PlatformTenant } from "@/lib/api/types";
 import { formatApiError } from "@/lib/agentos/client";
 import {
   EMAIL_ALREADY_IN_USE,
@@ -37,7 +36,6 @@ export function ProvisionTenantDialog({
   const [slugTouched, setSlugTouched] = useState(false);
   const [authOrgId, setAuthOrgId] = useState("");
   const [timezone, setTimezone] = useState(browserTimezone);
-  const [domain, setDomain] = useState<WorkspaceDomain>("generic");
   const [ownerEmail, setOwnerEmail] = useState("");
   const [ownerPassword, setOwnerPassword] = useState("");
   const [ownerPasswordConfirm, setOwnerPasswordConfirm] = useState("");
@@ -71,7 +69,6 @@ export function ProvisionTenantDialog({
         slug: slugifyName(slug || name),
         authOrgId: authOrgId.trim(),
         timezone,
-        domain,
         ownerEmail: ownerEmail.trim(),
         ownerPassword,
         ownerPasswordConfirm,
@@ -133,20 +130,6 @@ export function ProvisionTenantDialog({
               value={authOrgId}
               placeholder="org_..."
               onChange={(event) => setAuthOrgId(event.target.value)}
-            />
-          </div>
-          <div>
-            <Label htmlFor="provision-tenant-domain">Industry domain</Label>
-            <SearchableSelect
-              id="provision-tenant-domain"
-              value={domain}
-              onChange={(value) => setDomain(value as WorkspaceDomain)}
-              placeholder="Select domain"
-              options={[
-                { value: "generic", label: "General" },
-                { value: "stock_broker", label: "Stock Broker" },
-                { value: "dental_clinic", label: "Dental Clinic" },
-              ]}
             />
           </div>
           <TimezoneSelect

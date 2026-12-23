@@ -148,7 +148,6 @@ async def get_tenant_branding(slug: str) -> TenantOut:
             slug=tenant.slug,
             name=tenant.name,
             branding=tenant.branding or {},
-            domain=getattr(tenant, "domain", None) or "generic",
         )
 
 

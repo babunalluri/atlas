@@ -1,8 +1,7 @@
 # OCI Always Free — pilot deployment
 
 Run Atlas on a **single Oracle Cloud VM at $0/month** for non-production use:
-internal demos, Stock Broker desk rehearsal, signal-engine mock mode, and
-integration testing. **Not** for live customer trading or HA production — see
+internal demos and integration testing. **Not** for live customers or HA production — see
 [`oci-deployment.md`](./oci-deployment.md) when you are ready to pay for managed
 services.
 
@@ -119,8 +118,8 @@ REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0
 AUTH_DISABLED=false
 NEXT_PUBLIC_DEV_AUTH=false
 
-# Broker tools (Stock Broker pilot)
-REST_TOOL_ALLOWED_HOSTS=api.kite.trade,api.groww.in,mcp.groww.in,httpbin.org
+# Outbound hosts that REST / MCP tools may call
+REST_TOOL_ALLOWED_HOSTS=httpbin.org
 
 # LLM keys as needed
 OPENAI_API_KEY=
@@ -181,16 +180,8 @@ services:
 >
 > Also ensure base `docker-compose.yml` passes `AUTH_KEYCLOAK_SECRET` from `.env`
 > (not the hardcoded `atlas-web-dev-secret-change-me`); production `NODE_ENV`
-> rejects that placeholder and the desk returns 500.
->
-> Signal Engine stays **UI-driven** (SSE watch); production web only frees CPU/RAM
-> so the worker can keep `ticker.path=ws` under load.
+> rejects that placeholder and the web app returns 500.
 Register Keycloak redirect URIs for `https://pilot.example.com/*`.
-
-> **Desk tip:** On a 2 OCPU / 12 GB VM, keep Options Lab on **Mock** (or closed)
-> while Signal Engine is live — live Lab wings are auto-clamped when Signal is
-> watching, but sandbox load still adds up. Refresh Kite `access_token` ~daily
-> around 06:00 IST.
 
 ## 3. Build sandbox image and start
 
@@ -231,9 +222,8 @@ adjust Keycloak `KC_HOSTNAME` accordingly — OIDC in browsers prefers HTTPS.
 ## 5. Post-deploy checklist
 
 - [ ] Sign in via Keycloak (`admin@atlas.local` or provisioned user)
-- [ ] Open workspace `/t/<tenant>/chat` — Stock Broker desk loads
-- [ ] Signal engine: enable **Mock feed**, **Start engine**, metrics update
-- [ ] Run one sandbox Python tool (Groww/Kite toolkit smoke test)
+- [ ] Open workspace `/t/<tenant>/chat` — assigned teams load
+- [ ] Run one sandbox Python tool (smoke test)
 - [ ] Set `RATE_LIMITS_ENABLED=true` (default) — verify admin API responds
 - [ ] Snapshot the boot volume (manual backup in OCI Console)
 
@@ -250,11 +240,10 @@ adjust Keycloak `KC_HOSTNAME` accordingly — OIDC in browsers prefers HTTPS.
 | OS + Docker | ~1 GB |
 
 Total ≈ **5–6 GB** with production web — comfortable headroom for pilot. If
-tight, stop unused services, set `WEB_CONCURRENCY=1`, and do not run Options Lab
-live + Signal live together.
+tight, stop unused services and set `WEB_CONCURRENCY=1`.
 
 Set container `TZ=Asia/Kolkata` (Compose defaults this) so backend/web logs match
-the IST desk clock; the host timezone alone is not enough.
+IST; the host timezone alone is not enough.
 
 ## Redis on pilot
 
@@ -284,12 +273,9 @@ Estimated production floor: **~$200+/month** depending on scale — see
 | --- | --- |
 | Keycloak redirect loop | `AUTH_ISSUER`, `KC_HOSTNAME`, and browser URL must match |
 | CORS errors | `CORS_ORIGINS` includes exact web origin |
-| Signal engine frozen | Start engine; mock mode still requires engine **Running** |
 | Scheduler silent | `REDIS_URL` must be real Redis (not `memory://`) when `ENVIRONMENT=staging` |
-| OOM / slow VM | `docker stats`; use web `target: production` (not `npm run dev`); reduce workers; Mock Options Lab while Signal is live |
+| OOM / slow VM | `docker stats`; use web `target: production` (not `npm run dev`); reduce workers |
 | Ampere capacity error | Try another AD in home region or retry off-peak |
-| Signal Start flips back to Stopped | Autosave must not PATCH `engine_enabled`; check Redis snapshot `feed_source` and published toolkit settings |
-| Stream connected, board empty | Compute lock / Options Lab starvation — Mock Lab or wait for `starting` → Running; check sandbox load |
 
 ## Related docs
 

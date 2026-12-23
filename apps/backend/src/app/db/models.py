@@ -69,7 +69,6 @@ class Tenant(Base, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     branding: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    domain: Mapped[str] = mapped_column(String(50), default="generic", nullable=False)
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -103,7 +102,6 @@ class AgentConfig(Base, TenantScoped, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    domain: Mapped[str] = mapped_column(String(50), default="generic", nullable=False)
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     __table_args__ = (
         Index("uq_agent_tenant_slug", "tenant_id", "slug", unique=True),
@@ -139,7 +137,6 @@ class TeamConfig(Base, TenantScoped, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    domain: Mapped[str] = mapped_column(String(50), default="generic", nullable=False)
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     __table_args__ = (
         Index("uq_team_tenant_slug", "tenant_id", "slug", unique=True),
@@ -228,7 +225,6 @@ class WorkflowConfig(Base, TenantScoped, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    domain: Mapped[str] = mapped_column(String(50), default="generic", nullable=False)
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     __table_args__ = (
         Index("uq_workflow_tenant_slug", "tenant_id", "slug", unique=True),

@@ -18,8 +18,6 @@ from app.auth.identity_admin import IdentityUserExistsError, ProvisionedIdentity
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE
 from app.db.models import Membership, PlatformAuditEvent, Role, Tenant
 from app.db.repositories import TeamRepository
-from app.domains.setup import apply_tenant_domain
-from app.domains.types import STOCK_BROKER_ADMIN_DESK_TEAMS
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id
 
@@ -115,7 +113,6 @@ async def test_create_tenant_assigns_desk_teams_to_owner_sub(
             name="Acme Broker",
             slug="acme-broker",
             auth_org_id="org_acme_broker",
-            domain="stock_broker",
             owner_email="ceo@broker.test",
             owner_display_name="Broker CEO",
             owner_password=OWNER_PASSWORD,
@@ -138,8 +135,7 @@ async def test_create_tenant_assigns_desk_teams_to_owner_sub(
             created.id, "kc-owner-sub", Role.tenant_admin, "org_acme_broker"
         ),
     )
-    assigned = await teams.assigned_team_ids("kc-owner-sub")
-    assert len(assigned) == len(STOCK_BROKER_ADMIN_DESK_TEAMS)
+    assert await teams.assigned_team_ids("kc-owner-sub") == []
     assert await teams.assigned_team_ids("platform-owner") == []
 
 
@@ -305,19 +301,12 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
         name="StockBroker",
         slug="stockbroker-legacy",
         auth_org_id="org_stockbroker_legacy",
-        domain="stock_broker",
         branding={},
         timezone="Asia/Kolkata",
         is_active=True,
     )
     session.add(tenant)
     await session.flush()
-    await apply_tenant_domain(
-        session,
-        tenant=tenant,
-        actor_user_id="legacy-platform",
-        domain="stock_broker",
-    )
     recorder = _install_fake_identity(monkeypatch)
     updated = await update_tenant(
         tenant.id,
@@ -345,20 +334,6 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
     assert membership.user_id == "kc-owner@stockbroker.test"
     assert membership.email == "owner@stockbroker.test"
 
-    session.info["tenant_id"] = tenant.id
-    teams = TeamRepository(
-        session,
-        TenantContext(
-            tenant.id,
-            membership.user_id,
-            Role.tenant_admin,
-            "org_stockbroker_legacy",
-        ),
-    )
-    assert len(await teams.assigned_team_ids(membership.user_id)) == len(
-        STOCK_BROKER_ADMIN_DESK_TEAMS
-    )
-
     events = (
         await session.scalars(
             select(PlatformAuditEvent)
@@ -384,7 +359,6 @@ async def test_update_tenant_with_owner_sets_keycloak_password(
             name="Acme Broker",
             slug="acme-broker-owned",
             auth_org_id="org_acme_broker_owned",
-            domain="stock_broker",
             owner_email="ceo@broker.test",
             owner_password=OWNER_PASSWORD,
             owner_password_confirm=OWNER_PASSWORD,

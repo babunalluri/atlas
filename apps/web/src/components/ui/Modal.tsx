@@ -13,9 +13,8 @@ import { cn } from "@/lib/utils";
  * backdrop (never on a drag that merely ends there). The page behind cannot
  * scroll while the dialog is up.
  *
- * Tool windows (Options Lab / Signal / Chart) pass ``dismissOnBackdrop={false}``
- * so traders must use Close / Escape to return to the desk — an accidental
- * click on the dimmed rail must not wipe a live chain.
+ * Long-running tool windows pass ``dismissOnBackdrop={false}`` so a stray
+ * click on the dimmed backdrop cannot discard in-progress work.
  */
 export function Modal({
   title,
@@ -35,7 +34,7 @@ export function Modal({
   actions?: React.ReactNode;
   /** Override the default full-height tool size (e.g. a short settings body). */
   className?: string;
-  /** Click the dimmed overlay to close. Off for trading tool windows. */
+  /** Click the dimmed overlay to close. Off for long-running tool windows. */
   dismissOnBackdrop?: boolean;
   /** Escape key closes. Keep on unless a nested editor owns Escape. */
   dismissOnEscape?: boolean;

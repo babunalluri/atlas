@@ -50,11 +50,7 @@ export function HomeHero() {
         const workspace = await getWorkspaceInfo(token);
         if (cancelled) return;
         const slug = workspace.slug || status.tenant_slug || "";
-        // Trading desks are instrument-first: land on the instrument list, not
-        // a desk already pinned to one instrument. Other domains keep chat.
-        const home =
-          workspace.domain === "stock_broker" ? "workspace" : "chat";
-        const portalHref = slug ? `/t/${slug}/${home}` : "/chat";
+        const portalHref = slug ? `/t/${slug}/chat` : "/chat";
         setMode("redirecting");
         router.replace(portalHref);
       } catch {
@@ -192,12 +188,12 @@ function SignedOutLanding({
           <div className="mt-8 grid gap-4 sm:grid-cols-3">
             {[
               {
-                name: tHome("tenantStockbroker"),
-                hint: tHome("tenantStockbrokerHint"),
+                name: tHome("tenantCollections"),
+                hint: tHome("tenantCollectionsHint"),
               },
               {
-                name: tHome("tenantDental"),
-                hint: tHome("tenantDentalHint"),
+                name: tHome("tenantSupport"),
+                hint: tHome("tenantSupportHint"),
               },
               {
                 name: tHome("tenantMore"),
