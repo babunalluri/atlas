@@ -36,6 +36,7 @@ from app.agent_runtime.factory import (
     build_tenant_agent_from_request,
 )
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
+from app.agent_runtime.run_access import require_run_access
 from app.agent_runtime.run_control import cancel_component_run, iter_resume_sse, new_run_id
 from app.api import agents as agents_api
 from app.api import approvals as approvals_api
@@ -661,9 +662,14 @@ def create_app() -> FastAPI:
         preview: bool = Form(False),
         stream: bool = Form(True),
         background: bool = Form(False),
+        wing_id: str | None = Form(None),
+        dashboard_id: str | None = Form(None),
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         """Tenant-scoped streaming run endpoint.
+
+        Non-admins may run an agent only from a wing dashboard that allows it:
+        they send ``wing_id`` and ``dashboard_id`` and both are checked here.
 
         Product traffic uses this `/v1/...` path (and public chat), not native
         AgentOS `/agents/tenant-agent/runs`, which middleware returns 404 for
@@ -726,6 +732,20 @@ def create_app() -> FastAPI:
                         )
                 if resolved_version_id is None:
                     raise ValueError("version_id or agent_config_id is required")
+                version_row = await AgentRepository(session, context).get_version(
+                    uuid.UUID(resolved_version_id),
+                    allow_draft=preview and context.can_administer(),
+                )
+                if version_row is None:
+                    raise LookupError("Agent version not found for tenant")
+                await require_run_access(
+                    session,
+                    context,
+                    "agent",
+                    version_row.agent_config_id,
+                    wing_id=wing_id,
+                    dashboard_id=dashboard_id,
+                )
                 agent = await factory.create(
                     RuntimeRequest(
                         version_id=uuid.UUID(resolved_version_id),
@@ -1289,9 +1309,13 @@ def create_app() -> FastAPI:
         workflow_config_id: str | None = Form(None),
         version_id: str | None = Form(None),
         preview: bool = Form(False),
+        wing_id: str | None = Form(None),
+        dashboard_id: str | None = Form(None),
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         context = await _resolve_tenant_for_run(request, authorization)
+        if preview and not context.can_administer():
+            raise HTTPException(status_code=403, detail="Preview runs require admin role")
         path = request.url.path
         durable_user_id = runtime_user_id(context)
         durable_session_id = runtime_session_id(context, session_id)
@@ -1315,6 +1339,19 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Agent configuration not found")
                         resolved = str(config.published_version_id)
+                    agent_version = await repo.get_version(
+                        uuid.UUID(resolved), allow_draft=preview
+                    )
+                    if agent_version is None:
+                        raise LookupError("Agent version not found")
+                    await require_run_access(
+                        session,
+                        context,
+                        "agent",
+                        agent_version.agent_config_id,
+                        wing_id=wing_id,
+                        dashboard_id=dashboard_id,
+                    )
                     component = await AgentFactoryService(session, context).create(
                         RuntimeRequest(
                             version_id=uuid.UUID(resolved),
@@ -1332,6 +1369,12 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Team configuration not found")
                         resolved = str(config.published_version_id)
+                    team_version = await repo.get_version(uuid.UUID(resolved), allow_draft=preview)
+                    if team_version is None:
+                        raise LookupError("Team version not found")
+                    await require_run_access(
+                        session, context, "team", team_version.team_config_id
+                    )
                     component = await TeamFactoryService(
                         AgentFactoryService(session, context)
                     ).create(
@@ -1351,9 +1394,14 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Workflow configuration not found")
                         resolved = str(config.published_version_id)
+                    flow_version = await repo.get_version(uuid.UUID(resolved), allow_draft=preview)
+                    if flow_version is None:
+                        raise LookupError("Workflow version not found")
+                    await require_run_access(
+                        session, context, "workflow", flow_version.workflow_config_id
+                    )
                     component = await WorkflowFactoryService(
-                        AgentFactoryService(session, context),
-                        TeamFactoryService(AgentFactoryService(session, context)),
+                        AgentFactoryService(session, context)
                     ).create(
                         WorkflowRuntimeRequest(
                             version_id=uuid.UUID(resolved),
@@ -1363,6 +1411,8 @@ def create_app() -> FastAPI:
                     )
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             await session.commit()

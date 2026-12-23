@@ -621,12 +621,18 @@ export function collectRunContent(sseText: string): { content: string; error: st
   return { content, error };
 }
 
-/** Run a published agent once and wait for its full reply. */
+/**
+ * Run a published agent once and wait for its full reply.
+ *
+ * Non-admins may run an agent only from a wing dashboard that allows it, so
+ * dashboards pass their wing and dashboard ids; the server checks both.
+ */
 export async function runAgentOnce(
   accessToken: string,
   agentId: string,
   message: string,
   sessionId?: string,
+  from?: { wingId: string; dashboardId?: string | null },
 ): Promise<WingRunResult> {
   const session = sessionId || randomUuid();
   const body = new FormData();
@@ -634,6 +640,8 @@ export async function runAgentOnce(
   body.set("agent_config_id", agentId);
   body.set("session_id", session);
   body.set("stream", "false");
+  if (from?.wingId) body.set("wing_id", from.wingId);
+  if (from?.dashboardId) body.set("dashboard_id", from.dashboardId);
   const access = unpackAccessContext(accessToken);
   const response = await fetch(agentOsUrl("/v1/agents/tenant-agent/runs"), {
     method: "POST",

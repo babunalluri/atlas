@@ -72,7 +72,12 @@ export function WingDashboardFrame({
       targets,
       run: async (kind, target, message, sessionId) => {
         const token = await getAccessToken();
-        if (kind === "agent") return runAgentOnce(token, target.id, message, sessionId);
+        if (kind === "agent") {
+          return runAgentOnce(token, target.id, message, sessionId, {
+            wingId: wing.id,
+            dashboardId: dashboard.id,
+          });
+        }
         return runWingTarget(token, wing.id, kind, target.slug, message, sessionId);
       },
       callTool: async (target, fn, args) => {
