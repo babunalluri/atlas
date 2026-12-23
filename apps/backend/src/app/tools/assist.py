@@ -82,7 +82,7 @@ async def generate_python_tool(
     context: TenantContext,
     *,
     prompt: str,
-    model_id: str,
+    model_id: str | None,
     categories: list[str],
 ) -> GeneratedPythonTool:
     from app.teams import assist as team_assist

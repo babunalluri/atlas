@@ -27,7 +27,7 @@ from app.db.models import AgentConfig, Role, TeamTemplate, TeamVersion, ToolDefi
 from app.db.repositories import AgentRepository, TeamRepository, new_id, validate_slug
 from app.db.session import tenant_session
 from app.teams import assist
-from app.teams.assist import DEFAULT_ASSIST_MODEL, MAX_PROMPT_CHARS, MAX_REPHRASE_CHARS
+from app.teams.assist import MAX_PROMPT_CHARS, MAX_REPHRASE_CHARS
 from app.teams.settings import SuggestiveAction, TeamMode, parse_settings
 from app.tenancy.context import TenantContext
 
@@ -271,7 +271,7 @@ async def create_team_from_template(
             config_id=config.id,
             instructions=str(payload.get("instructions") or ""),
             mode=str(payload.get("mode") or "coordinate"),
-            model_id=str(payload.get("model_id") or DEFAULT_ASSIST_MODEL),
+            model_id=str(payload.get("model_id") or "") or None,
             temperature=float(payload.get("temperature") or 0.2),
             member_config_ids=[member for member in wanted if member in existing],
             tools=tools,
@@ -363,7 +363,7 @@ async def convert_team_to_agent(
 
 class GenerateIn(BaseModel):
     prompt: str = Field(min_length=10, max_length=MAX_PROMPT_CHARS)
-    model_id: str = DEFAULT_ASSIST_MODEL
+    model_id: str | None = None
 
 
 class GeneratedTeamOut(BaseModel):
@@ -383,7 +383,7 @@ class RephraseIn(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_REPHRASE_CHARS)
     kind: assist.RephraseKind = "instructions"
     subject: assist.RephraseSubject = "team"
-    model_id: str = DEFAULT_ASSIST_MODEL
+    model_id: str | None = None
 
 
 class RephraseOut(BaseModel):

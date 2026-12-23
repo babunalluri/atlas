@@ -316,8 +316,7 @@ async def update_team(
                     else "Coordinate the team specialists and return one clear answer."
                 ),
                 mode=body.mode or (editable.mode if editable else "coordinate"),
-                model_id=body.model_id
-                or (editable.model_id if editable else "openai:gpt-4.1-mini"),
+                model_id=body.model_id or (editable.model_id if editable else None),
                 temperature=body.temperature
                 if body.temperature is not None
                 else (editable.temperature if editable else 0.2),

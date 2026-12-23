@@ -326,7 +326,8 @@ class AgentCreateIn(BaseModel):
     category: str | None = Field(default=None, max_length=100)
     settings: AgentSettings | None = None
     instructions: str = "You are a helpful assistant."
-    model_id: str = "openai:gpt-4.1-mini"
+    # Leave out to use the workspace default model.
+    model_id: str | None = None
     temperature: float = Field(default=0.2, ge=0, le=2)
     memory_mode: Literal["none", "session", "persistent_user"] = "session"
     tools: list[ToolBindingIn] = Field(default_factory=list)
@@ -440,7 +441,8 @@ class TeamCreateIn(BaseModel):
     description: str | None = None
     instructions: str = "Coordinate the team specialists and return one clear answer."
     mode: TeamMode = "coordinate"
-    model_id: str = "openai:gpt-4.1-mini"
+    # Leave out to use the workspace default model.
+    model_id: str | None = None
     temperature: float = Field(default=0.2, ge=0, le=2)
     member_config_ids: list[uuid.UUID] = Field(default_factory=list)
     tools: list[ToolBindingIn] = Field(default_factory=list)

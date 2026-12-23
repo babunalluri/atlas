@@ -70,6 +70,7 @@ from app.api import team_tasks as team_tasks_api
 from app.api import teams as teams_api
 from app.api import team_access as team_access_api
 from app.api import tools as tools_api
+from app.api import llms as llms_api
 from app.api import traces as traces_api
 from app.api import user_traces as user_traces_api
 from app.api import workflows as workflows_api
@@ -621,6 +622,7 @@ def create_app() -> FastAPI:
     base_app.include_router(team_tasks_api.assist_router)
     base_app.include_router(tools_api.router)
     base_app.include_router(tools_api.assist_router)
+    base_app.include_router(llms_api.router)
     base_app.include_router(sandbox_internal_api.router)
     base_app.include_router(public_api.router)
     base_app.include_router(public_chat_api.router)

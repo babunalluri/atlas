@@ -43,6 +43,8 @@
       "agentsHint": "带提示词和工具的专家",
       "tools": "工具",
       "toolsHint": "API、Python、MCP 和工具包",
+      "llms": "大模型",
+      "llmsHint": "模型、密钥、默认值和成本",
       "toolkitCatalog": "工具包目录",
       "toolkitCatalogHint": "将内置工具包启用为工具",
       "traces": "追踪",

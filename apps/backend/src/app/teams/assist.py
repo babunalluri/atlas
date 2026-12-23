@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.teams.settings import SuggestiveAction, TeamMode
 from app.tenancy.context import TenantContext
 
-DEFAULT_ASSIST_MODEL = "openai:gpt-4.1-mini"
 MAX_PROMPT_CHARS = 4000
 MAX_REPHRASE_CHARS = 20_000
 MAX_CATALOG_ITEMS = 200
@@ -79,7 +78,7 @@ async def run_structured(
     session: AsyncSession,
     context: TenantContext,
     *,
-    model_id: str,
+    model_id: str | None,
     instructions: str,
     prompt: str,
     schema: type[T],
@@ -88,7 +87,9 @@ async def run_structured(
     from agno.agent import Agent
 
     from app.agent_runtime.factory import AgentFactoryService, _supported_kwargs
+    from app.llms.service import assist_model_id
 
+    model_id = await assist_model_id(session, context, model_id)
     factory = AgentFactoryService(session, context)
     model = await factory._build_model(
         SimpleNamespace(model_id=model_id, temperature=0.3)  # type: ignore[arg-type]
@@ -133,7 +134,7 @@ async def generate_team(
     context: TenantContext,
     *,
     prompt: str,
-    model_id: str,
+    model_id: str | None,
     agents: list[dict[str, Any]],
     tools: list[dict[str, Any]],
 ) -> GeneratedTeam:
@@ -165,7 +166,7 @@ async def rephrase(
     *,
     text: str,
     kind: RephraseKind,
-    model_id: str,
+    model_id: str | None,
     subject: RephraseSubject = "team",
 ) -> str:
     from app.teams import assist

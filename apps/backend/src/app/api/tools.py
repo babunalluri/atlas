@@ -832,7 +832,7 @@ assist_router = APIRouter(prefix="/admin/tool-assist", tags=["admin-tools"])
 
 class GeneratePythonToolIn(BaseModel):
     prompt: str = Field(min_length=10, max_length=4000)
-    model_id: str = "openai:gpt-4.1-mini"
+    model_id: str | None = None
 
 
 class GeneratedPythonToolOut(BaseModel):

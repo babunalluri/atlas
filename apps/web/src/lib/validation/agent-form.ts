@@ -5,10 +5,22 @@ import {
   DEFAULT_AGENT_SETTINGS,
   TOOL_CATALOG,
   type ModelId,
+  type PlatformModelId,
   type ToolKind,
 } from "@/lib/api/types";
 
-const modelIds = ALLOWED_MODELS.map((m) => m.id) as [ModelId, ...ModelId[]];
+const modelIds = ALLOWED_MODELS.map((m) => m.id) as [
+  PlatformModelId,
+  ...PlatformModelId[],
+];
+// A platform model, or a workspace model (`llm:<uuid>`) from the LLMs page.
+export const modelIdSchema: z.ZodType<ModelId, z.ZodTypeDef, unknown> = z.union([
+  z.enum(modelIds),
+  z
+    .string()
+    .regex(/^llm:[0-9a-f-]{36}$/i, "Unknown model")
+    .transform((value) => value as `llm:${string}`),
+]);
 const toolKinds = TOOL_CATALOG.map((t) => t.kind) as [ToolKind, ...ToolKind[]];
 
 export const toolBindingSchema = z.object({
@@ -44,7 +56,7 @@ export const agentDraftSchema = z.object({
     .trim()
     .min(16, "Instructions need more detail for a reliable agent")
     .max(20_000),
-  model: z.enum(modelIds),
+  model: modelIdSchema,
   temperature: z.number().min(0).max(1.5),
   memoryMode: z.enum(["session", "persistent"]),
   tools: z.array(toolBindingSchema),

@@ -83,6 +83,13 @@ const icons = {
   tools: icon(
     <path d="M14.5 6.5a4 4 0 0 1 5-5l-3 3 .7 2.3 2.3.7 3-3a4 4 0 0 1-5 5L8 19a2.1 2.1 0 0 1-3-3l9.5-9.5Z" />,
   ),
+  llms: icon(
+    <>
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+      <path d="M9 9h6v6H9z" />
+      <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+    </>,
+  ),
   knowledge: icon(
     <>
       <path d="M4 19V5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z" />
@@ -228,6 +235,7 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
           item("/admin/workflows", "workflows", icons.workflows),
           item("/admin/agents", "agents", icons.agents),
           item("/admin/tools", "tools", icons.tools),
+          item("/admin/llms", "llms", icons.llms),
           item("/admin/integrations", "toolkitCatalog", icons.integrations),
         ],
       },

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { EditorActions } from "@/components/ui/EditorActions";
 import { Input, Label, Select } from "@/components/ui/Field";
 import { ModelSelect } from "@/components/ui/ModelSelect";
+import type { WorkspaceLLM } from "@/lib/api/llms";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -70,11 +71,13 @@ export function TeamEditor({
   agents,
   toolDefinitions = [],
   credentials = [],
+  workspaceModels = [],
 }: {
   initial: TeamConfig;
   agents: AgentSummary[];
   toolDefinitions?: ToolDefinition[];
   credentials?: CredentialSummary[];
+  workspaceModels?: WorkspaceLLM[];
 }) {
   const { getAccessToken } = useAgentOsToken();
   const router = useRouter();
@@ -368,6 +371,7 @@ export function TeamEditor({
               value={form.model}
               onChange={(model) => update("model", model)}
               credentials={credentials}
+              workspaceModels={workspaceModels}
             />
           </div>
           <div>

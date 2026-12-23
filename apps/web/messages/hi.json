@@ -43,6 +43,8 @@
       "agentsHint": "प्रॉम्प्ट और टूल वाले विशेषज्ञ",
       "tools": "टूल्स",
       "toolsHint": "API, Python, MCP और टूलकिट",
+      "llms": "LLM",
+      "llmsHint": "मॉडल, कुंजियाँ, डिफ़ॉल्ट और लागत",
       "toolkitCatalog": "टूलकिट कैटलॉग",
       "toolkitCatalogHint": "बिल्ट-इन टूलकिट को टूल के रूप में सक्षम करें",
       "traces": "ट्रेस",

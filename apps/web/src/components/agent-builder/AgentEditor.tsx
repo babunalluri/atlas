@@ -12,6 +12,7 @@ import {
   Select,
 } from "@/components/ui/Field";
 import { ModelSelect } from "@/components/ui/ModelSelect";
+import type { WorkspaceLLM } from "@/lib/api/llms";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { PlayIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
@@ -87,10 +88,12 @@ export function AgentEditor({
   initial,
   toolDefinitions = [],
   credentials = [],
+  workspaceModels = [],
 }: {
   initial: AgentConfig;
   toolDefinitions?: ToolDefinition[];
   credentials?: CredentialSummary[];
+  workspaceModels?: WorkspaceLLM[];
 }) {
   const { getAccessToken } = useAgentOsToken();
   const router = useRouter();
@@ -367,6 +370,7 @@ export function AgentEditor({
                 value={form.model}
                 onChange={(model) => update("model", model)}
                 credentials={credentials}
+                workspaceModels={workspaceModels}
               />
               <div>
                 <Label htmlFor="temperature" hint={`${form.temperature.toFixed(2)}`}>

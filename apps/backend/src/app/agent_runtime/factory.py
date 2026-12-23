@@ -455,6 +455,18 @@ class AgentFactoryService:
         return agent
 
     async def _build_model(self, version: AgentVersion) -> Any:
+        if version.model_id.startswith("llm:"):
+            # A model this workspace registered (LLMs page), within this tenant only.
+            from app.llms.service import build_llm_model
+
+            return await build_llm_model(
+                self.session,
+                self.context,
+                version.model_id,
+                temperature=version.temperature,
+                decrypt=self._decrypt,
+                allowed_hosts=self.rest_client.allowed_hosts,
+            )
         model_name = ALLOWED_MODELS.get(version.model_id)
         if model_name is None:
             raise ValueError(f"Model is not allowlisted: {version.model_id}")

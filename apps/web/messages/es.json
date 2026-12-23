@@ -43,6 +43,8 @@
       "agentsHint": "Especialistas con prompts y herramientas",
       "tools": "Herramientas",
       "toolsHint": "API, Python, MCP y toolkits",
+      "llms": "LLM",
+      "llmsHint": "Modelos, claves, predeterminados y costes",
       "toolkitCatalog": "Catálogo de toolkits",
       "toolkitCatalogHint": "Habilitar toolkits integrados como herramientas",
       "traces": "Trazas",

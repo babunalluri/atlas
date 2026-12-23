@@ -450,6 +450,19 @@ def _remap_tools(
     return remapped
 
 
+def _imported_model(model_id: str, warnings: list[str]) -> str | None:
+    """Workspace models (and their keys) stay in their own tenant: use the target's default."""
+    from app.llms.service import parse_llm_model_id
+
+    if parse_llm_model_id(model_id) is None:
+        return model_id
+    warnings.append(
+        "Workspace models are not copied; imported agents and teams use this "
+        "workspace's default model"
+    )
+    return None
+
+
 async def materialize_import_bundle(
     session: AsyncSession,
     context: TenantContext,
@@ -548,7 +561,7 @@ async def materialize_import_bundle(
         await agents.create_draft(
             config_id=config.id,
             instructions=snap.instructions,
-            model_id=snap.model_id,
+            model_id=_imported_model(snap.model_id, result.warnings),
             temperature=snap.temperature,
             memory_mode=snap.memory_mode,
             tools=tools,
@@ -582,7 +595,7 @@ async def materialize_import_bundle(
             config_id=config.id,
             instructions=snap.instructions,
             mode=snap.mode,
-            model_id=snap.model_id,
+            model_id=_imported_model(snap.model_id, result.warnings),
             temperature=snap.temperature,
             member_config_ids=member_ids,
             tools=tools,

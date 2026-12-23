@@ -15,10 +15,12 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -843,6 +845,55 @@ class TenantCredential(Base, TenantScoped, TimestampMixin):
     key_version: Mapped[str] = mapped_column(String(32), default="local-v1", nullable=False)
     __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_tenant_credential_tenant_id"),)
 
+
+
+class TenantLLM(Base, TenantScoped, TimestampMixin):
+    """A model this workspace registered: provider, model name, key, costs and defaults.
+
+    Agents and teams refer to one as ``llm:<id>``. The API key is encrypted the
+    same way as tenant credentials and is never returned.
+    """
+
+    __tablename__ = "tenant_llms"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    nickname: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    model_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    extra_config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    input_cost_per_million: Mapped[float | None] = mapped_column(
+        Numeric(12, 4, asdecimal=False), nullable=True
+    )
+    output_cost_per_million: Mapped[float | None] = mapped_column(
+        Numeric(12, 4, asdecimal=False), nullable=True
+    )
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_lite_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_test_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_llm_tenant_id"),
+        UniqueConstraint("tenant_id", "nickname", name="uq_tenant_llm_nickname"),
+        Index(
+            "uq_tenant_llm_default",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("is_default"),
+            sqlite_where=text("is_default = 1"),
+        ),
+        Index(
+            "uq_tenant_llm_lite_default",
+            "tenant_id",
+            unique=True,
+            postgresql_where=text("is_lite_default"),
+            sqlite_where=text("is_lite_default = 1"),
+        ),
+    )
 
 class UserVaultEntry(Base, TenantScoped, TimestampMixin):
     """Per-authenticated-user secrets and variables for tool injection."""

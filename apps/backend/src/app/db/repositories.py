@@ -437,7 +437,7 @@ class AgentRepository(TenantRepository):
         *,
         config_id: uuid.UUID,
         instructions: str,
-        model_id: str,
+        model_id: str | None,
         temperature: float,
         memory_mode: str = "session",
         tools: list[dict[str, Any]] | None = None,
@@ -451,6 +451,9 @@ class AgentRepository(TenantRepository):
         config = await self.get_config(config_id)
         if config is None:
             raise LookupError("Agent config not found")
+        from app.llms.service import draft_model_id
+
+        model_id = await draft_model_id(self.session, self.context, model_id)
         settings_json = stored_settings(settings)
         await self._archive_drafts(config_id)
         team_config: dict[str, Any] = {}
@@ -909,7 +912,7 @@ class TeamRepository(TenantRepository):
         config_id: uuid.UUID,
         instructions: str,
         mode: str,
-        model_id: str,
+        model_id: str | None,
         temperature: float,
         member_config_ids: list[uuid.UUID],
         tools: list[dict[str, Any]] | None = None,
@@ -925,6 +928,9 @@ class TeamRepository(TenantRepository):
         config = await self.get_config(config_id)
         if config is None:
             raise LookupError("Team config not found")
+        from app.llms.service import draft_model_id
+
+        model_id = await draft_model_id(self.session, self.context, model_id)
 
         await self._archive_drafts(config_id)
         agent_repo = AgentRepository(self.session, self.context)

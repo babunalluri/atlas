@@ -909,7 +909,6 @@ export function createAgent(
         method: "POST",
         body: {
           ...input,
-          model_id: "openai:gpt-4.1-mini",
           memory_mode: "session",
         },
       }).then(mapAgent),
@@ -1037,7 +1036,6 @@ export async function createAgentFromDraft(
         description: draft.description,
         category: draft.category,
         instructions: draft.instructions,
-        model_id: "openai:gpt-4.1-mini",
         memory_mode: "session",
         tools: draft.toolDefinitionIds.map((id) => ({ tool_definition_id: id, config: {} })),
         settings: backendAgentSettings({

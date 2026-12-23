@@ -59,7 +59,7 @@ async def generate_agent(
     context: TenantContext,
     *,
     prompt: str,
-    model_id: str,
+    model_id: str | None,
     tools: list[dict[str, Any]],
     categories: list[str],
 ) -> GeneratedAgent:

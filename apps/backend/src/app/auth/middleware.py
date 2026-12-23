@@ -121,6 +121,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/agents",
                 "/admin/agent-assist",
                 "/admin/tool-assist",
+                "/admin/llms",
                 "/admin/teams",
                 "/admin/team-templates",
                 "/admin/team-assist",

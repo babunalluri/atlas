@@ -71,7 +71,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
 
-export type ModelId =
+export type PlatformModelId =
   | "gpt-4.1"
   | "gpt-4.1-mini"
   | "claude-sonnet-4"
@@ -88,6 +88,14 @@ export type ModelId =
   | "gemini-2.5-flash"
   | "gemini-2.5-pro"
   | "gemini-2.0-flash";
+
+/** A platform model, or `llm:<id>` for a model this workspace registered (LLMs page). */
+export type WorkspaceModelId = `llm:${string}`;
+export type ModelId = PlatformModelId | WorkspaceModelId;
+
+export function isWorkspaceModel(modelId: string): modelId is WorkspaceModelId {
+  return modelId.startsWith("llm:");
+}
 
 export type ModelProvider =
   | "openai"
@@ -727,7 +735,7 @@ export interface EndCustomer {
 }
 
 export const ALLOWED_MODELS: Array<{
-  id: ModelId;
+  id: PlatformModelId;
   label: string;
   provider: ModelProvider;
 }> = [
@@ -777,6 +785,7 @@ export function providerForModel(modelId: ModelId | string): ModelProvider {
 }
 
 export function toBackendModelId(modelId: ModelId): string {
+  if (isWorkspaceModel(modelId)) return modelId;
   return `${providerForModel(modelId)}:${modelId}`;
 }
 

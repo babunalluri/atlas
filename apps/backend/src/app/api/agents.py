@@ -236,18 +236,21 @@ async def create_agent(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await repo.create_draft(
-        config_id=config.id,
-        instructions=body.instructions,
-        model_id=body.model_id,
-        temperature=body.temperature,
-        memory_mode=body.memory_mode,
-        tools=[tool.model_dump() for tool in body.tools],
-        knowledge_base_id=body.knowledge_base_id,
-        framework_adapter=body.framework_adapter,
-        guardrails=body.guardrails,
-        settings=body.settings,
-    )
+    try:
+        await repo.create_draft(
+            config_id=config.id,
+            instructions=body.instructions,
+            model_id=body.model_id,
+            temperature=body.temperature,
+            memory_mode=body.memory_mode,
+            tools=[tool.model_dump() for tool in body.tools],
+            knowledge_base_id=body.knowledge_base_id,
+            framework_adapter=body.framework_adapter,
+            guardrails=body.guardrails,
+            settings=body.settings,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     refreshed = await repo.get_config(config.id)
     assert refreshed is not None
     return await _config_out(repo, refreshed)
@@ -307,7 +310,7 @@ async def clone_agent(
     )
     try:
         await repo.create_draft(config_id=config.id, **inputs)
-    except LookupError as exc:
+    except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     refreshed = await repo.get_config(config.id)
     assert refreshed is not None
@@ -352,12 +355,15 @@ async def update_agent(
             if source is not None
             else {
                 "instructions": "You are a helpful assistant.",
-                "model_id": "openai:gpt-4.1-mini",
+                "model_id": None,
                 "temperature": 0.2,
                 "memory_mode": "session",
             }
         )
-        await repo.create_draft(config_id=agent_id, **(inputs | changed))
+        try:
+            await repo.create_draft(config_id=agent_id, **(inputs | changed))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     refreshed = await repo.get_config(agent_id)
     assert refreshed is not None
     return await _config_out(repo, refreshed)
@@ -546,7 +552,7 @@ assist_router = APIRouter(prefix="/admin/agent-assist", tags=["admin-agents"])
 
 class GenerateAgentIn(BaseModel):
     prompt: str = Field(min_length=10, max_length=4000)
-    model_id: str = "openai:gpt-4.1-mini"
+    model_id: str | None = None
 
 
 class GeneratedAgentOut(BaseModel):
