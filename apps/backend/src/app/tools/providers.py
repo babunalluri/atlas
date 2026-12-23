@@ -215,6 +215,10 @@ class TenantPythonConfig(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     template: str | None = Field(default=None, max_length=64)
     version_status: Literal["draft", "validated", "published"] = "draft"
+    # Functions that need human approval (and may make write calls). Kept on
+    # the config so the flags survive saves that re-read functions from source;
+    # names no longer in the source are dropped.
+    approval_functions: list[str] = Field(default_factory=list, max_length=MAX_TOOLS)
 
     @model_validator(mode="after")
     def validate_source_and_caps(self) -> TenantPythonConfig:
@@ -271,6 +275,12 @@ class TenantPythonConfig(BaseModel):
             )
         if len(declared) != len(self.capabilities):
             raise ValueError("capabilities cannot contain duplicates")
+        flagged = set(self.approval_functions)
+        self.capabilities = [
+            item.model_copy(update={"mutating": True}) if item.name in flagged else item
+            for item in self.capabilities
+        ]
+        self.approval_functions = sorted(item.name for item in self.capabilities if item.mutating)
         return self
 
 

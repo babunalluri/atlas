@@ -54,6 +54,7 @@ from app.tools.registry import (
     SafeRestClient,
     build_mutating_rest_tool,
     build_read_rest_tool,
+    confirmable_tools,
     web_search,
 )
 
@@ -754,7 +755,8 @@ class TeamFactoryService:
             "instructions": instructions,
             "mode": version.mode,
             "model": model,
-            "tools": tools,
+            # Teams ignore Agno's approval marker on plain functions.
+            "tools": confirmable_tools(tools),
             "db": get_agno_db(),
             "metadata": metadata,
             "add_history_to_context": True,

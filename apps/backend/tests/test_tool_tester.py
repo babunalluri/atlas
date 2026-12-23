@@ -228,6 +228,71 @@ async def test_run_needs_confirm_for_approval_functions(http_db, sandbox_calls):
         assert confirmed.json()["ok"] is True
         assert sandbox_calls[0].mutating is True
 
+        # Approval is per function: the tool itself is not gated, so greet
+        # runs without confirming, and read-only (no write calls).
+        assert created.json()["approval_required"] is False
+        greeted = await client.post(
+            f"/admin/tools/{tool_id}/run",
+            json={"function": "greet", "arguments": {"name": "Ann"}, "version": "draft"},
+            headers=admin,
+        )
+        assert greeted.status_code == 200, greeted.text
+        assert sandbox_calls[-1].mutating is False
+
+
+@pytest.mark.asyncio
+async def test_approval_flags_survive_saves(http_db, sandbox_calls):  # noqa: F811
+    """The editor sends no capability list; approval_functions carries the flags."""
+    admin = _headers(http_db["tenant_id"])
+    config = {**_python_tool(DRAFT)["config"], "approval_functions": ["refund", "gone"]}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post(
+            "/admin/tools", json={**_python_tool(DRAFT), "config": config}, headers=admin
+        )
+        assert created.status_code == 201, created.text
+        tool_id = created.json()["id"]
+        saved = created.json()["config"]
+        assert saved["approval_functions"] == ["refund"]
+        assert {c["name"]: c["mutating"] for c in saved["capabilities"]} == {
+            "greet": False,
+            "refund": True,
+        }
+
+        # Re-save with an empty capability list, as the editor does.
+        resaved = await client.patch(
+            f"/admin/tools/{tool_id}",
+            json={"config": {**config, "capabilities": [], "approval_functions": ["refund"]}},
+            headers=admin,
+        )
+        caps = {c["name"]: c["mutating"] for c in resaved.json()["config"]["capabilities"]}
+        assert caps == {"greet": False, "refund": True}
+
+        published = await client.post(f"/admin/tools/{tool_id}/publish", headers=admin)
+        assert published.status_code == 200, published.text
+        live = await client.get(f"/admin/tools/{tool_id}/functions", headers=admin)
+        flags = {f["name"]: f["requires_approval"] for f in live.json()["functions"]}
+        assert flags == {"greet": False, "refund": True}
+
+        # Unflag it: the next save clears the approval.
+        cleared = await client.patch(
+            f"/admin/tools/{tool_id}",
+            json={"config": {**config, "capabilities": [], "approval_functions": []}},
+            headers=admin,
+        )
+        assert cleared.json()["config"]["approval_functions"] == []
+
+        # The admin's whole-tool switch still gates every function.
+        gated = await client.patch(
+            f"/admin/tools/{tool_id}", json={"approval_required": True}, headers=admin
+        )
+        assert gated.json()["approval_required"] is True
+        refused = await client.post(
+            f"/admin/tools/{tool_id}/run",
+            json={"function": "greet", "arguments": {"name": "A"}, "version": "draft"},
+            headers=admin,
+        )
+        assert refused.status_code == 403
+
 
 @pytest.mark.asyncio
 async def test_generate_python_tool(http_db, monkeypatch):  # noqa: F811
@@ -290,3 +355,34 @@ async def test_generate_python_tool(http_db, monkeypatch):  # noqa: F811
             headers=end_user,
         )
         assert denied.status_code == 403
+
+
+def test_team_tools_keep_approval():
+    """Agno teams ignore the approval marker on plain functions; we convert them."""
+    from agno.tools.function import Function
+
+    from app.tools.direct_call import collect_functions
+    from app.tools.registry import approval, confirmable_tools
+
+    async def refund(order_id: str) -> str:
+        """Refund an order."""
+        return order_id
+
+    async def lookup(order_id: str) -> str:
+        """Look up an order."""
+        return order_id
+
+    marked = approval(refund)
+    # What an Agno 2.7 team does with a plain function: the marker is lost.
+    assert not Function.from_callable(marked).requires_confirmation
+
+    converted = confirmable_tools([marked, lookup])
+    assert isinstance(converted[0], Function) and converted[0].requires_confirmation
+    assert converted[0].name == "refund"
+    assert converted[1] is lookup
+    # Direct calls see the marker whether or not the tool was converted.
+    for tools in ([marked, lookup], converted):
+        found = collect_functions(tools, approval_required=False)
+        assert found["refund"].requires_approval is True
+        assert found["lookup"].requires_approval is False
+

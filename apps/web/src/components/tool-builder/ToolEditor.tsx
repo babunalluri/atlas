@@ -300,6 +300,22 @@ export function ToolEditor({
   const isDeprecatedKind = DEPRECATED_KINDS.has(form.kind);
   const tenantCapabilities =
     (form.config.capabilities as TenantCapability[] | undefined) ?? [];
+  const approvalFunctions: string[] = Array.isArray(form.config.approval_functions)
+    ? (form.config.approval_functions as string[])
+    : tenantCapabilities.filter((item) => item.mutating).map((item) => item.name);
+
+  function setFunctionApproval(name: string, needed: boolean) {
+    const next = new Set(approvalFunctions);
+    if (needed) next.add(name);
+    else next.delete(name);
+    updateConfig("approval_functions", [...next].sort());
+    updateConfig(
+      "capabilities",
+      tenantCapabilities.map((item) =>
+        item.name === name ? { ...item, mutating: needed } : item,
+      ),
+    );
+  }
   const versionStatus = String(form.config.version_status ?? "draft");
   const kindLocked = Boolean(initial) || isDeprecatedKind;
   const showKindTabs =
@@ -353,6 +369,8 @@ export function ToolEditor({
       source_code: String(form.config.source_code ?? ""),
       // Backend AST-discovers async defs when capabilities is empty.
       capabilities: [] as TenantCapability[],
+      // Which functions need approval; survives the rediscovery above.
+      approval_functions: approvalFunctions,
       dependencies:
         (form.config.dependencies as Array<{ name: string; version: string }> | undefined) ??
         [],
@@ -537,9 +555,6 @@ export function ToolEditor({
         setCapabilities(result.capabilities);
         setForm({
           ...applySavedForm(saved),
-          approvalRequired:
-            saved.approvalRequired ||
-            result.capabilities.some((item) => item.approvalRequired),
           config: {
             ...saved.config,
             capabilities: mapped,
@@ -625,11 +640,6 @@ export function ToolEditor({
       setBusy(null);
     }
   }
-
-  const discoveredNames =
-    form.kind === "tenant_python"
-      ? tenantCapabilities.map((item) => item.name).filter(Boolean)
-      : capabilities.map((item) => item.name);
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -1050,13 +1060,46 @@ export function ToolEditor({
                       (same as{" "}
                       <code className="font-mono">ctx.http</code>).
                     </p>
-                    {discoveredNames.length > 0 ? (
-                      <p className="mt-2 text-xs text-slate-muted">
-                        Discovered:{" "}
-                        <span className="font-mono text-ink">
-                          {discoveredNames.join(", ")}
-                        </span>
-                      </p>
+                    {tenantCapabilities.length > 0 ? (
+                      <fieldset className="mt-3 rounded-lg border border-line p-3">
+                        <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-muted">
+                          Functions
+                        </legend>
+                        <ul className="space-y-1.5">
+                          {tenantCapabilities.map((item) => (
+                            <li key={item.name} className="flex items-center justify-between gap-3">
+                              <span className="min-w-0">
+                                <span className="font-mono text-sm">{item.name}</span>
+                                {item.description && item.description !== item.name ? (
+                                  <span className="ml-2 text-xs text-slate-muted">
+                                    {item.description}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <label className="flex shrink-0 items-center gap-1.5 text-xs">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`${item.name} needs approval`}
+                                  className="size-4 accent-teal"
+                                  checked={approvalFunctions.includes(item.name)}
+                                  disabled={sourceLocked || busy !== null}
+                                  onChange={(event) =>
+                                    setFunctionApproval(item.name, event.target.checked)
+                                  }
+                                />
+                                Needs approval
+                              </label>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-2 text-xs text-slate-muted">
+                          A function that needs approval waits for a person to confirm each
+                          call, and is the only kind allowed to send write requests (POST,
+                          PUT, PATCH, DELETE). Others can only read. New functions appear
+                          here after Save.
+                          {sourceLocked ? " Click Edit source to change these." : ""}
+                        </p>
+                      </fieldset>
                     ) : null}
                   </div>
                 </>
@@ -1236,22 +1279,22 @@ export function ToolEditor({
                   form.kind !== "tenant_python" && "pt-6",
                 )}
               >
-                {form.kind !== "tenant_python" ? (
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={
-                        form.approvalRequired ||
-                        (form.kind === "http" && form.httpMethod !== "GET")
-                      }
-                      disabled={form.kind === "http" && form.httpMethod !== "GET"}
-                      onChange={(event) =>
-                        update("approvalRequired", event.target.checked)
-                      }
-                    />
-                    Require approval
-                  </label>
-                ) : null}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={
+                      form.approvalRequired ||
+                      (form.kind === "http" && form.httpMethod !== "GET")
+                    }
+                    disabled={form.kind === "http" && form.httpMethod !== "GET"}
+                    onChange={(event) =>
+                      update("approvalRequired", event.target.checked)
+                    }
+                  />
+                  {form.kind === "tenant_python"
+                    ? "Require approval for every function"
+                    : "Require approval"}
+                </label>
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"

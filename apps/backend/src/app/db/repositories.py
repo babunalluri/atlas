@@ -2841,8 +2841,8 @@ class ToolDefinitionVersionRepository(TenantRepository):
         config["settings"] = row.settings
         config["version_status"] = "published"
         tool.config = config
-        if any(bool(item.get("mutating")) for item in row.capabilities if isinstance(item, dict)):
-            tool.approval_required = True
+        # Approval is per function (capability "mutating"), applied when the
+        # tool is built; the tool-wide approval_required is the admin's switch.
         await self.session.flush()
         await self.session.refresh(tool)
         await self.audit(

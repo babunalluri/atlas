@@ -277,14 +277,6 @@ async def _serialize_tool(session: AsyncSession, row: ToolDefinition) -> ToolDef
     return _out(row)
 
 
-def _apply_mutating_approval(values: dict[str, Any]) -> None:
-    if values.get("kind") != "tenant_python":
-        return
-    caps = (values.get("config") or {}).get("capabilities") or []
-    if any(bool(item.get("mutating")) for item in caps if isinstance(item, dict)):
-        values["approval_required"] = True
-
-
 async def _inspect_definition(
     row: ToolDefinition,
     context: TenantContext,
@@ -441,7 +433,6 @@ async def create_tool(
     values = body.model_dump()
     if body.kind == "tenant_python":
         values["config"] = {**values["config"], "version_status": "draft"}
-    _apply_mutating_approval(values)
     try:
         row = await ToolDefinitionRepository(session, context).create(values)
     except LookupError as exc:
@@ -508,7 +499,6 @@ async def clone_tool(
     values["slug"] = new_slug
     if values["kind"] == "tenant_python":
         values["config"] = {**dict(values.get("config") or {}), "version_status": "draft"}
-    _apply_mutating_approval(values)
     await _validate_targets(values["kind"], values["config"], settings)
     await _validate_tenant_python_deps(values["kind"], values["config"], session)
     await _validate_python_toolkit_credential(
@@ -556,7 +546,6 @@ async def update_tool(
         if config.get("version_status") == "published" and "config" in changes:
             config["version_status"] = "draft"
         validated_changes["config"] = config
-        _apply_mutating_approval({"kind": "tenant_python", "config": config, **validated_changes})
     try:
         row = await repo.update(tool_id, validated_changes)
     except LookupError as exc:

@@ -18,6 +18,7 @@ os.environ["KEYCLOAK_ADMIN_PASSWORD"] = ""
 os.environ["KEYCLOAK_CLIENT_SECRET"] = ""
 os.environ["IDENTITY_INVITE_ENABLED"] = "false"
 
+from app.core.rate_limit import limiter
 from app.core.settings import get_settings
 from app.db.models import Base, Role, Tenant
 from app.main import app
@@ -56,6 +57,14 @@ async def session(engine) -> AsyncIterator[AsyncSession]:
         session.add_all([tenant, other])
         await session.commit()
         yield session
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """Each test starts with empty in-memory rate buckets (they are per process)."""
+    limiter.clear()
+    yield
+    limiter.clear()
 
 
 @pytest.fixture

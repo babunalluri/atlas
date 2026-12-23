@@ -52,19 +52,15 @@ _SENSITIVE_HEADER_NAMES = frozenset(
     }
 )
 
-# Some partner APIs use POST + JSON for read-only quotes. Allow these
-# paths on non-mutating sandbox runs without opening POST /orders.
-_READ_POST_PATH_PREFIXES = ("/margins",)
-
-
 def _proxy_allowed_methods(url: str, *, mutating: bool) -> tuple[str, ...]:
+    """HTTP methods a sandboxed function may use.
+
+    Only functions marked as needing approval (mutating) may write; every other
+    function is read-only (GET/HEAD), whatever the URL.
+    """
+    del url
     if mutating:
         return ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
-    from urllib.parse import urlparse
-
-    path = (urlparse(url).path or "").lower()
-    if any(path == prefix or path.startswith(prefix + "/") for prefix in _READ_POST_PATH_PREFIXES):
-        return ("GET", "HEAD", "POST")
     return ("GET", "HEAD")
 
 

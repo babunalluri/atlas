@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ToolDefinition
 from app.tenancy.context import TenantContext
+from app.tools.registry import marked_for_approval
 
 MAX_ARGUMENT_BYTES = 64 * 1024
 MAX_RESULT_CHARS = 200_000
@@ -70,8 +71,8 @@ def collect_functions(built: Any, *, approval_required: bool) -> dict[str, Calla
         found[str(name)] = CallableFunction(
             name=str(name),
             entrypoint=entrypoint,
-            requires_approval=approval_required
-            or bool(getattr(item, "requires_confirmation", False)),
+            # Plain functions carry Agno's approval marker instead of the flag.
+            requires_approval=approval_required or marked_for_approval(item),
             description=str(getattr(item, "description", "") or ""),
         )
     return found
