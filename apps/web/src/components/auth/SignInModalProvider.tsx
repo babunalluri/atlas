@@ -11,12 +11,12 @@ import {
 } from "react";
 import { useSearchParams } from "@/lib/router";
 
-import { SignInDialog } from "@/components/auth/SignInDialog";
+import { SignInDialog, type SignInFailure } from "@/components/auth/SignInDialog";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { safeAuthCallbackUrl } from "@/lib/auth/callback-url";
 
 type SignInModalApi = {
-  openSignIn: (options?: { callbackUrl?: string }) => void;
+  openSignIn: (options?: { callbackUrl?: string; error?: SignInFailure | null }) => void;
 };
 
 const SignInModalContext = createContext<SignInModalApi | null>(null);
@@ -32,11 +32,13 @@ export function useSignInModal(): SignInModalApi {
 export function SignInModalProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [callbackUrl, setCallbackUrl] = useState("");
+  const [failure, setFailure] = useState<SignInFailure | null>(null);
 
-  const openSignIn = useCallback((options?: { callbackUrl?: string }) => {
+  const openSignIn = useCallback<SignInModalApi["openSignIn"]>((options) => {
     setCallbackUrl(
       options?.callbackUrl ? safeAuthCallbackUrl(options.callbackUrl, "") : "",
     );
+    setFailure(options?.error ?? null);
     setOpen(true);
   }, []);
 
@@ -48,6 +50,7 @@ export function SignInModalProvider({ children }: { children: ReactNode }) {
       {open ? (
         <SignInDialog
           callbackUrl={callbackUrl}
+          initialError={failure}
           onClose={() => setOpen(false)}
         />
       ) : null}
@@ -77,7 +80,9 @@ function SignInQueryOpener({
     const key = searchParams.toString();
     if (consumed.current === key) return;
     consumed.current = key;
+    const error = searchParams.get("error");
     openSignIn({
+      error: error === "oauth" || error === "no_account" ? error : null,
       callbackUrl:
         searchParams.get("callbackUrl") ??
         searchParams.get("redirect_url") ??
@@ -89,6 +94,7 @@ function SignInQueryOpener({
     next.delete("callbackUrl");
     next.delete("redirect_url");
     next.delete("next");
+    next.delete("error");
     const query = next.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [openSignIn, pathname, router, searchParams]);

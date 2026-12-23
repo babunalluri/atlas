@@ -1,4 +1,5 @@
 import { useSession } from "@/lib/auth/session";
+import { AccountSecurityButton } from "@/components/auth/AccountSecurityDialog";
 import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 
@@ -119,6 +120,7 @@ export function ChatAccountBar({
       <NotificationBell />
       <WorkspaceTracesButton />
       <WorkspaceProfileMenu user={session?.user} tenantSlug={tenantSlug} />
+      <AccountSecurityButton />
       <Button
         type="button"
         size="sm"

@@ -27,12 +27,12 @@ from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_ten
 from app.db.models import Membership, PlatformAuditEvent, Role, Tenant
 from app.db.repositories import MembershipRepository, PlatformPythonPackageRepository
 from app.db.session import SessionFactory, apply_tenant_guc
-from app.tenancy.branding import default_branding
 from app.platform.tenant_import import (
     collect_import_bundle,
     list_tenant_catalog,
     materialize_import_bundle,
 )
+from app.tenancy.branding import default_branding
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id, validate_slug
 
@@ -265,7 +265,7 @@ async def _provision_owner_identity(
         return f"local:{email}", None
     raise HTTPException(
         status_code=503,
-        detail="Keycloak admin is not configured",
+        detail="Sign-in accounts are unavailable while AUTH_DISABLED is on",
     )
 
 
@@ -325,7 +325,7 @@ async def _set_owner_password(
             return
         raise HTTPException(
             status_code=503,
-            detail="Keycloak admin is not configured",
+            detail="Sign-in accounts are unavailable while AUTH_DISABLED is on",
         )
     try:
         profile = await client.get_user(user_id)

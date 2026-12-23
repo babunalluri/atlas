@@ -26,7 +26,7 @@ async def test_provision_creates_pending_membership():
     )
     assert result.invite_pending is True
     assert result.user_id == pending_user_id("pending.user@example.com")
-    assert "Keycloak" in result.detail
+    assert "first sign-in" in result.detail
 
 
 @pytest.mark.asyncio

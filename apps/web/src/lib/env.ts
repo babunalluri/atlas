@@ -26,11 +26,6 @@ export function appUrl(): string {
   return typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
 }
 
-/** Keycloak realm URL as browsers see it (account console links). */
-export function keycloakIssuer(): string {
-  return stripSlash(read("VITE_KEYCLOAK_ISSUER")) || "http://localhost:8080/realms/atlas";
-}
-
 /** Development only: skip sign-in and send x-dev-* headers instead. */
 export function devAuth(): boolean {
   return read("VITE_DEV_AUTH") === "true" && import.meta.env.MODE !== "production";

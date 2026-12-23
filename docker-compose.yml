@@ -61,36 +61,6 @@ services:
       mc mb --ignore-existing local/atlas-documents
       "
 
-  # Open-source IdP (replaces Clerk). Admin UI: http://localhost:8080
-  keycloak:
-    image: quay.io/keycloak/keycloak:26.0
-    command: ["start-dev", "--import-realm"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HTTP_PORT: "8080"
-      # Hostname v2: full URL keeps token `iss` as http://localhost:8080/realms/atlas
-      # for both browser and in-network clients.
-      KC_HOSTNAME: http://localhost:8080
-      KC_HOSTNAME_STRICT: "false"
-      KC_HEALTH_ENABLED: "true"
-      # Reload theme assets quickly in dev (see infra/keycloak/themes/).
-      KC_SPI_THEME_STATIC_MAX_AGE: "-1"
-      KC_SPI_THEME_CACHE_THEMES: "false"
-      KC_SPI_THEME_CACHE_TEMPLATES: "false"
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./infra/keycloak/atlas-realm.json:/opt/keycloak/data/import/atlas-realm.json:ro
-      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
-      - keycloak_data:/opt/keycloak/data
-    healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
-      interval: 10s
-      timeout: 5s
-      retries: 18
-      start_period: 40s
-
   sandbox-python:
     build:
       context: ./services/sandbox-python
@@ -141,17 +111,13 @@ services:
       MIGRATION_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_saas}:${POSTGRES_PASSWORD:-agent_saas_dev}@postgres:5432/${POSTGRES_DB:-agent_saas}
       POSTGRES_APP_PASSWORD: ${POSTGRES_PASSWORD:-agent_saas_dev}
       AUTH_DISABLED: "false"
-      AUTH_PROVIDER: oidc
-      # Token iss is the browser-facing Keycloak URL; JWKS is fetched in-network.
-      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080/realms/atlas}
-      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://keycloak:8080/realms/atlas/protocol/openid-connect/certs}
-      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-atlas-web}
-      AUTH_ADMIN_SECRET: ${AUTH_ADMIN_SECRET:-}
-      KEYCLOAK_ADMIN_URL: http://keycloak:8080
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KEYCLOAK_CLIENT_ID: atlas-web
-      KEYCLOAK_CLIENT_SECRET: ${AUTH_KEYCLOAK_SECRET:-atlas-web-dev-secret-change-me}
+      # Atlas signs its own access tokens; the issuer defaults to API_PUBLIC_URL.
+      # Google / Microsoft buttons appear once their client id + secret are set.
+      AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
+      AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      AUTH_MICROSOFT_CLIENT_ID: ${AUTH_MICROSOFT_CLIENT_ID:-}
+      AUTH_MICROSOFT_CLIENT_SECRET: ${AUTH_MICROSOFT_CLIENT_SECRET:-}
+      AUTH_MICROSOFT_TENANT: ${AUTH_MICROSOFT_TENANT:-organizations}
       IDENTITY_INVITE_ENABLED: ${IDENTITY_INVITE_ENABLED:-false}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-dev-only-change-me-please-32b}
       DOCUMENT_UPLOAD_DIR: /data/uploads
@@ -199,12 +165,11 @@ services:
         condition: service_completed_successfully
       sandbox-manager:
         condition: service_healthy
-      keycloak:
-        condition: service_started
     command: >
       sh -c "python -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))' &&
       alembic upgrade head &&
       python -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))' &&
+      python -m app.auth.cli seed-dev &&
       uvicorn app.main:app --host 0.0.0.0 --port 7777 --reload"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7777/health')"]
@@ -224,7 +189,6 @@ services:
     environment:
       VITE_API_URL: http://localhost:7777
       VITE_APP_URL: http://localhost:3000
-      VITE_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
       # Development only: skip sign-in and send x-dev-* headers instead.
       VITE_DEV_AUTH: "false"
       VITE_DEV_TENANT_ID: "11111111-1111-1111-1111-111111111111"
@@ -239,8 +203,6 @@ services:
       - web_node_modules:/app/node_modules
     depends_on:
       backend:
-        condition: service_healthy
-      keycloak:
         condition: service_healthy
     command: sh -c "npm install --include=optional && npm run dev -- --host 0.0.0.0"
     healthcheck:
@@ -259,5 +221,4 @@ volumes:
   postgres_data:
   document_uploads:
   minio_data:
-  keycloak_data:
   web_node_modules:

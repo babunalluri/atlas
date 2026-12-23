@@ -51,83 +51,67 @@ class Settings(BaseSettings):
         default=["http://localhost:3000"],
         validation_alias=AliasChoices("CORS_ORIGINS", "BACKEND_CORS_ORIGINS"),
     )
+    # ---- Atlas's own sign-in (no external identity server) ----------------------
     auth_issuer: str = Field(
         default="",
-        validation_alias=AliasChoices(
-            "AUTH_ISSUER",
-            "BACKEND_AUTH_ISSUER",
-        ),
-        description="OIDC issuer (Keycloak realm URL).",
+        validation_alias=AliasChoices("AUTH_ISSUER", "BACKEND_AUTH_ISSUER"),
+        description="`iss` of Atlas access tokens. Empty: API_PUBLIC_URL.",
     )
-    auth_audience: str | None = Field(
-        default="atlas-web",
-        validation_alias=AliasChoices(
-            "AUTH_AUDIENCE",
-            "BACKEND_AUTH_AUDIENCE",
-        ),
+    auth_audience: str = Field(
+        default="atlas",
+        validation_alias=AliasChoices("AUTH_AUDIENCE", "BACKEND_AUTH_AUDIENCE"),
+        description="`aud` of Atlas access tokens.",
     )
-    auth_jwks_url: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices(
-            "AUTH_JWKS_URL",
-            "BACKEND_AUTH_JWKS_URL",
-        ),
+    auth_access_token_minutes: int = Field(
+        default=10,
+        ge=1,
+        le=60,
+        validation_alias=AliasChoices("AUTH_ACCESS_TOKEN_MINUTES"),
+        description="Access token lifetime. Revocation is checked on every request anyway.",
     )
-    auth_admin_secret: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "AUTH_ADMIN_SECRET",
-            "BACKEND_AUTH_ADMIN_SECRET",
-        ),
-        description="Optional legacy IdP secret. Prefer KEYCLOAK_ADMIN_* settings.",
+    auth_session_idle_days: int = Field(
+        default=14,
+        ge=1,
+        le=90,
+        validation_alias=AliasChoices("AUTH_SESSION_IDLE_DAYS"),
+        description="A session ends when not used for this long.",
     )
-    keycloak_admin_url: str = Field(
-        default="",
-        validation_alias=AliasChoices("KEYCLOAK_ADMIN_URL", "BACKEND_KEYCLOAK_ADMIN_URL"),
-        description="Keycloak origin for Admin API (e.g. http://keycloak:8080).",
+    auth_session_max_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        validation_alias=AliasChoices("AUTH_SESSION_MAX_DAYS"),
+        description="A session ends this long after sign-in, however active.",
     )
-    keycloak_admin_username: str = Field(
-        default="admin",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_USERNAME",
-            "KEYCLOAK_ADMIN",
-            "BACKEND_KEYCLOAK_ADMIN",
-        ),
+    auth_max_failed_logins: int = Field(
+        default=5,
+        ge=3,
+        le=50,
+        validation_alias=AliasChoices("AUTH_MAX_FAILED_LOGINS"),
+        description="Wrong passwords in a row before the account locks for a while.",
     )
-    keycloak_admin_password: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_PASSWORD",
-            "BACKEND_KEYCLOAK_ADMIN_PASSWORD",
-        ),
+    auth_lockout_minutes: int = Field(
+        default=15,
+        ge=1,
+        le=1440,
+        validation_alias=AliasChoices("AUTH_LOCKOUT_MINUTES"),
     )
-    keycloak_admin_realm: str = Field(
-        default="master",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_REALM",
-            "BACKEND_KEYCLOAK_ADMIN_REALM",
-        ),
+    auth_google_client_id: str = Field(
+        default="", validation_alias=AliasChoices("AUTH_GOOGLE_CLIENT_ID")
     )
-    keycloak_realm: str = Field(
-        default="",
-        validation_alias=AliasChoices("KEYCLOAK_REALM", "BACKEND_KEYCLOAK_REALM"),
-        description="Staff realm name. Empty derives from AUTH_ISSUER (atlas).",
+    auth_google_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias=AliasChoices("AUTH_GOOGLE_CLIENT_SECRET")
     )
-    keycloak_client_id: str = Field(
-        default="atlas-web",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_CLIENT_ID",
-            "BACKEND_KEYCLOAK_CLIENT_ID",
-        ),
-        description="Confidential client used to verify the current password.",
+    auth_microsoft_client_id: str = Field(
+        default="", validation_alias=AliasChoices("AUTH_MICROSOFT_CLIENT_ID")
     )
-    keycloak_client_secret: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "KEYCLOAK_CLIENT_SECRET",
-            "AUTH_KEYCLOAK_SECRET",
-            "BACKEND_KEYCLOAK_CLIENT_SECRET",
-        ),
+    auth_microsoft_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias=AliasChoices("AUTH_MICROSOFT_CLIENT_SECRET")
+    )
+    auth_microsoft_tenant: str = Field(
+        default="organizations",
+        validation_alias=AliasChoices("AUTH_MICROSOFT_TENANT"),
+        description="Entra tenant id, or organizations / common.",
     )
     identity_invite_enabled: bool = Field(
         default=False,
@@ -136,11 +120,6 @@ class Settings(BaseSettings):
             "BACKEND_IDENTITY_INVITE_ENABLED",
         ),
         description="If true, Users create may fall back to pending-invite memberships.",
-    )
-    auth_provider: str = Field(
-        default="oidc",
-        validation_alias=AliasChoices("AUTH_PROVIDER", "BACKEND_AUTH_PROVIDER"),
-        description="oidc (Keycloak/Zitadel/…). JWT verification uses JWKS.",
     )
     encryption_key: SecretStr = Field(
         default=SecretStr(""),
@@ -372,11 +351,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("API_PUBLIC_URL", "BACKEND_API_PUBLIC_URL"),
         description="Origin browsers use to reach this API (OIDC redirect URI).",
     )
-    auth_social_providers: Annotated[list[str], NoDecode] = Field(
-        default=["google", "microsoft"],
-        validation_alias=AliasChoices("AUTH_SOCIAL_PROVIDERS", "BACKEND_AUTH_SOCIAL_PROVIDERS"),
-        description="Keycloak identity-provider aliases offered as sign-in buttons.",
-    )
     auth_cookie_secure: bool | None = Field(
         default=None,
         validation_alias=AliasChoices("AUTH_COOKIE_SECURE", "BACKEND_AUTH_COOKIE_SECURE"),
@@ -448,13 +422,6 @@ class Settings(BaseSettings):
             return value.replace("postgresql://", "postgresql+asyncpg://", 1)
         return value
 
-    @field_validator("auth_social_providers", mode="before")
-    @classmethod
-    def parse_social_providers(cls, value: object) -> object:
-        if isinstance(value, str):
-            return [item.strip().lower() for item in value.split(",") if item.strip()]
-        return value
-
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_origins(cls, value: object) -> object:
@@ -486,17 +453,18 @@ class Settings(BaseSettings):
         return out
 
     @property
-    def effective_jwks_url(self) -> str:
-        if self.auth_jwks_url:
-            return self.auth_jwks_url
-        if not self.auth_issuer:
-            return ""
-        issuer = self.auth_issuer.rstrip("/")
-        # Keycloak (and compatible realm IdPs) serve JWKS at the OIDC certs path.
-        if "/realms/" in issuer:
-            return f"{issuer}/protocol/openid-connect/certs"
-        # Non-Keycloak OIDC: set AUTH_JWKS_URL explicitly (from discovery jwks_uri).
-        return ""
+    def effective_auth_issuer(self) -> str:
+        return (self.auth_issuer or self.api_public_url).strip().rstrip("/")
+
+    @property
+    def auth_providers(self) -> list[str]:
+        """Social sign-in providers with credentials configured."""
+        providers = []
+        if self.auth_google_client_id and self.auth_google_client_secret.get_secret_value():
+            providers.append("google")
+        if self.auth_microsoft_client_id and self.auth_microsoft_client_secret.get_secret_value():
+            providers.append("microsoft")
+        return providers
 
     @property
     def is_development(self) -> bool:

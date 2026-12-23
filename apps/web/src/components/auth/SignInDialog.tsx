@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/Button";
 import { Input, Label } from "@/components/ui/Field";
 import { EyeIcon, EyeOffIcon, SignInIcon } from "@/components/ui/icons";
 import { getOnboardingStatus, getWorkspaceInfo } from "@/lib/api/admin";
-import { keycloakResetCredentialsUrl } from "@/lib/auth/keycloak-public";
+import type { AtlasClientSession } from "@/lib/auth/auth-session";
 import {
   fetchAuthConfig,
+  requestPasswordReset,
   SignInError,
   signInWithPassword,
   signInWithProvider,
@@ -19,11 +20,40 @@ import {
   resolvePostLoginHref,
 } from "@/lib/auth/post-login";
 
+/** Where a freshly signed-in person lands: the callback, their admin, or their workspace. */
+export async function destinationAfterSignIn(
+  session: AtlasClientSession,
+  callbackUrl: string,
+): Promise<string> {
+  return resolvePostLoginHref({
+    accessToken: session.accessToken ?? "",
+    orgRole: session.orgRole,
+    callbackUrl,
+    loadWorkspace: async () => {
+      const [status, workspace] = await Promise.all([
+        getOnboardingStatus(session.accessToken ?? "").catch(() => null),
+        getWorkspaceInfo(session.accessToken ?? ""),
+      ]);
+      return {
+        slug: workspace.slug || status?.tenant_slug || null,
+        can_administer: workspace.can_administer,
+        can_support: workspace.can_support,
+        role: workspace.role ?? null,
+      };
+    },
+  });
+}
+
+/** `?error=` values the API uses when Google or Microsoft sign-in fails. */
+export type SignInFailure = "oauth" | "no_account";
+
 export function SignInDialog({
   callbackUrl,
+  initialError = null,
   onClose,
 }: {
   callbackUrl: string;
+  initialError?: SignInFailure | null;
   onClose: () => void;
 }) {
   const t = useTranslations("auth");
@@ -33,8 +63,16 @@ export function SignInDialog({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    initialError === "no_account"
+      ? t("ssoNoAccount")
+      : initialError === "oauth"
+        ? t("ssoFailed")
+        : null,
+  );
   const [providers, setProviders] = useState<string[]>([]);
+  const [mode, setMode] = useState<"signIn" | "forgot" | "sent">("signIn");
+  const [resetEmail, setResetEmail] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -52,23 +90,7 @@ export function SignInDialog({
     setError(null);
     try {
       const session = await signInWithPassword(username, password);
-      const dest = await resolvePostLoginHref({
-        accessToken: session.accessToken ?? "",
-        orgRole: session.orgRole,
-        callbackUrl,
-        loadWorkspace: async () => {
-          const [status, workspace] = await Promise.all([
-            getOnboardingStatus(session.accessToken ?? "").catch(() => null),
-            getWorkspaceInfo(session.accessToken ?? ""),
-          ]);
-          return {
-            slug: workspace.slug || status?.tenant_slug || null,
-            can_administer: workspace.can_administer,
-            can_support: workspace.can_support,
-            role: workspace.role ?? null,
-          };
-        },
-      });
+      const dest = await destinationAfterSignIn(session, callbackUrl);
       onClose();
       navigate(localePrefixedPath(locale, dest));
     } catch (reason) {
@@ -81,11 +103,102 @@ export function SignInDialog({
     }
   }
 
+  async function sendReset() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await requestPasswordReset(resetEmail.trim());
+      setMode("sent");
+    } catch (reason) {
+      setError(
+        t(
+          reason instanceof SignInError && reason.code === "rate_limited"
+            ? "signInRateLimited"
+            : "signInUnavailable",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function showForgot() {
+    setResetEmail(username.includes("@") ? username.trim() : "");
+    setError(null);
+    setMode("forgot");
+  }
+
+  function backToSignIn() {
+    setError(null);
+    setMode("signIn");
+  }
+
   function continueWith(provider: string) {
     const target = callbackUrl
       ? localePrefixedPath(locale, callbackUrl)
       : `/${locale}`;
     signInWithProvider(provider, target);
+  }
+
+  if (mode !== "signIn") {
+    return (
+      <AdminFormDialog
+        title={t("resetPasswordTitle")}
+        titleId="atlas-sign-in-title"
+        onClose={onClose}
+        showCloseButton
+      >
+        {mode === "sent" ? (
+          <div className="space-y-4">
+            <p className="text-sm text-ink" role="status">
+              {t("resetLinkSent")}
+            </p>
+            <Button type="button" variant="secondary" className="w-full" onClick={backToSignIn}>
+              {t("backToSignIn")}
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void sendReset();
+            }}
+          >
+            <p className="text-sm text-slate-muted">{t("resetPasswordHint")}</p>
+            <div>
+              <Label htmlFor="atlas-reset-email">{t("email")}</Label>
+              <Input
+                id="atlas-reset-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                autoFocus
+                value={resetEmail}
+                onChange={(event) => setResetEmail(event.target.value)}
+              />
+            </div>
+            {error ? <p className="text-sm text-rose">{error}</p> : null}
+            <Button
+              type="submit"
+              variant="accent"
+              className="w-full"
+              disabled={busy || !resetEmail.includes("@")}
+            >
+              {busy ? t("sending") : t("sendResetLink")}
+            </Button>
+            <button
+              type="button"
+              className="w-full text-center text-sm text-teal hover:text-teal-bright"
+              onClick={backToSignIn}
+            >
+              {t("backToSignIn")}
+            </button>
+          </form>
+        )}
+      </AdminFormDialog>
+    );
   }
 
   return (
@@ -159,14 +272,13 @@ export function SignInDialog({
           </div>
         </div>
         <div className="flex justify-end">
-          <a
-            href={keycloakResetCredentialsUrl()}
-            target="_blank"
-            rel="noreferrer"
+          <button
+            type="button"
             className="text-sm text-teal hover:text-teal-bright"
+            onClick={showForgot}
           >
             {t("forgotPassword")}
-          </a>
+          </button>
         </div>
         {error ? <p className="text-sm text-rose">{error}</p> : null}
         <Button

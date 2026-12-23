@@ -1,4 +1,4 @@
-/** Read claims from Keycloak access tokens (display only; the API verifies). */
+/** Read claims from Atlas access tokens (display only; the API verifies). */
 
 export function firstStringClaim(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) return value;
@@ -16,7 +16,7 @@ const ADMIN_ORG_ROLE_PREFERENCE = [
   "tenant_admin",
 ];
 
-/** Prefer an admin org_role when Keycloak emits a mixed list. */
+/** Prefer an admin org_role when a token carries a mixed list. */
 export function privilegedOrgRole(value: unknown): string | undefined {
   if (Array.isArray(value)) {
     const roles = value.filter(

@@ -1,5 +1,4 @@
-# Replace pilot.example.com, api.pilot.example.com and auth.pilot.example.com
-# with your DNS names.
+# Replace pilot.example.com and api.pilot.example.com with your DNS names.
 {
 	email you@example.com
 }
@@ -10,8 +9,4 @@ pilot.example.com {
 
 api.pilot.example.com {
 	reverse_proxy backend:7777
-}
-
-auth.pilot.example.com {
-	reverse_proxy keycloak:8080
 }

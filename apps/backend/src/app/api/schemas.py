@@ -654,7 +654,7 @@ class WorkflowAssignmentsOut(BaseModel):
 
 
 class TenantUserCreateIn(BaseModel):
-    """Create by email + password; Keycloak holds the credential."""
+    """Create by email, with a password or (without one) an invite link."""
 
     email: str = Field(min_length=3, max_length=320)
     display_name: str = Field(min_length=1, max_length=255)
@@ -827,6 +827,12 @@ class TenantUserUpdateIn(BaseModel):
         )
         validate_password(self.password.get_secret_value(), confirm=confirm)
         return self
+
+
+class SignInLinkOut(BaseModel):
+    url: str
+    expires_at: datetime
+    emailed: bool
 
 
 class TenantUserOut(BaseModel):

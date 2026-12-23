@@ -12,7 +12,7 @@ tools. Removing a member cuts off every client at once.
 
 Send `Authorization: Bearer <token>` with one of the following tokens.
 
-- **User token** (Keycloak sign-in). The user must be assigned to the wing, and
+- **User token** (Atlas sign-in). The user must be assigned to the wing, and
   the wing must be active. Admins can reach every wing.
 - **Service account token** (`/admin/service-accounts`). It reaches every active
   wing in its tenant. It needs these scopes:

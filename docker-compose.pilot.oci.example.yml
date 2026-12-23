@@ -30,11 +30,6 @@ services:
     environment:
       SANDBOX_MAX_CONCURRENT: "16"
 
-  keycloak:
-    environment:
-      KC_HOSTNAME: http://137.23.61.107:8080
-      KC_HOSTNAME_STRICT: "false"
-
   web:
     build:
       context: ./apps/web
@@ -42,7 +37,6 @@ services:
       args:
         VITE_API_URL: http://137.23.61.107:7777
         VITE_APP_URL: http://137.23.61.107:3000
-        VITE_KEYCLOAK_ISSUER: http://137.23.61.107:8080/realms/atlas
     # Production stage is nginx serving /usr/share/nginx/html; bind mounts
     # would shadow it.
     volumes: !reset []

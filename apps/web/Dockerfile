@@ -18,10 +18,8 @@ FROM base AS builder
 # real URLs; changing them later means rebuilding the image.
 ARG VITE_API_URL
 ARG VITE_APP_URL
-ARG VITE_KEYCLOAK_ISSUER
 ENV VITE_API_URL=$VITE_API_URL \
-    VITE_APP_URL=$VITE_APP_URL \
-    VITE_KEYCLOAK_ISSUER=$VITE_KEYCLOAK_ISSUER
+    VITE_APP_URL=$VITE_APP_URL
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build

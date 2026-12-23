@@ -1,4 +1,4 @@
-"""Tenant user create + password update via Keycloak (mocked)."""
+"""Tenant user create + password update through the account client (mocked)."""
 
 from __future__ import annotations
 
@@ -72,6 +72,9 @@ class FakeIdentity:
         self.passwords: dict[str, str] = {}
         self.platform_admins: set[str] = set()
         self.existing_emails: set[str] = set()
+        self.kept_sessions: list[str | None] = []
+        self.deleted: list[str] = []
+        self.active: dict[str, bool] = {}
 
     def configured(self) -> bool:
         return True
@@ -189,6 +192,13 @@ class FakeIdentity:
 
     async def change_password(self, **kwargs) -> None:
         self.passwords[kwargs["user_id"]] = kwargs["new_password"]
+        self.kept_sessions.append(kwargs.get("keep_session_id"))
+
+    async def delete_if_home(self, user_id: str, *, organization_id: str) -> None:
+        self.deleted.append(user_id)
+
+    async def set_active(self, user_id: str, active: bool, *, organization_id: str) -> None:
+        self.active[user_id] = active
 
 
 @pytest.fixture
@@ -207,7 +217,7 @@ def _headers(role: Role = Role.tenant_admin, user_id: str = "tenant-admin-1") ->
 
 
 @pytest.mark.asyncio
-async def test_create_user_with_password_uses_keycloak(users_db, fake_identity):
+async def test_create_user_with_password_creates_account(users_db, fake_identity):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         created = await client.post(

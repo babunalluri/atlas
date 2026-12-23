@@ -153,7 +153,10 @@ export function RouterView({
   const redirect = resolve?.(pathname, search) ?? null;
 
   useEffect(() => {
-    if (redirect) navigate(redirect, { replace: true });
+    if (!redirect) return;
+    // Keep the #fragment: emailed sign-in links carry their token there.
+    const hash = redirect.includes("#") ? "" : window.location.hash;
+    navigate(redirect + hash, { replace: true, scroll: !hash });
   }, [redirect]);
 
   const match = useMemo(() => matchPath(routes, pathname), [pathname]);

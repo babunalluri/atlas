@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
+    SignInLinkOut,
     TenantUserCreateIn,
     TenantUserOut,
     TenantUserPasswordChangeIn,
@@ -20,7 +21,7 @@ from app.auth.identity_admin import (
 )
 from app.core.settings import get_settings
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_tenants
-from app.db.models import Membership, Role
+from app.db.models import AuditEvent, Membership, Role
 from app.db.repositories import MembershipRepository, TeamRepository, WorkflowRepository
 from app.db.session import tenant_session
 from app.db.wings import WingRepository
@@ -31,6 +32,7 @@ AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
 AnyUserContext = Annotated[TenantContext, Depends(require_tenant)]
+ACCOUNTS_OFF = "Sign-in accounts are unavailable while AUTH_DISABLED is on"
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 
 
@@ -115,7 +117,7 @@ async def _sync_identity_update(
         if password:
             raise HTTPException(
                 status_code=503,
-                detail="Keycloak admin is not configured",
+                detail=ACCOUNTS_OFF,
             )
         return
     if membership.user_id.startswith("local:"):
@@ -192,7 +194,7 @@ async def _provision_or_raise(
         raise HTTPException(status_code=400, detail="Password is required")
     raise HTTPException(
         status_code=503,
-        detail="Keycloak admin is not configured",
+        detail=ACCOUNTS_OFF,
     )
 
 
@@ -216,7 +218,7 @@ async def change_my_password(
     if not client.configured():
         raise HTTPException(
             status_code=503,
-            detail="Keycloak admin is not configured",
+            detail=ACCOUNTS_OFF,
         )
     try:
         await client.change_password(
@@ -224,6 +226,7 @@ async def change_my_password(
             username=context.user_id,
             current_password=body.current_password.get_secret_value(),
             new_password=body.new_password.get_secret_value(),
+            keep_session_id=context.session_id,
         )
     except IdentityProvisionError as exc:
         _raise_identity(exc)
@@ -319,7 +322,7 @@ async def set_user_password(
     if not client.configured():
         raise HTTPException(
             status_code=503,
-            detail="Keycloak admin is not configured",
+            detail=ACCOUNTS_OFF,
         )
     try:
         profile = await _resolve_identity_profile(client, membership)
@@ -334,13 +337,59 @@ async def set_user_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post("/{membership_id}/sign-in-link", response_model=SignInLinkOut)
+async def create_sign_in_link(
+    membership_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> SignInLinkOut:
+    """A one-time link for the user to set their password, emailed when email is set up."""
+    users = MembershipRepository(session, context)
+    membership = await users.get(membership_id)
+    if membership is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if is_pending_user_id(membership.user_id) or membership.user_id.startswith("local:"):
+        raise HTTPException(
+            status_code=400, detail="This user does not have a sign-in account yet"
+        )
+    if membership.role == Role.platform_admin:
+        raise HTTPException(
+            status_code=403, detail="Cannot edit or reset a platform administrator"
+        )
+    client = IdentityAdminClient(get_settings())
+    if not client.configured():
+        raise HTTPException(status_code=503, detail=ACCOUNTS_OFF)
+    try:
+        profile = await _resolve_identity_profile(client, membership)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Identity user not found")
+        purpose = "reset_password" if profile.get("has_password") else "invite"
+        link = await client.create_sign_in_link(
+            str(profile["id"]), created_by=context.user_id, purpose=purpose
+        )
+    except IdentityProvisionError as exc:
+        _raise_identity(exc)
+    session.add(
+        AuditEvent(
+            id=uuid.uuid4(),
+            tenant_id=context.tenant_id,
+            actor_id=context.user_id,
+            action="user.sign_in_link",
+            resource_type="membership",
+            resource_id=str(membership.id),
+            details={"purpose": purpose, "emailed": link.emailed},
+        )
+    )
+    return SignInLinkOut(url=link.url, expires_at=link.expires_at, emailed=link.emailed)
+
+
 @router.post("/{membership_id}/sync-identity", response_model=TenantUserOut)
 async def sync_user_identity(
     membership_id: uuid.UUID,
     context: AdminContext,
     session: TenantSession,
 ) -> TenantUserOut:
-    """Link an existing Keycloak user, or keep pending invite when enabled."""
+    """Link the membership to the Atlas account with the same email."""
     users = MembershipRepository(session, context)
     workflows = WorkflowRepository(session, context)
     teams = TeamRepository(session, context)
@@ -361,7 +410,7 @@ async def sync_user_identity(
         if profile is None or not profile.get("id"):
             raise HTTPException(
                 status_code=400,
-                detail="No Keycloak user exists for this email — create the user with a password",
+                detail="No Atlas account exists for this email — create the user first",
             )
         provisioned_user_id = str(profile["id"])
     else:
@@ -441,6 +490,12 @@ async def update_user(
         )
         if membership is None:
             raise HTTPException(status_code=404, detail="User not found")
+        if body.is_active is not None and not is_pending_user_id(membership.user_id):
+            client = IdentityAdminClient(get_settings())
+            if client.configured() and membership.role != Role.platform_admin:
+                await client.set_active(
+                    membership.user_id, body.is_active, organization_id=context.auth_org_id
+                )
         if body.workflow_ids is not None:
             await workflows.replace_user_assignments(membership.user_id, body.workflow_ids)
         if body.team_ids is not None:
@@ -478,4 +533,8 @@ async def delete_user(
     deleted = await users.delete(membership_id)
     if deleted is None:
         raise HTTPException(status_code=404, detail="User not found")
+    client = IdentityAdminClient(get_settings())
+    if client.configured() and not is_pending_user_id(membership.user_id):
+        # The account goes with its home workspace; other workspaces keep theirs.
+        await client.delete_if_home(membership.user_id, organization_id=context.auth_org_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -162,13 +162,104 @@ export async function signInWithPassword(
 }
 
 /**
- * Leave for Keycloak (optionally straight to Google or Microsoft); the API
- * sends the browser back to `returnTo` once signed in.
+ * Leave for Google or Microsoft; the API checks who came back and returns the
+ * browser to `returnTo` once signed in (or to `/?signin=1&error=…`).
  */
-export function signInWithProvider(provider: string | null, returnTo: string): void {
-  const query = new URLSearchParams({ return_to: returnTo });
-  if (provider) query.set("provider", provider);
+export function signInWithProvider(provider: string, returnTo: string): void {
+  const query = new URLSearchParams({ provider, return_to: returnTo });
   window.location.assign(`${apiUrl()}/auth/oidc/start?${query.toString()}`);
+}
+
+/** Ask for a reset link. The API answers the same whether or not the account exists. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await post("password/forgot", { email });
+  } catch {
+    throw new SignInError("unavailable");
+  }
+  if (response.status === 429) throw new SignInError("rate_limited");
+  if (!response.ok) throw new SignInError("unavailable");
+}
+
+export type PasswordLink =
+  | { valid: true; purpose: "reset_password" | "invite"; email: string }
+  | { valid: false };
+
+/** Is a reset or invite link still usable? */
+export async function checkPasswordLink(token: string): Promise<PasswordLink> {
+  const response = await post("password/check", { token });
+  if (!response.ok) throw new SignInError("unavailable");
+  return (await response.json()) as PasswordLink;
+}
+
+export class PasswordLinkError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "PasswordLinkError";
+    this.status = status;
+  }
+}
+
+/** Set a password from a link. Returns the account email, for signing in next. */
+export async function setPasswordFromLink(
+  token: string,
+  password: string,
+  passwordConfirm: string,
+): Promise<string> {
+  const response = await post("password/reset", {
+    token,
+    password,
+    password_confirm: passwordConfirm,
+  });
+  const body = (await response.json().catch(() => ({}))) as {
+    email?: string;
+    detail?: unknown;
+  };
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : "";
+    throw new PasswordLinkError(detail, response.status);
+  }
+  return body.email ?? "";
+}
+
+export type SignedInDevice = {
+  id: string;
+  method: string;
+  user_agent: string | null;
+  ip: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
+};
+
+async function authed(path: string, method = "GET"): Promise<Response> {
+  const session = await getSession();
+  return fetch(`${apiUrl()}/auth/${path}`, {
+    method,
+    credentials: "include",
+    headers: { ...AUTH_HEADERS, Authorization: `Bearer ${session?.accessToken ?? ""}` },
+  });
+}
+
+/** Devices signed in to this account. */
+export async function listSignedInDevices(): Promise<SignedInDevice[]> {
+  const response = await authed("sessions");
+  if (!response.ok) throw new SignInError("unavailable");
+  return (await response.json()) as SignedInDevice[];
+}
+
+export async function signOutDevice(id: string): Promise<void> {
+  const response = await authed(`sessions/${encodeURIComponent(id)}`, "DELETE");
+  if (!response.ok && response.status !== 404) throw new SignInError("unavailable");
+}
+
+export async function signOutOtherDevices(): Promise<void> {
+  const response = await authed("sessions/revoke-others", "POST");
+  if (!response.ok) throw new SignInError("unavailable");
 }
 
 export async function signOut(): Promise<void> {
@@ -180,7 +271,7 @@ export async function signOut(): Promise<void> {
   signedOut();
 }
 
-export type AuthConfig = { password: boolean; providers: string[] };
+export type AuthConfig = { password: boolean; providers: string[]; password_reset?: boolean };
 
 export async function fetchAuthConfig(): Promise<AuthConfig> {
   try {

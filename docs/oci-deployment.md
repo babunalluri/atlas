@@ -20,7 +20,7 @@ For a **$0 non-production pilot** on one Always Free VM, see
 | Documents / exports | **Object Storage** + pre-authenticated or signed URLs |
 | Container images | **OCIR** (Oracle Cloud Infrastructure Registry) |
 | Secrets | **Vault** secrets + encryption keys (envelope encrypt credential blobs) |
-| Auth | **Keycloak** (OIDC, self-hosted) verified via JWKS — see [`auth.md`](./auth.md) |
+| Auth | Built into the API (accounts in Postgres; Google / Microsoft OIDC optional) — see [`auth.md`](./auth.md) |
 | Quotas / sessions | API Gateway or WAF + **OCI Cache with Redis** (or managed Redis on Compute) |
 | Sandboxed Python | OKE **Job** / short-lived Pod with **NetworkPolicy deny-all egress** (no `docker.sock` on API nodes) |
 | Observability | OCI Logging + Monitoring (or existing OpenTelemetry → vendor) |
@@ -107,7 +107,7 @@ Align with `.env.example`, sourced from Vault in production:
 - `DATABASE_URL` / `AGNO_DATABASE_URL` / `MIGRATION_DATABASE_URL` → private Postgres
 - `REDIS_URL` → OCI Cache
 - `CREDENTIAL_ENCRYPTION_KEY` → Vault-managed
-- `AUTH_*` (issuer, JWKS URL, audience) → Keycloak or your OIDC IdP
+- `AUTH_GOOGLE_*` / `AUTH_MICROSOFT_*` → OAuth client ids and secrets (optional)
 - `REST_TOOL_ALLOWED_HOSTS` / `BACKEND_ALLOWED_OUTBOUND_HOSTS` → exact API hosts
 - `SANDBOX_*` → internal manager URL, callback base, OCIR image reference
 - `ENVIRONMENT=production`, `AUTH_DISABLED=false`

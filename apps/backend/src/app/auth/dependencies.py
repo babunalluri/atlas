@@ -1,11 +1,9 @@
-import asyncio
 import uuid
 from collections.abc import Callable
 from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
-from jwt import PyJWKClient
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
@@ -27,48 +25,25 @@ class AuthClaims(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-_jwks_clients: dict[str, PyJWKClient] = {}
+async def _decode(token: str, settings: Settings) -> dict[str, Any]:
+    """Verify an Atlas access token and that its session is still signed in."""
+    from app.auth.accounts import live_session
+    from app.auth.tokens import decode_access_token
 
-
-def _jwks_client(jwks_url: str) -> PyJWKClient:
-    client = _jwks_clients.get(jwks_url)
-    if client is None:
-        # Reuse across requests — constructing a new client per decode re-fetches JWKS.
-        client = PyJWKClient(jwks_url, cache_keys=True, lifespan=60 * 60)
-        _jwks_clients[jwks_url] = client
-    return client
-
-
-def _decode(token: str, settings: Settings) -> dict[str, Any]:
-    if not settings.effective_jwks_url:
-        raise jwt.InvalidTokenError("JWKS URL is not configured")
-    key = _jwks_client(settings.effective_jwks_url).get_signing_key_from_jwt(token).key
-    options = {"require": ["exp", "iat", "sub"]}
-    kwargs: dict[str, Any] = {
-        "algorithms": ["RS256"],
-        "issuer": settings.auth_issuer or None,
-        "options": options,
-    }
-    if settings.auth_audience:
-        kwargs["audience"] = settings.auth_audience
-    try:
-        return jwt.decode(token, key, **kwargs)
-    except jwt.InvalidAudienceError:
-        # Keycloak often emits aud=["account"] and azp=<clientId>. Accept azp
-        # when it matches AUTH_AUDIENCE so local/prod still work if the
-        # audience mapper is missing.
-        if not settings.auth_audience:
-            raise
-        soft = {
-            **kwargs,
-            "options": {**options, "verify_aud": False},
-        }
-        soft.pop("audience", None)
-        payload = jwt.decode(token, key, **soft)
-        azp = payload.get("azp") or payload.get("client_id")
-        if azp != settings.auth_audience:
-            raise
-        return payload
+    payload = await decode_access_token(token, settings)
+    async with SessionFactory() as session:
+        found = await live_session(session, payload.get("sid"), payload.get("sub"))
+    if found is None:
+        raise jwt.InvalidTokenError("Session has ended")
+    _, user = found
+    # Server-side account state wins over anything the token says.
+    payload["platform_admin"] = user.platform_admin
+    if user.org_id:
+        payload["org_id"] = user.org_id
+    else:
+        payload.pop("org_id", None)
+    payload["email"] = user.email
+    return payload
 
 
 def _email_from_payload(payload: dict[str, Any]) -> str | None:
@@ -111,7 +86,7 @@ _ORG_ROLE_RANK: dict[str, int] = {
 
 
 def _best_org_role(value: Any) -> str | None:
-    """Pick the most privileged org_role when Keycloak aggregates multiple values."""
+    """Pick the most privileged org_role when a token carries several values."""
     candidates: list[str] = []
     if isinstance(value, str) and value.strip():
         candidates = [value.strip()]
@@ -125,7 +100,7 @@ def _best_org_role(value: Any) -> str | None:
 
 
 def _flatten_oidc_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize org claims from Keycloak mappers or nested `o` shapes."""
+    """Normalize org claims, including list values and nested `o` shapes."""
     org_from_o: str | None = None
     org_role_from_o: str | None = None
     if "o" in payload and isinstance(payload["o"], dict):
@@ -191,7 +166,7 @@ async def resolve_auth_identity(
             detail="Service accounts cannot create workspaces",
         )
     try:
-        payload = await asyncio.to_thread(_decode, bearer_token, settings)
+        payload = await _decode(bearer_token, settings)
         claims = AuthClaims.model_validate(_flatten_oidc_payload(payload))
     except (jwt.PyJWTError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=401, detail="Invalid token") from exc
@@ -260,7 +235,7 @@ async def require_tenant(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token"
             )
         try:
-            payload = await asyncio.to_thread(_decode, bearer_token, settings)
+            payload = await _decode(bearer_token, settings)
             claims = AuthClaims.model_validate(_flatten_oidc_payload(payload))
         except (jwt.PyJWTError, ValidationError, ValueError) as exc:
             raise HTTPException(status_code=401, detail="Invalid token") from exc
@@ -360,6 +335,7 @@ async def require_tenant(
             role,
             resolved_auth_org_id,
             scopes=tuple(claims.scopes),
+            session_id=str(payload.get("sid") or "") or None,
         )
 
     token = set_tenant_context(context)

@@ -4,7 +4,7 @@
 
 ```text
 Browser (Vite + React SPA, static files from nginx)
-  ├─ Sign-in ──cookie──▶ AgentOS /auth/* (BFF → Keycloak)
+  ├─ Sign-in ──cookie──▶ AgentOS /auth/* (Atlas accounts; Google / Microsoft OIDC)
   ├─ Admin UI ──JWT──▶ AgentOS /admin/* + /v1/agents/tenant-agent/runs
   │                    + /interfaces/agui|a2a (JWT, factory-backed)
   └─ Customer chat / embed ──guest──▶ AgentOS /public/t/{slug}/…/runs
@@ -88,10 +88,11 @@ disabled; Atlas owns schedules, approvals, sessions, and channel interfaces.
 ## Staff user invites
 
 - Atlas tenant ↔ identity organization (`tenants.auth_org_id`)
-- Atlas user ↔ identity user: create/invite under `/admin/users` provisions a
-  **pending** membership until first sign-in binds by email
-- Role changes sync org role (`org:admin` / `org:member`); delete removes org membership
-- Keycloak (or your IdP) handles user creation and org group assignment
+- Atlas user ↔ Atlas account (`auth_users`): create under `/admin/users` makes the
+  account with a password, or an invite link to choose one
+- The role lives on the membership and is read on every request; deleting a user
+  in their home workspace removes the account
+- Atlas holds the accounts itself; see [`auth.md`](./auth.md)
 
 ## Isolation trade-offs
 

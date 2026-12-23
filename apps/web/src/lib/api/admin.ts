@@ -1491,6 +1491,20 @@ export async function syncTenantUserIdentity(
   );
 }
 
+export type SignInLink = { url: string; expiresAt: string; emailed: boolean };
+
+/** A one-time link for the user to set their password; emailed when email is set up. */
+export async function createTenantUserSignInLink(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/sign-in-link`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
 export async function setTenantUserPassword(
   accessToken: string,
   membershipId: string,

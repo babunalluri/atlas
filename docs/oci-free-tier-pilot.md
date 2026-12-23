@@ -36,7 +36,6 @@ VM (A1 Flex 2 OCPU / 12 GB)
    docker compose
    ├─ web          :3000
    ├─ backend      :7777
-   ├─ keycloak     :8080
    ├─ postgres     (pgvector)
    ├─ redis
    ├─ minio        (documents)
@@ -49,7 +48,7 @@ All services on one host. Acceptable for **pilot only**.
 
 - OCI account (Always Free or Pay As You Go with free resources)
 - Home region with Ampere capacity — **`ap-mumbai-1`** recommended for India
-- Domain name (optional but recommended for Keycloak OIDC redirects)
+- Domain name (optional but recommended: HTTPS for the sign-in cookie, and Google / Microsoft redirects)
 - SSH key pair
 
 ## 1. Create the VM
@@ -91,27 +90,25 @@ LOG_LEVEL=INFO
 # Public URLs (must match what browsers hit). Web and API must be same-site
 # (e.g. pilot.example.com + api.pilot.example.com) for the sign-in cookie.
 # docker-compose.pilot.yml turns these into the web build args
-# (VITE_APP_URL / VITE_API_URL / VITE_KEYCLOAK_ISSUER) and the backend's
+# (VITE_APP_URL / VITE_API_URL) and the backend's
 # APP_PUBLIC_URL / API_PUBLIC_URL / CORS_ORIGINS.
 PUBLIC_WEB_URL=https://pilot.example.com
 PUBLIC_AGENTOS_URL=https://api.pilot.example.com
-PUBLIC_KEYCLOAK_ISSUER=https://auth.pilot.example.com/realms/atlas
 BACKEND_URL=https://api.pilot.example.com
 
 # Strong secrets — generate fresh values; never reuse dev defaults
 POSTGRES_PASSWORD=<random>
 POSTGRES_APP_PASSWORD=<random>
 CREDENTIAL_ENCRYPTION_KEY=<fernet-key>
-AUTH_KEYCLOAK_SECRET=<atlas-web client secret>   # backend KEYCLOAK_CLIENT_SECRET
 SANDBOX_INTERNAL_TOKEN=<random>
 REDIS_PASSWORD=<random>
 
-# Keycloak — browser-facing issuer must match public URL
-AUTH_ISSUER=https://auth.pilot.example.com/realms/atlas
-AUTH_JWKS_URL=http://keycloak:8080/realms/atlas/protocol/openid-connect/certs
-AUTH_AUDIENCE=atlas-web
-# Optional: Keycloak IdP aliases for "Continue with Google / Microsoft"
-# AUTH_SOCIAL_PROVIDERS=google,microsoft
+# Sign-in is built into the API (see auth.md). Optional "Continue with
+# Google / Microsoft": redirect URI https://api.pilot.example.com/auth/oidc/callback
+# AUTH_GOOGLE_CLIENT_ID=
+# AUTH_GOOGLE_CLIENT_SECRET=
+# AUTH_MICROSOFT_CLIENT_ID=
+# AUTH_MICROSOFT_CLIENT_SECRET=
 
 # Redis (in-compose — not OCI Cache)
 REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0
@@ -129,18 +126,13 @@ OPENAI_API_KEY=
 The web image has no runtime env: its URLs are compiled into the bundle from
 the `PUBLIC_*` values above, so rebuild `web` whenever they change.
 
-### Keycloak hostname
+### Pilot overlay
 
-In `docker-compose.yml`, override Keycloak for production-like hostnames
-(via Compose override file or env):
+`docker-compose.pilot.yml` switches the stack to production forms:
 
 ```yaml
 # docker-compose.pilot.yml (example override — keep this file host-local; do not rsync)
 services:
-  keycloak:
-    environment:
-      KC_HOSTNAME: https://auth.pilot.example.com
-      KC_HOSTNAME_STRICT: "true"
   backend:
     environment:
       TZ: Asia/Kolkata
@@ -158,7 +150,6 @@ services:
       args:
         VITE_API_URL: ${PUBLIC_AGENTOS_URL:?set PUBLIC_AGENTOS_URL}
         VITE_APP_URL: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
-        VITE_KEYCLOAK_ISSUER: ${PUBLIC_KEYCLOAK_ISSUER:?set PUBLIC_KEYCLOAK_ISSUER}
     volumes: !reset []
     command: !reset null
     environment: !reset {}
@@ -174,13 +165,18 @@ services:
 > docker exec atlas-web-1 wget -qO- http://127.0.0.1:3000/healthz   # expect ok
 > docker inspect atlas-web-1 --format '{{json .Config.Cmd}}'  # expect ["nginx","-g","daemon off;"]
 > ```
->
-> Set `AUTH_KEYCLOAK_SECRET` in `.env` — base `docker-compose.yml` passes it to
-> the backend as `KEYCLOAK_CLIENT_SECRET` and otherwise falls back to the dev
-> placeholder `atlas-web-dev-secret-change-me`.
 
-Register the Keycloak redirect URI `https://api.pilot.example.com/auth/oidc/callback`
-(Clients → atlas-web → Valid redirect URIs).
+The pilot does not create demo accounts. After the first start, create your
+admin (you are prompted for the password):
+
+```bash
+docker compose exec backend python -m app.auth.cli create-user you@example.com \
+  --org org_demo_acme --platform-admin
+```
+
+Moving from a Keycloak-based pilot? Export the realm with users and run
+`python -m app.auth.cli import-keycloak <export.json>`; people keep their
+passwords (see [`auth.md`](./auth.md#moving-off-keycloak)).
 
 ## 3. Build sandbox image and start
 
@@ -204,26 +200,26 @@ curl -sf -o /dev/null -w '%{http_code}\n' http://localhost:3000
 **Option A — Always Free Load Balancer (recommended)**
 
 - Host rules: `pilot.example.com` → VM :3000 (web), `api.pilot.example.com` →
-  VM :7777 (backend), `auth.pilot.example.com` → VM :8080 (Keycloak). The web
+  VM :7777 (backend). The web
   container serves static files only — it does **not** proxy the API.
 - Terminate TLS on the LB with your certificate
-- Point DNS for all three hosts → LB IP
+- Point DNS for both hosts → LB IP
 
 **Option B — Caddy/nginx on the VM**
 
-- Reverse proxy `:443` → `web:3000`, `api.*` → `backend:7777` and `auth.*` →
-  `keycloak:8080` (see [`oci-pilot-tls.md`](./oci-pilot-tls.md))
+- Reverse proxy `:443` → `web:3000` and `api.*` → `backend:7777`
+  (see [`oci-pilot-tls.md`](./oci-pilot-tls.md))
 - Use Let's Encrypt (Certbot or Caddy auto-TLS)
 - Simpler; no LB quota used
 
 For a quick IP-only smoke test (no TLS): use `http://<public-ip>:3000` (web) and
 `http://<public-ip>:7777` (API) as `PUBLIC_WEB_URL` / `PUBLIC_AGENTOS_URL`,
-adjust Keycloak `KC_HOSTNAME` accordingly, and set `AUTH_COOKIE_SECURE=false`
-so the sign-in cookie works over plain HTTP — OIDC in browsers prefers HTTPS.
+and set `AUTH_COOKIE_SECURE=false` so the sign-in cookie works over plain
+HTTP. Google and Microsoft require HTTPS redirect URIs outside localhost.
 
 ## 5. Post-deploy checklist
 
-- [ ] Sign in via Keycloak (`admin@atlas.local` or provisioned user)
+- [ ] Sign in with the admin created above
 - [ ] Open workspace `/t/<tenant>/chat` — assigned teams load
 - [ ] Run one sandbox Python tool (smoke test)
 - [ ] Set `RATE_LIMITS_ENABLED=true` (default) — verify admin API responds
@@ -234,7 +230,6 @@ so the sign-in cookie works over plain HTTP — OIDC in browsers prefers HTTPS.
 | Service | Rough RAM |
 | --- | --- |
 | Postgres | ~1 GB |
-| Keycloak | ~1 GB |
 | Backend (2 workers) | ~1–1.5 GB |
 | Web (nginx, static files) | ~10–50 MB (**production** target); avoid the Vite dev server on Always Free |
 | Redis | ~256 MB |
@@ -273,7 +268,7 @@ Estimated production floor: **~$200+/month** depending on scale — see
 
 | Symptom | Check |
 | --- | --- |
-| Keycloak redirect loop | `AUTH_ISSUER`, `KC_HOSTNAME`, and browser URL must match |
+| Signed out on every reload | Web and API must be same-site, and `AUTH_COOKIE_SECURE=false` on plain HTTP |
 | CORS errors | `CORS_ORIGINS` includes exact web origin |
 | Scheduler silent | `REDIS_URL` must be real Redis (not `memory://`) when `ENVIRONMENT=staging` |
 | OOM / slow VM | `docker stats`; use web `target: production` (not `npm run dev`); reduce workers |
@@ -282,6 +277,6 @@ Estimated production floor: **~$200+/month** depending on scale — see
 ## Related docs
 
 - [`oci-deployment.md`](./oci-deployment.md) — production OKE / managed services
-- [`auth.md`](./auth.md) — Keycloak OIDC setup
+- [`auth.md`](./auth.md) — sign-in, accounts, Google / Microsoft
 - [`architecture.md`](./architecture.md) — platform overview
 - [`sandbox-python-tools.md`](./sandbox-python-tools.md) — sandbox security model

@@ -293,7 +293,7 @@ async def test_list_tenants_includes_owner_email_or_none(session, platform_admin
 
 
 @pytest.mark.asyncio
-async def test_update_tenant_without_owner_creates_keycloak_owner(
+async def test_update_tenant_without_owner_creates_owner_account(
     session, platform_admin, monkeypatch
 ):
     tenant = Tenant(
@@ -350,7 +350,7 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
 
 
 @pytest.mark.asyncio
-async def test_update_tenant_with_owner_sets_keycloak_password(
+async def test_update_tenant_with_owner_sets_owner_password(
     session, platform_admin, monkeypatch
 ):
     recorder = _install_fake_identity(monkeypatch)

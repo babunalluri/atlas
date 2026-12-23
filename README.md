@@ -1,6 +1,6 @@
 # Multi-Tenant Agent SaaS
 
-A branded platform for configuring and operating tenant-isolated Agno agents. The runtime uses AgentOS over FastAPI, Postgres/pgvector for durable state, **Keycloak (OIDC)** for staff identity, and a Vite + React single-page app for the admin and customer experiences.
+A branded platform for configuring and operating tenant-isolated Agno agents. The runtime uses AgentOS over FastAPI, Postgres/pgvector for durable state, Atlas's own sign-in (email + password, Google, Microsoft) for staff identity, and a Vite + React single-page app for the admin and customer experiences.
 
 ## Architecture
 
@@ -28,20 +28,19 @@ docker-compose.yml  Postgres (pgvector) + backend + web
    ```sh
    cp .env.example .env
    ```
-2. Default local auth is **Keycloak OIDC** (`AUTH_DISABLED=false`, `VITE_DEV_AUTH=false`). Start Keycloak with Compose (port 8080). Put secrets in `.env` (the web app holds none; sign-in runs through the API's `/auth/*` endpoints). For a no-IdP bypass only, set both auth flags to `true` (never in shared environments).
+2. Default local auth is Atlas's own sign-in (`AUTH_DISABLED=false`, `VITE_DEV_AUTH=false`): the API holds the accounts and serves `/auth/*`, so there is no separate identity server. Put secrets in `.env` (the web app holds none). For a no-sign-in bypass only, set both auth flags to `true` (never in shared environments).
 3. Start the stack:
    ```sh
    docker compose up --build
    ```
 4. Open:
    - App: http://localhost:3000
-   - Keycloak: http://localhost:8080 (admin / admin)
    - Admin agents: http://localhost:3000/admin/agents
    - Admin schedules: http://localhost:3000/admin/schedules
    - Demo chat: http://localhost:3000/t/acme/chat/support
    - API docs: http://localhost:7777/docs
 
-Seed tenants: `acme` and `globex`. Dev IdP users: `admin@atlas.local` / `atlas-admin`, `ops@acme.atlas.local` / `atlas-acme`.
+Seed tenants: `acme` and `globex`. Demo accounts (created by `seed-dev` on startup): `admin@atlas.local` / `atlas-admin` (platform admin), `ops@acme.atlas.local` / `atlas-acme` (Acme admin).
 
 ## Useful commands
 
@@ -65,12 +64,17 @@ registry key; arbitrary source, import paths, packages, and commands are never
 accepted from tenants. See [docs/custom-python-tools.md](docs/custom-python-tools.md)
 for the implementation template and security requirements.
 
-## Staff authentication (Keycloak)
+## Staff authentication
 
-See [docs/auth.md](docs/auth.md). Atlas verifies OIDC JWTs via JWKS (`AUTH_ISSUER` /
-`AUTH_JWKS_URL`). Web sign-in goes through the API (`/auth/*`, backend-for-frontend with an httpOnly refresh cookie) to Keycloak — **Clerk is not required**.
+See [docs/auth.md](docs/auth.md). Atlas is its own identity provider: accounts
+(Argon2id password hashes), sessions and RS256 signing keys live in Postgres.
+The web app signs in through the API (`/auth/*`): a short-lived access token
+in memory and a rotating refresh token in an httpOnly cookie. Google and
+Microsoft sign-in work once their client id and secret are set. Every request
+checks that its session is still live, so sign-out and disabling a user apply
+at once. Manage accounts in **Users** or with `python -m app.auth.cli`.
 
-IdP access-token claims should include:
+Atlas access tokens carry:
 
 ```json
 {
@@ -81,12 +85,12 @@ IdP access-token claims should include:
 }
 ```
 
-Do not accept tenant, role, scopes, or user identity from request bodies. Set
-`platform_admin=true` on the IdP user for internal operators, then sign out and
-back in so the access token refreshes. That user will see **Platform → Super
+Do not accept tenant, role, scopes, or user identity from request bodies.
+Internal operators are platform admins (`create-user --platform-admin`); the
+flag is read from the account on every request. That user will see **Platform → Super
 admin**, where they can provision or suspend tenants and open a tenant
 workspace. Workspace selection is sent as a dedicated header; the backend
-accepts it only after verifying the platform-admin JWT claim, then continues to
+accepts it only after checking the account is a platform admin, then continues to
 use the selected tenant's normal RLS context.
 
 ## Scheduler

@@ -1,4 +1,5 @@
 import { useSession } from "@/lib/auth/session";
+import { AccountSecurityButton } from "@/components/auth/AccountSecurityDialog";
 import { useLocale, useTranslations } from "use-intl";
 
 import { UserIdentityChip } from "@/components/auth/UserIdentityChip";
@@ -39,6 +40,7 @@ export function AuthControls() {
   return (
     <div className="flex min-w-0 items-center gap-2">
       <UserIdentityChip user={session?.user} />
+      <AccountSecurityButton />
       <Button
         type="button"
         variant="secondary"

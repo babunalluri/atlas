@@ -19,7 +19,11 @@
 #
 #   PUBLIC_WEB_URL=https://atlas.example.com
 #   PUBLIC_AGENTOS_URL=https://api.atlas.example.com
-#   PUBLIC_KEYCLOAK_ISSUER=https://auth.atlas.example.com/realms/atlas
+#
+# The pilot does not seed demo accounts. Create the first admin once:
+#
+#   docker compose exec backend python -m app.auth.cli create-user you@example.com \
+#     --org org_demo_acme --platform-admin
 
 services:
   backend:
@@ -45,7 +49,6 @@ services:
       args:
         VITE_API_URL: ${PUBLIC_AGENTOS_URL:?set PUBLIC_AGENTOS_URL}
         VITE_APP_URL: ${PUBLIC_WEB_URL:?set PUBLIC_WEB_URL}
-        VITE_KEYCLOAK_ISSUER: ${PUBLIC_KEYCLOAK_ISSUER:?set PUBLIC_KEYCLOAK_ISSUER}
     # The production stage is nginx serving the built files; the dev bind
     # mounts would hide them.
     volumes: !reset []

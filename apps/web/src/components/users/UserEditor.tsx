@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "use-intl";
 
 import { BackLink } from "@/components/ui/BackLink";
@@ -14,7 +14,9 @@ import {
 import { PlusIcon, RefreshIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import {
   createTenantUser,
+  createTenantUserSignInLink,
   deleteTenantUser,
+  type SignInLink,
   syncTenantUserIdentity,
   updateTenantUser,
 } from "@/lib/api/admin";
@@ -38,6 +40,10 @@ import type { WingSummary } from "@/lib/api/wings";
 import { UserVaultSection } from "@/components/vault/UserVaultSection";
 import { DeleteUserDialog } from "@/components/users/DeleteUserDialog";
 import { passwordError } from "@/components/users/SetPasswordForm";
+
+function inviteStorageKey(membershipId: string): string {
+  return `atlas:sign-in-link:${membershipId}`;
+}
 
 export function UserEditor({
   initial,
@@ -85,12 +91,14 @@ export function UserEditor({
           wingIds: [],
         },
   );
-  const [busy, setBusy] = useState<"save" | "delete" | "sync" | null>(null);
+  const [busy, setBusy] = useState<"save" | "delete" | "sync" | "link" | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [bannerTone, setBannerTone] = useState<"error" | "success">("success");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [link, setLink] = useState<SignInLink | null>(null);
+  const [copied, setCopied] = useState(false);
   const needsIdentitySync =
     mode === "edit" &&
     Boolean(initial?.email) &&
@@ -136,6 +144,44 @@ export function UserEditor({
     });
   }
 
+  // A link made while creating this user (kept in this tab only, never in the URL).
+  useEffect(() => {
+    if (mode !== "edit" || !initial) return;
+    const key = inviteStorageKey(initial.id);
+    const stored = window.sessionStorage.getItem(key);
+    if (!stored) return;
+    window.sessionStorage.removeItem(key);
+    try {
+      setLink(JSON.parse(stored) as SignInLink);
+    } catch {
+      // ignore
+    }
+  }, [initial, mode]);
+
+  async function makeSignInLink() {
+    if (!initial || mode !== "edit") return;
+    setBusy("link");
+    setBanner(null);
+    setCopied(false);
+    try {
+      setLink(await createTenantUserSignInLink(await getAccessToken(), initial.id));
+    } catch (reason) {
+      showError(formatApiError(reason, "Could not create a sign-in link"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyLink() {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   function showError(message: string) {
     setBannerTone("error");
     setBanner(message);
@@ -165,7 +211,7 @@ export function UserEditor({
       showError(EMAIL_ALREADY_IN_USE);
       return;
     }
-    if (mode === "create" || password || passwordConfirm) {
+    if (password || passwordConfirm) {
       const mismatch = passwordError(password, passwordConfirm);
       if (mismatch) {
         showError(mismatch);
@@ -183,6 +229,12 @@ export function UserEditor({
           password,
           passwordConfirm,
         });
+        if (created.signInUrl) {
+          window.sessionStorage.setItem(
+            inviteStorageKey(created.id),
+            JSON.stringify({ url: created.signInUrl, expiresAt: "", emailed: false }),
+          );
+        }
         router.push(`/admin/users/${created.id}`);
         return;
       }
@@ -311,8 +363,8 @@ export function UserEditor({
               </>
             ) : (
               <span>
-                Enter email, password, and role to create their sign-in for this
-                organization.
+                Enter their email and role. Set a password now, or leave it blank to get
+                an invite link they use to choose one.
               </span>
             )}
           </div>
@@ -333,6 +385,20 @@ export function UserEditor({
                 Grant credits
               </Link>
             </>
+          ) : null}
+          {mode === "edit" &&
+          initial &&
+          !needsIdentitySync &&
+          !isProtectedAdminRole(initial.role) ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void makeSignInLink()}
+              disabled={busy !== null}
+              title="A one-time link to set a password. Earlier links stop working."
+            >
+              {busy === "link" ? "Creating…" : "Sign-in link"}
+            </Button>
           ) : null}
           {mode === "edit" && needsIdentitySync ? (
             <Button
@@ -384,6 +450,29 @@ export function UserEditor({
           </Button>
         </EditorActions>
       </header>
+
+      {link ? (
+        <div
+          role="status"
+          className="space-y-1.5 rounded-md border border-teal/30 bg-teal/10 px-3 py-2 text-sm"
+        >
+          <p>
+            {link.emailed
+              ? "We emailed them a one-time sign-in link. You can also share it yourself:"
+              : "Share this one-time link with them so they can set a password:"}
+          </p>
+          <div className="flex items-center gap-2">
+            <Input readOnly value={link.url} aria-label="Sign-in link" className="font-mono text-xs" />
+            <Button variant="secondary" size="sm" onClick={() => void copyLink()}>
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          </div>
+          <FieldHint>
+            It works once{link.expiresAt ? `, until ${new Date(link.expiresAt).toLocaleString()}` : ""}.
+            Making a new link cancels this one.
+          </FieldHint>
+        </div>
+      ) : null}
 
       {banner ? (
         <p
@@ -464,7 +553,7 @@ export function UserEditor({
                 />
                 <FieldHint>
                   {mode === "create"
-                    ? "At least 8 characters"
+                    ? "At least 8 characters. Leave blank to send an invite link instead."
                     : "Password is optional. Leave blank to keep the current password."}
                 </FieldHint>
               </div>

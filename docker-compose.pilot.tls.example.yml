@@ -2,7 +2,7 @@
 #
 # Usage (on the VM, after editing Caddyfile + URLs):
 #   docker compose -f docker-compose.yml -f docker-compose.pilot.yml \
-#     -f docker-compose.pilot.tls.yml up -d --build caddy web backend keycloak
+#     -f docker-compose.pilot.tls.yml up -d --build caddy web backend
 #
 # See docs/oci-pilot-tls.md
 
@@ -20,8 +20,6 @@ services:
     depends_on:
       web:
         condition: service_started
-      keycloak:
-        condition: service_healthy
 
   backend:
     environment:
@@ -29,18 +27,11 @@ services:
       APP_PUBLIC_URL: https://pilot.example.com
       API_PUBLIC_URL: https://api.pilot.example.com
 
-  keycloak:
-    environment:
-      KC_HOSTNAME: https://auth.pilot.example.com
-      KC_HOSTNAME_STRICT: "true"
-      KC_PROXY_HEADERS: xforwarded
-
   web:
     build:
       args:
         VITE_API_URL: https://api.pilot.example.com
         VITE_APP_URL: https://pilot.example.com
-        VITE_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
 
 volumes:
   caddy_data:

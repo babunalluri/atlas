@@ -1,21 +1,27 @@
-"""Browser sign-in for the Atlas web app (backend-for-frontend).
+"""Browser sign-in for the Atlas web app. Atlas is its own identity provider.
 
-The web app is a static React bundle, so it cannot keep a client secret. This
-router talks to Keycloak with the confidential client instead and keeps the
-refresh token in an httpOnly cookie scoped to `/auth`. The browser only holds
-a short-lived access token in memory and calls `/auth/refresh` for a new one.
+The browser holds only a short-lived access token in memory. The refresh token
+lives in an httpOnly cookie scoped to ``/auth`` and is swapped for a new one on
+every use. Every API request also checks that the token's session is still
+signed in, so sign-out, password changes and disabled accounts apply at once.
 
-    GET  /auth/config            sign-in options (password, Google, Microsoft…)
-    POST /auth/login             username + password
-    GET  /auth/oidc/start        redirect to Keycloak, optionally straight to an
-                                 identity provider (kc_idp_hint=google|microsoft)
-    GET  /auth/oidc/callback     code exchange, then back to the web app
-    POST /auth/refresh           new access token from the refresh cookie
-    POST /auth/logout            end the Keycloak session, clear the cookie
+    GET  /auth/config             sign-in options (password, Google, Microsoft)
+    GET  /auth/jwks.json          public keys that verify Atlas access tokens
+    POST /auth/login              email + password
+    POST /auth/refresh            new access token (and refresh cookie)
+    POST /auth/logout             end this session
+    GET  /auth/oidc/start         redirect to Google or Microsoft
+    GET  /auth/oidc/callback      back from the provider
+    POST /auth/password/forgot    email a reset link (always answers the same)
+    POST /auth/password/check     is a reset or invite link still valid?
+    POST /auth/password/reset     set a password from a link
+    GET  /auth/sessions           your signed-in devices
+    DELETE /auth/sessions/{id}    sign one device out
+    POST /auth/sessions/revoke-others   sign out everywhere else
 
-State-changing calls need the `X-Atlas-Auth: 1` header. Browsers only send a
-custom header cross-origin after a CORS preflight that the allowlist accepts,
-so another site cannot drive these endpoints with the user's cookie.
+State-changing calls need the ``X-Atlas-Auth: 1`` header. Browsers only send a
+custom header cross-origin after a CORS preflight the allowlist accepts, so
+another site cannot drive these endpoints with the user's cookie.
 """
 
 from __future__ import annotations
@@ -26,32 +32,45 @@ import hmac
 import json
 import secrets
 import time
-from typing import Any
-from urllib.parse import urlencode
+from typing import Annotated, Any
 
-import httpx
-from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from app.auth import accounts, sso
+from app.auth.tokens import public_jwks
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.core.settings import Settings, get_settings
+from app.db import session as db_session
+from app.db.models import AuthSession
+from app.tenancy.context import TenantContext
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+
+def _signed_in_dependency() -> Any:
+    from app.auth.dependencies import require_tenant
+
+    return Depends(require_tenant)
+
+
+SignedIn = Annotated[TenantContext, _signed_in_dependency()]
+
 REFRESH_COOKIE = "atlas_rt"
 FLOW_COOKIE = "atlas_oidc"
 FLOW_MAX_AGE = 600
-REFRESH_MAX_AGE = 30 * 24 * 3600  # Keycloak's own session limits still apply
-ADMIN_ORG_ROLE_PREFERENCE = ("platform_admin", "org:owner", "org:admin", "admin", "tenant_admin")
-
-
-class KeycloakError(Exception):
-    def __init__(self, message: str, *, invalid_grant: bool = False) -> None:
-        super().__init__(message)
-        self.invalid_grant = invalid_grant
 
 
 class LoginIn(BaseModel):
@@ -59,130 +78,20 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
-# ---- Keycloak endpoints -----------------------------------------------------
+class ForgotIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
 
 
-def _realm(settings: Settings) -> str:
-    if settings.keycloak_realm.strip():
-        return settings.keycloak_realm.strip()
-    issuer = settings.auth_issuer.rstrip("/")
-    if "/realms/" in issuer:
-        return issuer.split("/realms/", 1)[1].split("/", 1)[0] or "atlas"
-    return "atlas"
+class LinkIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
 
 
-def _internal_realm_url(settings: Settings) -> str:
-    """Where this server reaches Keycloak (may be a private Docker hostname)."""
-    origin = settings.keycloak_admin_url.strip().rstrip("/")
-    if not origin:
-        for candidate in (settings.auth_jwks_url, settings.auth_issuer):
-            if candidate and "/realms/" in candidate:
-                origin = candidate.split("/realms/", 1)[0].rstrip("/")
-                break
-    if not origin:
-        raise HTTPException(status_code=503, detail="Sign-in is not configured")
-    return f"{origin}/realms/{_realm(settings)}"
+class ResetIn(LinkIn):
+    password: str = Field(min_length=1, max_length=256)
+    password_confirm: str | None = Field(default=None, max_length=256)
 
 
-def _public_realm_url(settings: Settings) -> str:
-    """Where browsers reach Keycloak."""
-    issuer = settings.auth_issuer.strip().rstrip("/")
-    if not issuer:
-        raise HTTPException(status_code=503, detail="Sign-in is not configured")
-    return issuer
-
-
-def _client(settings: Settings) -> tuple[str, str]:
-    client_id = settings.keycloak_client_id.strip() or settings.auth_audience or "atlas-web"
-    secret = settings.keycloak_client_secret.get_secret_value()
-    if not secret:
-        raise HTTPException(status_code=503, detail="Sign-in is not configured")
-    return client_id, secret
-
-
-async def keycloak_post(settings: Settings, path: str, data: dict[str, str]) -> dict[str, Any]:
-    """POST a form to the realm's OIDC endpoints with client credentials."""
-    client_id, secret = _client(settings)
-    url = f"{_internal_realm_url(settings)}/protocol/openid-connect/{path}"
-    try:
-        async with httpx.AsyncClient(timeout=15) as http:
-            response = await http.post(
-                url, data={**data, "client_id": client_id, "client_secret": secret}
-            )
-    except httpx.HTTPError as exc:
-        raise KeycloakError("Keycloak is unreachable") from exc
-    try:
-        body = response.json() if response.content else {}
-    except ValueError:
-        body = {}
-    if response.status_code >= 400:
-        error = str(body.get("error") or "") if isinstance(body, dict) else ""
-        raise KeycloakError(
-            error or f"Keycloak returned {response.status_code}",
-            invalid_grant=error in {"invalid_grant", "unauthorized_client"},
-        )
-    return body if isinstance(body, dict) else {}
-
-
-# ---- session payload and cookies --------------------------------------------
-
-
-def _claims(access_token: str) -> dict[str, Any]:
-    """Read claims for display. Keycloak sent this token over the back channel;
-    every API call still verifies it against the JWKS."""
-    try:
-        segment = access_token.split(".")[1]
-        padded = segment + "=" * (-len(segment) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
-    except (IndexError, ValueError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def _first(value: Any) -> str | None:
-    if isinstance(value, str) and value.strip():
-        return value
-    if isinstance(value, list) and value and isinstance(value[0], str) and value[0].strip():
-        return value[0]
-    return None
-
-
-def _org_role(value: Any) -> str | None:
-    if isinstance(value, list):
-        for preferred in ADMIN_ORG_ROLE_PREFERENCE:
-            if preferred in value:
-                return preferred
-    return _first(value)
-
-
-def session_payload(tokens: dict[str, Any]) -> dict[str, Any]:
-    access_token = str(tokens.get("access_token") or "")
-    if not access_token:
-        raise KeycloakError("Keycloak returned no access token")
-    claims = _claims(access_token)
-    name = _first(claims.get("name")) or " ".join(
-        part
-        for part in (_first(claims.get("given_name")), _first(claims.get("family_name")))
-        if part
-    )
-    flag = claims.get("platform_admin")
-    if flag is None and isinstance(claims.get("metadata"), dict):
-        flag = claims["metadata"].get("platform_admin")
-    return {
-        "access_token": access_token,
-        "expires_at": int(time.time()) + int(tokens.get("expires_in") or 300),
-        "user": {
-            "id": _first(claims.get("sub")),
-            "email": _first(claims.get("email")),
-            "name": name
-            or _first(claims.get("preferred_username"))
-            or _first(claims.get("email"))
-            or "",
-            "org_id": _first(claims.get("org_id")),
-            "org_role": _org_role(claims.get("org_role")),
-            "platform_admin": flag is True or str(flag).lower() in {"true", "1", "yes"},
-        },
-    }
+# ---- cookies and helpers -------------------------------------------------------------------
 
 
 def _secure(settings: Settings) -> bool:
@@ -191,15 +100,13 @@ def _secure(settings: Settings) -> bool:
     return settings.environment.lower() not in {"development", "dev", "local", "test"}
 
 
-def _set_refresh(response: Response, settings: Settings, tokens: dict[str, Any]) -> None:
-    refresh = tokens.get("refresh_token")
-    if not isinstance(refresh, str) or not refresh:
-        return
-    max_age = int(tokens.get("refresh_expires_in") or 0) or REFRESH_MAX_AGE
+def _set_refresh(response: Response, settings: Settings, issued: accounts.IssuedSession) -> None:
+    expires = accounts.aware(issued.session.expires_at)
+    max_age = int((expires - accounts.now()).total_seconds()) if expires else 0
     response.set_cookie(
         REFRESH_COOKIE,
-        refresh,
-        max_age=min(max_age, REFRESH_MAX_AGE),
+        issued.refresh_token,
+        max_age=max(60, max_age),
         path="/auth",
         httponly=True,
         secure=_secure(settings),
@@ -218,11 +125,18 @@ def _require_csrf_header(value: str | None) -> None:
         raise HTTPException(status_code=403, detail="Missing X-Atlas-Auth header")
 
 
-# ---- OIDC flow state ---------------------------------------------------------
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "anon"
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def _flow_key(settings: Settings) -> bytes:
-    _, secret = _client(settings)
+    secret = settings.encryption_key.get_secret_value()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Sign-in is not configured")
     return hashlib.sha256(b"atlas-oidc-flow:" + secret.encode()).digest()
 
 
@@ -265,13 +179,23 @@ def _app_url(settings: Settings, path: str) -> str:
     return f"{settings.app_public_url.rstrip('/')}{path}"
 
 
-# ---- routes -------------------------------------------------------------------
+def link_url(settings: Settings, token: str, purpose: str) -> str:
+    kind = "invite" if purpose == "invite" else "reset"
+    return _app_url(settings, f"/reset-password?{kind}=1#token={token}")
+
+
+# ---- routes --------------------------------------------------------------------------------
 
 
 @router.get("/config")
 async def auth_config() -> dict[str, Any]:
     settings = get_settings()
-    return {"password": True, "providers": list(settings.auth_social_providers)}
+    return {"password": True, "providers": settings.auth_providers, "password_reset": True}
+
+
+@router.get("/jwks.json")
+async def jwks() -> dict[str, Any]:
+    return await public_jwks()
 
 
 @router.post("/login")
@@ -282,31 +206,28 @@ async def login(
 ) -> JSONResponse:
     _require_csrf_header(x_atlas_auth)
     settings = get_settings()
-    host = request.client.host if request.client else "anon"
     username = body.username.strip().lower()
-    await limiter.async_hit(f"auth-login:ip:{host}", limit=20)
-    await limiter.async_hit(
-        f"auth-login:user:{hashlib.sha256(username.encode()).hexdigest()}", limit=10
-    )
-    try:
-        tokens = await keycloak_post(
-            settings,
-            "token",
-            {
-                "grant_type": "password",
-                "username": body.username.strip(),
-                "password": body.password,
-                "scope": "openid",
-            },
+    await limiter.async_hit(f"auth-login:ip:{_client_ip(request)}", limit=20)
+    await limiter.async_hit(f"auth-login:user:{_digest(username)}", limit=10)
+    async with db_session.SessionFactory() as db:
+        try:
+            user = await accounts.authenticate(db, username, body.password, settings)
+        except accounts.InvalidCredentialsError as exc:
+            await db.commit()  # keep the failed-attempt count
+            raise HTTPException(status_code=401, detail=exc.message) from exc
+        issued = await accounts.start_session(
+            db,
+            user,
+            method="password",
+            user_agent=request.headers.get("user-agent"),
+            ip=_client_ip(request),
+            settings=settings,
         )
-        payload = session_payload(tokens)
-    except KeycloakError as exc:
-        if exc.invalid_grant:
-            raise HTTPException(status_code=401, detail="Invalid username or password") from exc
-        logger.warning("auth_login_unavailable", error=str(exc))
-        raise HTTPException(status_code=503, detail="Sign-in is unavailable") from exc
+        payload = await accounts.session_payload(db, issued, settings)
+        await db.commit()
+    logger.info("auth_login", user_id=str(user.id), method="password")
     response = JSONResponse(payload)
-    _set_refresh(response, settings, tokens)
+    _set_refresh(response, settings, issued)
     return response
 
 
@@ -320,19 +241,18 @@ async def refresh(
     token = request.cookies.get(REFRESH_COOKIE)
     if not token:
         raise HTTPException(status_code=401, detail="Not signed in")
-    try:
-        tokens = await keycloak_post(
-            settings, "token", {"grant_type": "refresh_token", "refresh_token": token}
-        )
-        payload = session_payload(tokens)
-    except KeycloakError as exc:
-        if exc.invalid_grant:
+    async with db_session.SessionFactory() as db:
+        try:
+            issued = await accounts.rotate_refresh(db, token, settings)
+        except accounts.SessionEndedError:
+            await db.commit()  # keep a reuse revocation
             response = JSONResponse({"detail": "Session expired"}, status_code=401)
             _clear_refresh(response, settings)
             return response
-        raise HTTPException(status_code=503, detail="Sign-in is unavailable") from exc
+        payload = await accounts.session_payload(db, issued, settings)
+        await db.commit()
     response = JSONResponse(payload)
-    _set_refresh(response, settings, tokens)
+    _set_refresh(response, settings, issued)
     return response
 
 
@@ -341,14 +261,16 @@ async def logout(
     request: Request,
     x_atlas_auth: str | None = Header(default=None),
 ) -> Response:
+    """End this session on the server: its access tokens stop working at once."""
     _require_csrf_header(x_atlas_auth)
     settings = get_settings()
     token = request.cookies.get(REFRESH_COOKIE)
     if token:
-        try:
-            await keycloak_post(settings, "logout", {"refresh_token": token})
-        except (KeycloakError, HTTPException) as exc:
-            logger.info("auth_logout_revoke_failed", error=str(exc))
+        async with db_session.SessionFactory() as db:
+            session = await accounts.session_for_refresh(db, token)
+            if session is not None:
+                await accounts.revoke_session(db, session.id, "signed_out")
+                await db.commit()
     response = Response(status_code=204)
     _clear_refresh(response, settings)
     return response
@@ -356,38 +278,37 @@ async def logout(
 
 @router.get("/oidc/start")
 async def oidc_start(
-    provider: str | None = Query(default=None, max_length=64),
+    provider: str = Query(max_length=32),
     return_to: str | None = Query(default=None, max_length=2000),
 ) -> RedirectResponse:
     settings = get_settings()
-    if provider and provider not in settings.auth_social_providers:
+    config = sso.provider(settings, provider)
+    if config is None:
         raise HTTPException(status_code=400, detail="Unknown sign-in provider")
-    client_id, _ = _client(settings)
-    state = secrets.token_urlsafe(32)
-    verifier = secrets.token_urlsafe(64)
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    )
-    params = {
-        "client_id": client_id,
-        "response_type": "code",
-        "redirect_uri": _callback_url(settings),
-        "scope": "openid email profile",
-        "state": state,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-    }
-    if provider:
-        params["kc_idp_hint"] = provider
+    state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    verifier, challenge = sso.pkce_pair()
     response = RedirectResponse(
-        f"{_public_realm_url(settings)}/protocol/openid-connect/auth?{urlencode(params)}",
+        sso.authorize_redirect(
+            config,
+            redirect_uri=_callback_url(settings),
+            state=state,
+            nonce=nonce,
+            challenge=challenge,
+        ),
         status_code=302,
     )
     response.set_cookie(
         FLOW_COOKIE,
         _sign_flow(
             settings,
-            {"s": state, "v": verifier, "r": safe_return_path(return_to), "t": time.time()},
+            {
+                "p": config.name,
+                "s": state,
+                "n": nonce,
+                "v": verifier,
+                "r": safe_return_path(return_to),
+                "t": time.time(),
+            },
         ),
         max_age=FLOW_MAX_AGE,
         path="/auth/oidc",
@@ -395,6 +316,14 @@ async def oidc_start(
         secure=_secure(settings),
         samesite="lax",
     )
+    return response
+
+
+def _failed(settings: Settings, reason: str) -> RedirectResponse:
+    response = RedirectResponse(
+        _app_url(settings, f"/?signin=1&error={reason}"), status_code=302
+    )
+    response.delete_cookie(FLOW_COOKIE, path="/auth/oidc")
     return response
 
 
@@ -407,8 +336,6 @@ async def oidc_callback(
 ) -> RedirectResponse:
     settings = get_settings()
     flow = _read_flow(settings, request.cookies.get(FLOW_COOKIE))
-    failed = RedirectResponse(_app_url(settings, "/?signin=1&error=oauth"), status_code=302)
-    failed.delete_cookie(FLOW_COOKIE, path="/auth/oidc")
     if (
         error
         or not code
@@ -416,25 +343,184 @@ async def oidc_callback(
         or not state
         or not hmac.compare_digest(state, str(flow.get("s")))
     ):
-        return failed
+        return _failed(settings, "oauth")
+    config = sso.provider(settings, str(flow.get("p")))
+    if config is None:
+        return _failed(settings, "oauth")
     try:
-        tokens = await keycloak_post(
-            settings,
-            "token",
-            {
-                "grant_type": "authorization_code",
-                "code": code,
-                "redirect_uri": _callback_url(settings),
-                "code_verifier": str(flow.get("v")),
-            },
+        id_token = await sso.exchange_code(
+            config, code=code, redirect_uri=_callback_url(settings), verifier=str(flow.get("v"))
         )
-        session_payload(tokens)  # rejects responses without an access token
-    except KeycloakError as exc:
-        logger.warning("auth_oidc_exchange_failed", error=str(exc))
-        return failed
+        account = await sso.verify_id_token(config, id_token, str(flow.get("n")))
+    except sso.SSOError as exc:
+        logger.warning("auth_sso_failed", provider=config.name, error=str(exc))
+        return _failed(settings, "oauth")
+    async with db_session.SessionFactory() as db:
+        user = await accounts.user_for_identity(db, account.provider, account.subject)
+        if user is None and account.email and account.email_trusted:
+            user = await accounts.find_by_email(db, account.email)
+            if user is not None:
+                await accounts.link_identity(
+                    db, user, account.provider, account.subject, account.email
+                )
+        if user is None or not user.is_active:
+            await db.commit()
+            logger.info("auth_sso_no_account", provider=config.name)
+            return _failed(settings, "no_account")
+        user.email_verified = user.email_verified or account.email_trusted
+        issued = await accounts.start_session(
+            db,
+            user,
+            method=config.name,
+            user_agent=request.headers.get("user-agent"),
+            ip=_client_ip(request),
+            settings=settings,
+        )
+        await db.commit()
+    logger.info("auth_login", user_id=str(user.id), method=config.name)
     response = RedirectResponse(
         _app_url(settings, safe_return_path(str(flow.get("r")))), status_code=302
     )
     response.delete_cookie(FLOW_COOKIE, path="/auth/oidc")
-    _set_refresh(response, settings, tokens)
+    _set_refresh(response, settings, issued)
     return response
+
+
+@router.post("/password/forgot", status_code=202)
+async def forgot_password(
+    body: ForgotIn,
+    request: Request,
+    background: BackgroundTasks,
+    x_atlas_auth: str | None = Header(default=None),
+) -> dict[str, str]:
+    """Email a reset link. The answer is the same whether or not the account exists."""
+    _require_csrf_header(x_atlas_auth)
+    settings = get_settings()
+    email = body.email.strip().lower()
+    await limiter.async_hit(f"auth-forgot:ip:{_client_ip(request)}", limit=10, window_seconds=900)
+    await limiter.async_hit(f"auth-forgot:user:{_digest(email)}", limit=3, window_seconds=900)
+    async with db_session.SessionFactory() as db:
+        user = await accounts.find_by_email(db, email)
+        if user is not None and user.is_active:
+            token, _ = await accounts.create_action_token(
+                db, user, "reset_password", created_by="self"
+            )
+            await db.commit()
+            from app.auth.mail import send_link_email
+
+            # Sent after the response, so timing does not reveal whether the account exists.
+            background.add_task(
+                send_link_email,
+                settings,
+                user.email,
+                link_url(settings, token, "reset_password"),
+                "reset",
+            )
+    return {"detail": "If an account exists for that email, we sent a link to reset the password."}
+
+
+@router.post("/password/check")
+async def check_link(
+    body: LinkIn,
+    request: Request,
+    x_atlas_auth: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_csrf_header(x_atlas_auth)
+    await limiter.async_hit(f"auth-link:ip:{_client_ip(request)}", limit=30)
+    async with db_session.SessionFactory() as db:
+        found = await accounts.peek_action_token(db, body.token)
+    if found is None:
+        return {"valid": False}
+    row, user = found
+    return {"valid": True, "purpose": row.purpose, "email": user.email}
+
+
+@router.post("/password/reset")
+async def reset_password(
+    body: ResetIn,
+    request: Request,
+    x_atlas_auth: str | None = Header(default=None),
+) -> dict[str, str]:
+    """Set a password from a reset or invite link. Every session of the account ends."""
+    _require_csrf_header(x_atlas_auth)
+    await limiter.async_hit(f"auth-link:ip:{_client_ip(request)}", limit=30)
+    if body.password_confirm is not None and body.password.strip() != body.password_confirm.strip():
+        raise HTTPException(status_code=400, detail="Passwords do not match")
+    async with db_session.SessionFactory() as db:
+        try:
+            user = await accounts.redeem_action_token(db, body.token, body.password)
+        except accounts.AccountError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        await db.commit()
+    logger.info("auth_password_reset", user_id=str(user.id))
+    return {"email": user.email}
+
+
+# ---- signed-in devices ---------------------------------------------------------------------
+
+
+def _session_out(row: Any, current: str | None) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "method": row.method,
+        "user_agent": row.user_agent,
+        "ip": row.ip,
+        "created_at": accounts.aware(row.created_at).isoformat(),
+        "last_seen_at": accounts.aware(row.last_seen_at).isoformat(),
+        "expires_at": accounts.aware(row.expires_at).isoformat(),
+        "current": str(row.id) == current,
+    }
+
+
+def _account_id(context: TenantContext) -> Any:
+    user_id = accounts.parse_user_id(context.user_id)
+    if user_id is None or context.session_id is None:
+        raise HTTPException(status_code=400, detail="Not signed in with an Atlas account")
+    return user_id
+
+
+@router.get("/sessions")
+async def my_sessions(context: SignedIn) -> list[dict[str, Any]]:
+    """The devices signed in to this account."""
+    user_id = _account_id(context)
+    async with db_session.SessionFactory() as db:
+        rows = await accounts.list_sessions(db, user_id)
+    return [_session_out(row, context.session_id) for row in rows]
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def end_session(
+    session_id: str,
+    context: SignedIn,
+    x_atlas_auth: str | None = Header(default=None),
+) -> Response:
+    """Sign one of your devices out. Another user's session id answers 404."""
+    _require_csrf_header(x_atlas_auth)
+    user_id = _account_id(context)
+    sid = accounts.parse_user_id(session_id)
+    async with db_session.SessionFactory() as db:
+        row = await db.get(AuthSession, sid) if sid else None
+        if row is None or row.user_id != user_id or row.revoked_at is not None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        await accounts.revoke_session(db, row.id, "signed_out_remotely")
+        await db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/sessions/revoke-others", status_code=204)
+async def end_other_sessions(
+    context: SignedIn,
+    x_atlas_auth: str | None = Header(default=None),
+) -> Response:
+    """Sign out everywhere except this device."""
+    _require_csrf_header(x_atlas_auth)
+    user_id = _account_id(context)
+    async with db_session.SessionFactory() as db:
+        await accounts.revoke_user_sessions(
+            db,
+            user_id,
+            "signed_out_remotely",
+            keep_session_id=accounts.parse_user_id(context.session_id),
+        )
+        await db.commit()
+    return Response(status_code=204)

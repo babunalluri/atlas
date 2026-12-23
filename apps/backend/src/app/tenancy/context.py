@@ -15,6 +15,8 @@ class TenantContext:
     principal_type: str = "user"
     verified_end_user_id: uuid.UUID | None = None
     verified_email: str | None = None
+    # The signed-in session (``sid``) behind a browser access token.
+    session_id: str | None = None
 
     def can_administer(self) -> bool:
         return self.role in {Role.platform_admin, Role.tenant_admin} or self.has_scope(
