@@ -386,7 +386,14 @@ async def test_dashboard_bridge_http(http_db):
         await _member(session, admin_ctx, "outsider")
         wings = WingRepository(session, admin_ctx)
         wing = await wings.create(slug="calc-wing", name="Calc", status=WingStatus.active)
-        await wings.set_members(wing.id, [WingTarget("team", team.id)])
+        await wings.set_members(
+            wing.id,
+            [
+                WingTarget("team", team.id),
+                WingTarget("tool", calc.id),
+                WingTarget("tool", gated.id),
+            ],
+        )
         await wings.set_assignments(wing.id, ["end-1"])
         await session.commit()
 
@@ -399,6 +406,8 @@ async def test_dashboard_bridge_http(http_db):
         options = await client.get(f"/admin/wings/{wing.id}/dashboard-targets", headers=admin)
         kinds = {(row["type"], row["slug"]) for row in options.json()}
         assert ("team", "calc-team") in kinds and ("tool", "calc") in kinds
+        # Only the wing's own tools may be offered to its dashboards.
+        assert ("tool", "not-allowed") not in kinds
 
         created = await client.post(
             base,
@@ -469,3 +478,175 @@ async def test_dashboard_bridge_http(http_db):
 
         versions = await client.get(f"{base}/{board_id}/versions", headers=admin)
         assert [v["version"] for v in versions.json()] == [1]
+
+
+@pytest.mark.asyncio
+async def test_dashboard_tools_must_be_wing_members(session, tenant_a):
+    from app.db.wings import WingDashboardRepository
+
+    session.info["tenant_id"] = tenant_a.tenant_id
+    tool = await _calculator_tool(session, tenant_a, slug="loose-calc")
+    wings = WingRepository(session, tenant_a)
+    wing = await wings.create(slug="calc-ops", name="Calc ops")
+    repo = WingDashboardRepository(session, tenant_a)
+    targets = [{"type": "tool", "id": str(tool.id)}]
+    with pytest.raises(ValueError, match="not part of this wing"):
+        await repo.create(wing.id, name="B", html="<p/>", allowed_targets=targets)
+    await wings.set_members(wing.id, [WingTarget("tool", tool.id)])
+    board = await repo.create(wing.id, name="B", html="<p/>", allowed_targets=targets)
+    assert board.allowed_targets == targets
+    [member] = await wings.list_members(wing.id)
+    assert (member.target_type, member.slug, member.published) == ("tool", "loose-calc", True)
+
+
+def test_wing_api_service_account_scopes():
+    from app.auth.middleware import _service_account_scope
+
+    assert _service_account_scope("GET", "/v1/wings") == "wings:read"
+    assert _service_account_scope("GET", "/v1/wings/ops/tools/calc") == "wings:read"
+    assert _service_account_scope("POST", "/v1/wings/ops/teams/t/runs") == "wings:run"
+    assert _service_account_scope("POST", "/v1/wings/ops/workflows/w/runs") == "wings:run"
+    assert _service_account_scope("POST", "/v1/wings/ops/tools/calc/call") == "wings:tools"
+    assert _service_account_scope("DELETE", "/v1/wings/ops") is None
+
+
+@pytest.mark.asyncio
+async def test_service_accounts_reach_active_wings_only(session, tenant_a):
+    from fastapi import HTTPException
+
+    from app.api.wing_api import resolve_wing
+
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wings = WingRepository(session, tenant_a)
+    live = await wings.create(slug="live", name="Live", status=WingStatus.active)
+    await wings.create(slug="drafty", name="Drafty")
+    robot = TenantContext(
+        tenant_a.tenant_id,
+        "sa:robot",
+        Role.end_user,
+        tenant_a.auth_org_id,
+        scopes=("wings:run",),
+        principal_type="service_account",
+    )
+    assert (await resolve_wing(session, robot, "live")).id == live.id
+    assert (await resolve_wing(session, robot, str(live.id))).id == live.id
+    with pytest.raises(HTTPException) as missing:
+        await resolve_wing(session, robot, "drafty")
+    assert missing.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_wing_api_runs_teams_and_calls_tools(http_db, monkeypatch):
+    from unittest.mock import MagicMock
+
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        team, _ = await _published_team(session, admin_ctx, "desk-team")
+        outside, _ = await _published_team(session, admin_ctx, "outside-team")
+        calc = await _calculator_tool(session, admin_ctx, slug="calc")
+        stray = await _calculator_tool(session, admin_ctx, slug="stray")
+        await _member(session, admin_ctx, "end-1")
+        await _member(session, admin_ctx, "outsider")
+        wings = WingRepository(session, admin_ctx)
+        wing = await wings.create(slug="front-desk", name="Front desk", status=WingStatus.active)
+        await wings.set_members(wing.id, [WingTarget("team", team.id), WingTarget("tool", calc.id)])
+        await wings.set_assignments(wing.id, ["end-1"])
+        await session.commit()
+
+    built: dict[str, object] = {}
+    runtime = MagicMock()
+    runtime._saas_metadata = {"team_id": str(team.id)}
+    runtime._saas_session_state = None
+
+    class _TeamFactory:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        async def create(self, request):
+            built["version_id"] = request.version_id
+            built["session_id"] = request.session_id
+            return runtime
+
+    async def fake_sse(_runtime, message, **_kwargs):
+        yield b'data: {"event":"RunStarted","run_id":"run-1"}\n\n'
+        yield f'data: {{"event":"RunContent","content":"echo: {message}"}}\n\n'.encode()
+        yield b'data: {"event":"RunCompleted","run_id":"run-1"}\n\n'
+
+    async def fake_trace(**kwargs):
+        built["trace_metadata"] = kwargs["metadata"]
+        return uuid.uuid4()
+
+    monkeypatch.setattr("app.api.wing_api.TeamFactoryService", _TeamFactory)
+    monkeypatch.setattr("app.agent_runtime.agent_os._sse_from_agent", fake_sse)
+    monkeypatch.setattr("app.agent_runtime.agent_os._start_runtime_trace", fake_trace)
+
+    end_user = _headers(tenant_id, "end-1", Role.end_user)
+    outsider = _headers(tenant_id, "outsider", Role.end_user)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        listed = await client.get("/v1/wings", headers=end_user)
+        assert listed.status_code == 200, listed.text
+        [entry] = listed.json()
+        assert entry["slug"] == "front-desk"
+        assert [t["slug"] for t in entry["teams"]] == ["desk-team"]
+        assert [t["slug"] for t in entry["tools"]] == ["calc"]
+        assert (await client.get("/v1/wings", headers=outsider)).json() == []
+        assert (await client.get("/v1/wings/front-desk", headers=outsider)).status_code == 404
+
+        run = await client.post(
+            "/v1/wings/front-desk/teams/desk-team/runs",
+            json={"message": "hello"},
+            headers=end_user,
+        )
+        assert run.status_code == 200, run.text
+        body = run.json()
+        assert body["status"] == "completed"
+        assert body["content"] == "echo: hello"
+        assert body["run_id"] == "run-1"
+        assert body["session_id"] == built["session_id"]
+        assert built["trace_metadata"]["wing_slug"] == "front-desk"
+
+        streamed = await client.post(
+            f"/v1/wings/{wing.id}/teams/{team.id}/runs",
+            json={"message": "hi", "stream": True},
+            headers=end_user,
+        )
+        assert streamed.status_code == 200
+        assert streamed.headers["content-type"].startswith("text/event-stream")
+        assert '"event": "Session"' in streamed.text and "echo: hi" in streamed.text
+
+        # The wing decides what is reachable, even for published teams.
+        not_member = await client.post(
+            f"/v1/wings/front-desk/teams/{outside.id}/runs",
+            json={"message": "x"},
+            headers=end_user,
+        )
+        assert not_member.status_code == 404
+        blocked = await client.post(
+            "/v1/wings/front-desk/teams/desk-team/runs",
+            json={"message": "x"},
+            headers=outsider,
+        )
+        assert blocked.status_code == 404
+
+        described = await client.get("/v1/wings/front-desk/tools/calc", headers=end_user)
+        assert described.status_code == 200, described.text
+        [add] = described.json()["functions"]
+        assert add["name"] == "add"
+        assert set(add["parameters"]["properties"]) == {"a", "b"}
+
+        called = await client.post(
+            "/v1/wings/front-desk/tools/calc/call",
+            json={"function": "add", "arguments": {"a": 4, "b": 5}},
+            headers=end_user,
+        )
+        assert called.status_code == 200, called.text
+        assert "9" in str(called.json()["result"])
+        stray_call = await client.post(
+            f"/v1/wings/front-desk/tools/{stray.id}/call",
+            json={"function": "add", "arguments": {"a": 1, "b": 1}},
+            headers=end_user,
+        )
+        assert stray_call.status_code == 403

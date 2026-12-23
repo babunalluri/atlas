@@ -36,7 +36,7 @@ from app.agent_runtime.factory import (
     build_tenant_agent_from_request,
 )
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
-from app.agent_runtime.run_control import new_run_id
+from app.agent_runtime.run_control import cancel_component_run, iter_resume_sse, new_run_id
 from app.api import agents as agents_api
 from app.api import approvals as approvals_api
 from app.api import channels as channels_api
@@ -74,6 +74,7 @@ from app.api import workflows as workflows_api
 from app.api import workflow_access as workflow_access_api
 from app.api import customers as customers_api
 from app.api import dashboard as dashboard_api
+from app.api import wing_api
 from app.api import wings as wings_api
 from app.api import users as users_api
 from app.auth.dependencies import require_tenant
@@ -624,6 +625,7 @@ def create_app() -> FastAPI:
     base_app.include_router(wings_api.router)
     base_app.include_router(wings_api.departments_router)
     base_app.include_router(wings_api.access_router)
+    base_app.include_router(wing_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
     base_app.include_router(sessions_api.router)

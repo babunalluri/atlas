@@ -28,13 +28,14 @@ from app.tenancy.ids import new_id, validate_slug
 
 MAX_WING_MEMBERS = 50
 MAX_WING_KPIS = 20
+WING_MEMBER_TYPES = ("team", "workflow", "tool")
 
 
 @dataclass(frozen=True)
 class WingTarget:
-    """One team or workflow a wing runs, in display order."""
+    """One team, workflow or tool a wing exposes, in display order."""
 
-    target_type: str  # team | workflow
+    target_type: str  # team | workflow | tool
     config_id: uuid.UUID
 
 
@@ -284,11 +285,12 @@ class WingRepository(TenantRepository):
         )
         return copy
 
-    # ---- members (the wing's teams and workflows) ----------------------
+    # ---- members (the wing's teams, workflows and tools) ---------------
 
     async def list_members(self, wing_id: uuid.UUID) -> list[WingMemberView]:
+        """Members in order. For tools, `published` means the tool is active."""
         rows = await self.session.execute(
-            select(WingMember, TeamConfig, WorkflowConfig)
+            select(WingMember, TeamConfig, WorkflowConfig, ToolDefinition)
             .outerjoin(
                 TeamConfig,
                 (TeamConfig.id == WingMember.team_config_id)
@@ -299,6 +301,11 @@ class WingRepository(TenantRepository):
                 (WorkflowConfig.id == WingMember.workflow_config_id)
                 & (WorkflowConfig.tenant_id == WingMember.tenant_id),
             )
+            .outerjoin(
+                ToolDefinition,
+                (ToolDefinition.id == WingMember.tool_definition_id)
+                & (ToolDefinition.tenant_id == WingMember.tenant_id),
+            )
             .where(
                 WingMember.tenant_id == self.context.tenant_id,
                 WingMember.wing_id == wing_id,
@@ -306,7 +313,22 @@ class WingRepository(TenantRepository):
             .order_by(WingMember.position)
         )
         views: list[WingMemberView] = []
-        for member, team, workflow in rows.all():
+        for member, team, workflow, tool in rows.all():
+            if member.target_type == "tool":
+                if tool is None:
+                    continue
+                views.append(
+                    WingMemberView(
+                        target_type="tool",
+                        config_id=tool.id,
+                        slug=tool.slug,
+                        name=tool.name,
+                        description=tool.description,
+                        published=bool(tool.active),
+                        position=member.position,
+                    )
+                )
+                continue
             config = team if member.target_type == "team" else workflow
             if config is None:
                 continue
@@ -322,6 +344,15 @@ class WingRepository(TenantRepository):
                 )
             )
         return views
+
+    async def find_member(
+        self, wing_id: uuid.UUID, target_type: str, ref: str
+    ) -> WingMemberView | None:
+        """A member of this wing by type and id or slug."""
+        for member in await self.list_members(wing_id):
+            if member.target_type == target_type and ref in {str(member.config_id), member.slug}:
+                return member
+        return None
 
     async def member_counts(self, wing_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         if not wing_ids:
@@ -353,19 +384,23 @@ class WingRepository(TenantRepository):
         if await self.get(wing_id) is None:
             raise LookupError("Wing not found")
         if len(targets) > MAX_WING_MEMBERS:
-            raise ValueError(f"A wing can hold at most {MAX_WING_MEMBERS} teams and workflows")
+            raise ValueError(f"A wing can hold at most {MAX_WING_MEMBERS} members")
         seen: set[tuple[str, uuid.UUID]] = set()
         ordered: list[WingTarget] = []
         for target in targets:
-            if target.target_type not in {"team", "workflow"}:
-                raise ValueError("Wing members must be teams or workflows")
+            if target.target_type not in WING_MEMBER_TYPES:
+                raise ValueError("Wing members must be teams, workflows or tools")
             key = (target.target_type, target.config_id)
             if key in seen:
                 continue
             seen.add(key)
             ordered.append(target)
         for target in ordered:
-            model = TeamConfig if target.target_type == "team" else WorkflowConfig
+            model: Any = {
+                "team": TeamConfig,
+                "workflow": WorkflowConfig,
+                "tool": ToolDefinition,
+            }[target.target_type]
             found = await self.session.scalar(
                 select(model.id).where(
                     model.tenant_id == self.context.tenant_id,
@@ -388,6 +423,7 @@ class WingRepository(TenantRepository):
                 target_type=target.target_type,
                 team_config_id=target.config_id if target.target_type == "team" else None,
                 workflow_config_id=(target.config_id if target.target_type == "workflow" else None),
+                tool_definition_id=target.config_id if target.target_type == "tool" else None,
                 position=index,
             )
             for index, target in enumerate(ordered)
@@ -567,9 +603,9 @@ class WingDashboardRepository(TenantRepository):
     ) -> list[dict[str, str]]:
         """Check the bridge allowlist and return it normalized.
 
-        Teams and workflows must be members of this wing, so a dashboard can
-        never run something its users are not granted. Agents and tools must
-        exist in the tenant; tools must also be active.
+        Teams, workflows and tools must be members of this wing, so a
+        dashboard can never reach something its users are not granted; tools
+        must also be active. Agents must exist in the tenant.
         """
         if len(raw) > MAX_DASHBOARD_TARGETS:
             raise ValueError(f"A dashboard can reach at most {MAX_DASHBOARD_TARGETS} targets")
@@ -588,10 +624,9 @@ class WingDashboardRepository(TenantRepository):
             if (kind, target_id) in seen:
                 continue
             seen.add((kind, target_id))
-            if kind in {"team", "workflow"}:
-                if (kind, target_id) not in member_ids:
-                    raise ValueError(f"That {kind} is not part of this wing")
-            elif kind == "agent":
+            if kind in {"team", "workflow", "tool"} and (kind, target_id) not in member_ids:
+                raise ValueError(f"That {kind} is not part of this wing")
+            if kind == "agent":
                 found = await self.session.scalar(
                     select(AgentConfig.id).where(
                         AgentConfig.tenant_id == self.context.tenant_id,
@@ -600,7 +635,7 @@ class WingDashboardRepository(TenantRepository):
                 )
                 if found is None:
                     raise LookupError("Agent not found")
-            else:
+            elif kind == "tool":
                 tool = await self.session.scalar(
                     select(ToolDefinition).where(
                         ToolDefinition.tenant_id == self.context.tenant_id,

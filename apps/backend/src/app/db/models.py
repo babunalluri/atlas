@@ -381,8 +381,18 @@ class Wing(Base, TenantScoped, TimestampMixin):
     )
 
 
+WING_MEMBER_TARGET_CHECK = (
+    "(target_type = 'team' AND team_config_id IS NOT NULL "
+    "AND workflow_config_id IS NULL AND tool_definition_id IS NULL) OR "
+    "(target_type = 'workflow' AND workflow_config_id IS NOT NULL "
+    "AND team_config_id IS NULL AND tool_definition_id IS NULL) OR "
+    "(target_type = 'tool' AND tool_definition_id IS NOT NULL "
+    "AND team_config_id IS NULL AND workflow_config_id IS NULL)"
+)
+
+
 class WingMember(Base, TenantScoped, TimestampMixin):
-    """One team or workflow that a wing runs (Command calls these tasks)."""
+    """One team, workflow or tool that a wing exposes (Command calls these tasks)."""
 
     __tablename__ = "wing_members"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -390,6 +400,7 @@ class WingMember(Base, TenantScoped, TimestampMixin):
     target_type: Mapped[str] = mapped_column(String(16), nullable=False)
     team_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     workflow_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    tool_definition_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     __table_args__ = (
         ForeignKeyConstraint(
@@ -397,6 +408,12 @@ class WingMember(Base, TenantScoped, TimestampMixin):
             ["wings.tenant_id", "wings.id"],
             ondelete="CASCADE",
             name="fk_wing_member_tenant_wing",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "tool_definition_id"],
+            ["tool_definitions.tenant_id", "tool_definitions.id"],
+            ondelete="CASCADE",
+            name="fk_wing_member_tenant_tool",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "team_config_id"],
@@ -410,17 +427,13 @@ class WingMember(Base, TenantScoped, TimestampMixin):
             ondelete="CASCADE",
             name="fk_wing_member_tenant_workflow",
         ),
-        CheckConstraint(
-            "(target_type = 'team' AND team_config_id IS NOT NULL "
-            "AND workflow_config_id IS NULL) OR "
-            "(target_type = 'workflow' AND workflow_config_id IS NOT NULL "
-            "AND team_config_id IS NULL)",
-            name="ck_wing_member_target",
-        ),
+        CheckConstraint(WING_MEMBER_TARGET_CHECK, name="ck_wing_member_target"),
         UniqueConstraint("wing_id", "team_config_id", name="uq_wing_member_team"),
         UniqueConstraint("wing_id", "workflow_config_id", name="uq_wing_member_workflow"),
+        UniqueConstraint("wing_id", "tool_definition_id", name="uq_wing_member_tool"),
         Index("ix_wing_members_tenant_team", "tenant_id", "team_config_id"),
         Index("ix_wing_members_tenant_workflow", "tenant_id", "workflow_config_id"),
+        Index("ix_wing_members_tenant_tool", "tenant_id", "tool_definition_id"),
     )
 
 

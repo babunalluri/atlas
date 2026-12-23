@@ -1,6 +1,6 @@
 """Call one function of a tenant tool directly, outside an agent run.
 
-Used by the wing dashboard bridge. The tool is built through the same factory
+Used by the wing dashboard bridge and the wing API. The tool is built through the same factory
 path as agent runs (credentials, outbound allowlist, sandbox), so a direct call
 can do nothing an agent holding the tool could not. Functions that need human
 approval are refused: those must run through a team or agent so the approval
@@ -77,19 +77,13 @@ def collect_functions(built: Any, *, approval_required: bool) -> dict[str, Calla
     return found
 
 
-async def call_tool_function(
-    session: AsyncSession,
-    context: TenantContext,
-    tool: ToolDefinition,
-    function: str,
-    arguments: dict[str, Any],
-) -> Any:
+async def _build_functions(
+    session: AsyncSession, context: TenantContext, tool: ToolDefinition
+) -> dict[str, CallableFunction]:
     from app.agent_runtime.factory import AgentFactoryService
 
     if not tool.active:
         raise DirectCallError("Tool is inactive", status_code=409)
-    if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
-        raise DirectCallError("Tool arguments are too large")
     binding = SimpleNamespace(
         tool_definition_id=tool.id, tool_key=None, config={}, credential_id=None
     )
@@ -97,7 +91,44 @@ async def call_tool_function(
         built = await AgentFactoryService(session, context)._build_tool(binding)
     except Exception as exc:  # provider/config problems surface as one message
         raise DirectCallError(f"Tool could not be prepared: {exc}", status_code=422) from exc
-    functions = collect_functions(built, approval_required=tool.approval_required)
+    return collect_functions(built, approval_required=tool.approval_required)
+
+
+async def describe_tool_functions(
+    session: AsyncSession, context: TenantContext, tool: ToolDefinition
+) -> list[dict[str, Any]]:
+    """Name, description, JSON-schema parameters and approval flag per function."""
+    from agno.tools.function import Function
+
+    described: list[dict[str, Any]] = []
+    for name, fn in sorted((await _build_functions(session, context, tool)).items()):
+        try:
+            parsed = Function.from_callable(fn.entrypoint)
+            parameters = parsed.parameters
+            description = fn.description or str(parsed.description or "")
+        except Exception:  # odd signatures still get listed, just without a schema
+            parameters, description = {"type": "object", "properties": {}}, fn.description
+        described.append(
+            {
+                "name": name,
+                "description": description.strip(),
+                "parameters": parameters,
+                "requires_approval": fn.requires_approval,
+            }
+        )
+    return described
+
+
+async def call_tool_function(
+    session: AsyncSession,
+    context: TenantContext,
+    tool: ToolDefinition,
+    function: str,
+    arguments: dict[str, Any],
+) -> Any:
+    if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
+        raise DirectCallError("Tool arguments are too large")
+    functions = await _build_functions(session, context, tool)
     target = functions.get(function)
     if target is None:
         names = ", ".join(sorted(functions)) or "none"

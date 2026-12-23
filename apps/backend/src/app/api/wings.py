@@ -87,7 +87,7 @@ class WingUpdateIn(BaseModel):
 
 
 class WingMemberIn(BaseModel):
-    target_type: Literal["team", "workflow"]
+    target_type: Literal["team", "workflow", "tool"]
     config_id: uuid.UUID
 
 
@@ -642,15 +642,6 @@ async def list_dashboard_target_options(
         )
         for row in agents.all()
     )
-    tools = await session.scalars(
-        select(ToolDefinition)
-        .where(ToolDefinition.tenant_id == context.tenant_id, ToolDefinition.active.is_(True))
-        .order_by(ToolDefinition.name)
-    )
-    options.extend(
-        DashboardTargetOut(type="tool", id=row.id, slug=row.slug, name=row.name)
-        for row in tools.all()
-    )
     return options
 
 
@@ -839,26 +830,57 @@ async def call_dashboard_tool(
     allowed = {target["id"] for target in row.allowed_targets or [] if target.get("type") == "tool"}
     if str(tool_id) not in allowed:
         raise HTTPException(status_code=403, detail="This dashboard may not call that tool")
-    tool = await session.get(ToolDefinition, tool_id)
+    result = await call_wing_tool(
+        session,
+        context,
+        wing_id,
+        str(tool_id),
+        body,
+        action="wing.dashboard.tool_call",
+        details={"dashboard_id": str(dashboard_id)},
+    )
+    return {"ok": True, "result": result}
+
+
+async def call_wing_tool(
+    session: AsyncSession,
+    context: TenantContext,
+    wing_id: uuid.UUID,
+    tool_ref: str,
+    body: ToolCallIn,
+    *,
+    action: str,
+    details: dict[str, Any] | None = None,
+) -> Any:
+    """Call a function of a tool the wing exposes, and audit the call.
+
+    The tool must still be an active member of the wing at call time, so
+    removing it from the wing cuts off dashboards and API clients at once.
+    """
+    repo = WingRepository(session, context)
+    member = await repo.find_member(wing_id, "tool", tool_ref)
+    if member is None or not member.published:
+        raise HTTPException(status_code=403, detail="This wing does not expose that tool")
+    tool = await session.get(ToolDefinition, member.config_id)
     if tool is None or tool.tenant_id != context.tenant_id:
         raise HTTPException(status_code=404, detail="Tool not found")
     try:
         result = await call_tool_function(session, context, tool, body.function, body.arguments)
-        ok, error = True, None
+        error: DirectCallError | None = None
     except DirectCallError as exc:
-        result, ok, error = None, False, exc
+        result, error = None, exc
     await repo.audit(
-        action="wing.dashboard.tool_call",
+        action=action,
         resource_type="tool_definition",
-        resource_id=str(tool_id),
+        resource_id=str(tool.id),
         details={
             "wing_id": str(wing_id),
-            "dashboard_id": str(dashboard_id),
             "function": body.function,
-            "ok": ok,
+            "ok": error is None,
+            **(details or {}),
         },
     )
     if error is not None:
         await session.commit()  # keep the audit row even though the call failed
         raise HTTPException(status_code=error.status_code, detail=str(error))
-    return {"ok": True, "result": result}
+    return result

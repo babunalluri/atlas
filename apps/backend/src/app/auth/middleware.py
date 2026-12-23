@@ -13,6 +13,12 @@ def _service_account_scope(method: str, path: str) -> str | None:
     # Agents are not top-level external targets — only teams and workflows.
     if path.startswith("/v1/agents/") and path.endswith("/runs"):
         return None
+    if path == "/v1/wings" or path.startswith("/v1/wings/"):
+        if method == "POST" and path.endswith("/runs"):
+            return "wings:run"
+        if method == "POST" and path.endswith("/call"):
+            return "wings:tools"
+        return "wings:read" if method == "GET" else None
     if path.startswith("/v1/teams/") and path.endswith("/runs"):
         return "teams:run"
     if path.startswith("/v1/workflows/") and path.endswith("/runs"):
