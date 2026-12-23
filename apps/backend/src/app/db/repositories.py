@@ -759,6 +759,7 @@ class TeamRepository(TenantRepository):
                 temperature=version.temperature,
                 member_config_ids=member_ids,
                 tools=tools,
+                settings=version.settings,
             )
             await self.audit(
                 action="team.restore_draft",
@@ -803,9 +804,13 @@ class TeamRepository(TenantRepository):
         temperature: float,
         member_config_ids: list[uuid.UUID],
         tools: list[dict[str, Any]] | None = None,
+        settings: dict[str, Any] | None = None,
     ) -> TeamVersion:
-        if mode not in {"route", "coordinate"}:
-            raise ValueError("Team mode must be route or coordinate")
+        from app.teams.settings import TEAM_MODES, stored_settings
+
+        if mode not in TEAM_MODES:
+            raise ValueError("Team mode must be route, coordinate or lite")
+        stored = stored_settings(settings) if settings is not None else None
         if len(set(member_config_ids)) != len(member_config_ids):
             raise ValueError("A team cannot contain the same agent more than once")
         config = await self.get_config(config_id)
@@ -849,6 +854,7 @@ class TeamRepository(TenantRepository):
                 mode=mode,
                 model_id=model_id,
                 temperature=temperature,
+                settings=stored,
                 created_by=self.context.user_id,
             )
             try:

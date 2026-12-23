@@ -4,6 +4,7 @@ import {
   MOCK_APPROVALS,
   MOCK_INGESTION,
 } from "./mocks";
+import { DEFAULT_TEAM_SETTINGS } from "./types";
 import type {
   AgentConfig,
   AgentDraftInput,
@@ -23,6 +24,8 @@ import type {
   PublicWorkflowSurface,
   TeamConfig,
   TeamDraftInput,
+  TeamMode,
+  TeamSettings,
   TeamSummary,
   TeamVersionDetail,
   TeamVersionSummary,
@@ -128,7 +131,71 @@ interface BackendTeamVersion {
   model_id: string;
   temperature: number;
   members: BackendTeamMember[];
+  settings?: BackendTeamSettings | null;
   created_at: string;
+}
+
+export interface BackendTeamSettings {
+  expected_output?: string;
+  success_criteria?: string;
+  planning?: boolean;
+  requires_approval?: boolean;
+  time_context?: boolean;
+  timezone?: string;
+  tool_call_limit?: number | null;
+  debug?: boolean;
+  hidden?: boolean;
+  include_tool_results?: boolean;
+  suggestive_actions?: Array<{
+    label: string;
+    description?: string;
+    prompt: string;
+    active?: boolean;
+  }>;
+}
+
+export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
+  const d = DEFAULT_TEAM_SETTINGS;
+  if (!raw) return { ...d, suggestiveActions: [] };
+  return {
+    expectedOutput: raw.expected_output ?? d.expectedOutput,
+    successCriteria: raw.success_criteria ?? d.successCriteria,
+    planning: raw.planning ?? d.planning,
+    requiresApproval: raw.requires_approval ?? d.requiresApproval,
+    timeContext: raw.time_context ?? d.timeContext,
+    timezone: raw.timezone ?? d.timezone,
+    toolCallLimit: raw.tool_call_limit ?? null,
+    debug: raw.debug ?? d.debug,
+    hidden: raw.hidden ?? d.hidden,
+    includeToolResults: raw.include_tool_results ?? d.includeToolResults,
+    suggestiveActions: (raw.suggestive_actions ?? []).map((action) => ({
+      label: action.label,
+      description: action.description ?? "",
+      prompt: action.prompt,
+      active: action.active ?? true,
+    })),
+  };
+}
+
+export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings {
+  return {
+    expected_output: settings.expectedOutput,
+    success_criteria: settings.successCriteria,
+    planning: settings.planning,
+    requires_approval: settings.planning && settings.requiresApproval,
+    time_context: settings.timeContext,
+    timezone: settings.timezone || "UTC",
+    tool_call_limit: settings.toolCallLimit,
+    debug: settings.debug,
+    hidden: settings.hidden,
+    include_tool_results: settings.includeToolResults,
+    suggestive_actions: settings.suggestiveActions.map((action) => ({
+      label: action.label.trim(),
+      description: action.description.trim(),
+      prompt: action.prompt,
+      active: action.active,
+    })),
+  };
 }
 
 interface BackendTeam {
@@ -208,7 +275,7 @@ function frontendModel(modelId: string): AgentConfig["model"] {
   ) as AgentConfig["model"];
 }
 
-function backendModel(modelId: AgentDraftInput["model"]): string {
+export function backendModel(modelId: AgentDraftInput["model"]): string {
   return toBackendModelId(modelId);
 }
 
@@ -327,6 +394,7 @@ function mapTeam(raw: BackendTeam): TeamConfig {
       editable?.model_id ?? "openai:gpt-4.1-mini",
     ),
     temperature: editable?.temperature ?? 0.2,
+    settings: mapTeamSettings(editable?.settings),
     status: raw.published ? "published" : "draft",
     tools,
     members: (editable?.members ?? []).map((member) => ({
@@ -466,8 +534,11 @@ export async function listTeamCatalog(
       id: string;
       slug: string;
       name: string;
+      description?: string | null;
       status: "draft" | "published" | "archived";
-      mode: "route" | "coordinate";
+      mode: TeamMode;
+      hidden?: boolean;
+      tool_count?: number;
       member_count: number;
       published_version: number | null;
       updated_at: string;
@@ -481,8 +552,11 @@ export async function listTeamCatalog(
       id: item.id,
       name: item.name,
       slug: item.slug,
+      description: item.description ?? "",
       status: item.status,
       mode: item.mode,
+      hidden: item.hidden ?? false,
+      toolCount: item.tool_count ?? 0,
       memberCount: item.member_count,
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
@@ -798,6 +872,41 @@ export async function createTeam(
   );
 }
 
+/** Create a team with its first draft filled in (AI generator). */
+export async function createTeamWithDraft(
+  accessToken: string,
+  input: {
+    name: string;
+    slug: string;
+    description: string;
+    instructions: string;
+    mode: TeamMode;
+    memberConfigIds: string[];
+    toolDefinitionIds: string[];
+    settings: TeamSettings;
+  },
+): Promise<TeamConfig> {
+  return mapTeam(
+    await apiFetch<BackendTeam>("/admin/teams", {
+      accessToken,
+      method: "POST",
+      body: {
+        name: input.name,
+        slug: input.slug,
+        description: input.description,
+        instructions: input.instructions,
+        mode: input.mode,
+        member_config_ids: input.memberConfigIds,
+        tools: input.toolDefinitionIds.map((id) => ({
+          tool_definition_id: id,
+          config: {},
+        })),
+        settings: backendTeamSettings(input.settings),
+      },
+    }),
+  );
+}
+
 export async function cloneTeam(
   accessToken: string,
   teamId: string,
@@ -828,6 +937,7 @@ export async function saveTeamDraft(
         model_id: backendModel(draft.model),
         temperature: draft.temperature,
         member_config_ids: draft.memberConfigIds,
+        settings: backendTeamSettings(draft.settings),
         tools: draft.tools
           .filter((tool) => tool.enabled)
           .map((tool) => {
@@ -902,6 +1012,7 @@ export async function getTeamVersion(
     mode: raw.mode,
     model: frontendModel(raw.model_id),
     temperature: raw.temperature,
+    settings: mapTeamSettings(raw.settings),
     members: (raw.members ?? []).map((member) => ({
       agentConfigId: member.agent_config_id,
       agentVersionId: member.agent_version_id,

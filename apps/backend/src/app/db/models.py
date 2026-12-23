@@ -178,6 +178,9 @@ class TeamVersion(Base, TenantScoped, TimestampMixin):
     mode: Mapped[str] = mapped_column(String(32), default="coordinate", nullable=False)
     model_id: Mapped[str] = mapped_column(String(255), nullable=False)
     temperature: Mapped[float] = mapped_column(Float, default=0.2, nullable=False)
+    # Task settings (expected output, planning, time context, suggestive
+    # actions, ...); see app.teams.settings.TeamSettings. None means defaults.
+    settings: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     __table_args__ = (
         ForeignKeyConstraint(
@@ -190,6 +193,23 @@ class TeamVersion(Base, TenantScoped, TimestampMixin):
         UniqueConstraint(
             "tenant_id", "team_config_id", "id", name="uq_team_version_tenant_config_id"
         ),
+    )
+
+
+class TeamTemplate(Base, TenantScoped, TimestampMixin):
+    """A reusable starting point for new teams, saved from an existing team."""
+
+    __tablename__ = "team_templates"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    category: Mapped[str | None] = mapped_column(String(100))
+    # instructions, mode, model_id, temperature, settings, member_config_ids, tools
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_team_template_tenant_id"),
+        Index("ix_team_templates_tenant_name", "tenant_id", "name"),
     )
 
 

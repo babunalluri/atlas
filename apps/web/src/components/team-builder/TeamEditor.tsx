@@ -6,16 +6,32 @@ import { BackLink } from "@/components/ui/BackLink";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EditorActions } from "@/components/ui/EditorActions";
-import { Input, Label, Select, Textarea } from "@/components/ui/Field";
+import { Input, Label, Select } from "@/components/ui/Field";
 import { ModelSelect } from "@/components/ui/ModelSelect";
-import { ArrowDownIcon, ArrowUpIcon, MinusIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BookIcon,
+  CloneIcon,
+  MinusIcon,
+  PublishIcon,
+  SaveIcon,
+  TrashIcon,
+} from "@/components/ui/icons";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import {
+  AdvancedSettings,
+  AssistedTextField,
+  SuggestiveActionsSection,
+} from "@/components/team-builder/TeamTaskSettings";
+import {
+  backendModel,
   deleteTeam,
   publishTeam,
   saveTeamDraft,
   type CredentialSummary,
 } from "@/lib/api/admin";
+import { convertTeamToAgent, saveTeamAsTemplate } from "@/lib/api/team-tasks";
 import {
   type AgentSummary,
   type TeamConfig,
@@ -39,8 +55,15 @@ function applyTeamToForm(team: TeamConfig): TeamDraftInput {
     temperature: team.temperature,
     memberConfigIds: team.members.map((member) => member.agentConfigId),
     tools: team.tools,
+    settings: team.settings,
   };
 }
+
+const MODE_HINTS: Record<TeamMode, string> = {
+  coordinate: "The leader plans, hands work to member agents and combines their answers.",
+  route: "The leader picks one member agent to answer each request.",
+  lite: "One direct model call with the team's tools. Fastest; members are not used.",
+};
 
 export function TeamEditor({
   initial,
@@ -60,7 +83,9 @@ export function TeamEditor({
   const [status, setStatus] = useState(initial.status);
   const [draftVersion, setDraftVersion] = useState(initial.draftVersion);
   const [publishedVersion, setPublishedVersion] = useState(initial.publishedVersion);
-  const [busy, setBusy] = useState<"save" | "publish" | "delete" | null>(null);
+  const [busy, setBusy] = useState<
+    "save" | "publish" | "delete" | "template" | "convert" | null
+  >(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   const agentMap = useMemo(
@@ -158,6 +183,45 @@ export function TeamEditor({
     }
   }
 
+  async function saveAsTemplate() {
+    const name = window.prompt("Template name", form.name);
+    if (name === null) return;
+    setBusy("template");
+    setBanner(null);
+    try {
+      // Templates copy the saved draft, so save what is on screen first.
+      const saved = await save();
+      if (!saved) return;
+      const template = await saveTeamAsTemplate(await getAccessToken(), initial.id, { name });
+      setBanner(`Saved as template “${template.name}”`);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Could not save the template");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function convertToAgent() {
+    if (
+      !window.confirm(
+        "Create a new agent with this team's instructions, model and tools? The team stays as it is.",
+      )
+    ) {
+      return;
+    }
+    setBusy("convert");
+    setBanner(null);
+    try {
+      const saved = await save();
+      if (!saved) return;
+      const agent = await convertTeamToAgent(await getAccessToken(), initial.id);
+      router.push(`/admin/agents/${agent.agentId}`);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : "Could not create the agent");
+      setBusy(null);
+    }
+  }
+
   async function remove() {
     if (
       !window.confirm(
@@ -198,6 +262,26 @@ export function TeamEditor({
           </div>
         </div>
         <EditorActions>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<BookIcon />}
+            onClick={() => void saveAsTemplate()}
+            disabled={busy !== null}
+            title="Save this team as a reusable template"
+          >
+            {busy === "template" ? "Saving…" : "Save as template"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<CloneIcon />}
+            onClick={() => void convertToAgent()}
+            disabled={busy !== null}
+            title="Create a new agent from this team's instructions and tools"
+          >
+            {busy === "convert" ? "Converting…" : "Convert to agent"}
+          </Button>
           <Button
             variant="danger"
             size="sm"
@@ -262,10 +346,12 @@ export function TeamEditor({
               value={form.mode}
               onChange={(event) => update("mode", event.target.value as TeamMode)}
             >
-              <option value="route">Route</option>
               <option value="coordinate">Coordinate</option>
+              <option value="route">Route</option>
+              <option value="lite">Lite (direct, low latency)</option>
             </Select>
           </div>
+          <p className="-mt-1 text-xs text-slate-muted md:col-span-3">{MODE_HINTS[form.mode]}</p>
           <div className="md:col-span-3">
             <Label htmlFor="team-description">Description</Label>
             <Input
@@ -278,7 +364,7 @@ export function TeamEditor({
           <div className="md:col-span-2">
             <ModelSelect
               id="team-model"
-              label="Leader model"
+              label={form.mode === "lite" ? "Model" : "Leader model"}
               value={form.model}
               onChange={(model) => update("model", model)}
               credentials={credentials}
@@ -301,27 +387,79 @@ export function TeamEditor({
               className="mt-2 w-full accent-teal"
             />
           </div>
-          <div className="md:col-span-3">
-            <Label htmlFor="team-instructions">Instructions</Label>
-            <Textarea
-              id="team-instructions"
-              value={form.instructions}
-              onChange={(event) => update("instructions", event.target.value)}
-              rows={4}
-              className="min-h-0 font-mono text-[13px]"
-            />
-          </div>
         </div>
       </section>
+
+      <section className="space-y-3 rounded-xl border border-line bg-raised/40 p-4">
+        <h2 className="text-sm font-semibold">Instructions &amp; criteria</h2>
+        <AssistedTextField
+          id="team-instructions"
+          label="Instructions"
+          value={form.instructions}
+          onChange={(value) => update("instructions", value)}
+          kind="instructions"
+          modelId={backendModel(form.model)}
+          rows={6}
+        />
+        <div className="grid gap-3 md:grid-cols-2">
+          <AssistedTextField
+            id="team-expected-output"
+            label="Expected output"
+            hint="What a good answer looks like"
+            value={form.settings.expectedOutput}
+            onChange={(value) => update("settings", { ...form.settings, expectedOutput: value })}
+            kind="expected_output"
+            modelId={backendModel(form.model)}
+            rows={3}
+          />
+          <AssistedTextField
+            id="team-success-criteria"
+            label="Success criteria"
+            hint="How to tell the answer is right"
+            value={form.settings.successCriteria}
+            onChange={(value) => update("settings", { ...form.settings, successCriteria: value })}
+            kind="success_criteria"
+            modelId={backendModel(form.model)}
+            rows={3}
+          />
+        </div>
+      </section>
+
+      <AdvancedSettings
+        settings={form.settings}
+        mode={form.mode}
+        onChange={(settings) => update("settings", settings)}
+      />
 
       <ToolAttachmentSection
         tools={form.tools}
         onChange={(tools) => update("tools", tools)}
         toolDefinitions={toolDefinitions}
         credentialNames={credentialNames}
-        description="Attached to the team leader (in addition to tools on member agents)."
+        description={
+          form.mode === "lite"
+            ? "Called directly by the model."
+            : "Attached to the team leader (in addition to tools on member agents)."
+        }
       />
 
+      <SuggestiveActionsSection
+        actions={form.settings.suggestiveActions}
+        onChange={(suggestiveActions) =>
+          update("settings", { ...form.settings, suggestiveActions })
+        }
+      />
+
+      {form.mode === "lite" ? (
+        <p className="rounded-xl border border-dashed border-line px-4 py-3 text-sm text-slate-muted">
+          Lite teams don&apos;t use member agents.
+          {form.memberConfigIds.length > 0
+            ? form.memberConfigIds.length === 1
+              ? " The saved member comes back if you switch to Coordinate or Route."
+              : ` The ${form.memberConfigIds.length} saved members come back if you switch to Coordinate or Route.`
+            : ""}
+        </p>
+      ) : (
       <section className="rounded-xl border border-line bg-raised/40 p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Members</h2>
@@ -416,6 +554,7 @@ export function TeamEditor({
           )}
         </div>
       </section>
+      )}
     </div>
   );
 }

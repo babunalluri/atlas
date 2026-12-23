@@ -424,8 +424,13 @@ async def list_available_wings(
         else await repo.list_active_for_user(context.user_id)
     )
     payload: list[dict[str, object]] = []
+    hidden_teams = await _hidden_team_ids(session, context)
     for wing in wings:
-        members = [m for m in await repo.list_members(wing.id) if m.published]
+        members = [
+            m
+            for m in await repo.list_members(wing.id)
+            if m.published and not (m.target_type == "team" and m.config_id in hidden_teams)
+        ]
         payload.append(
             {
                 "id": str(wing.id),
@@ -446,6 +451,25 @@ async def list_available_wings(
             }
         )
     return payload
+
+
+async def _hidden_team_ids(session: AsyncSession, context: TenantContext) -> set[uuid.UUID]:
+    """Published teams marked hidden: runnable, but kept out of people's lists."""
+    from sqlalchemy import select
+
+    from app.db.models import TeamConfig, TeamVersion
+    from app.teams.settings import parse_settings
+
+    rows = await session.execute(
+        select(TeamConfig.id, TeamVersion.settings)
+        .join(
+            TeamVersion,
+            (TeamVersion.id == TeamConfig.published_version_id)
+            & (TeamVersion.tenant_id == TeamConfig.tenant_id),
+        )
+        .where(TeamConfig.tenant_id == context.tenant_id)
+    )
+    return {team_id for team_id, raw in rows.all() if parse_settings(raw).hidden}
 
 
 # ---- custom dashboards ------------------------------------------------------

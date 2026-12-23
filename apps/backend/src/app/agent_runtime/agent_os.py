@@ -65,6 +65,7 @@ from app.api import workspace as workspace_api
 from app.api import schedules as schedules_api
 from app.api import service_accounts as service_accounts_api
 from app.api import sessions as sessions_api
+from app.api import team_tasks as team_tasks_api
 from app.api import teams as teams_api
 from app.api import team_access as team_access_api
 from app.api import tools as tools_api
@@ -613,6 +614,9 @@ def create_app() -> FastAPI:
     base_app.include_router(evals_api.router)
     base_app.include_router(learnings_api.router)
     base_app.include_router(teams_api.router)
+    base_app.include_router(team_tasks_api.router)
+    base_app.include_router(team_tasks_api.templates_router)
+    base_app.include_router(team_tasks_api.assist_router)
     base_app.include_router(tools_api.router)
     base_app.include_router(sandbox_internal_api.router)
     base_app.include_router(public_api.router)

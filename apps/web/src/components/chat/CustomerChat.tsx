@@ -745,11 +745,15 @@ export function CustomerChat({
               dark={dark}
               markdown={!embedded}
               targetName={activeTargetName}
-              starters={[
-                "What can you help me with?",
-                "Walk me through the next steps.",
-                "Summarize what this workflow is for.",
-              ]}
+              starters={
+                "team" in surface && surface.team.suggestedActions?.length
+                  ? surface.team.suggestedActions
+                  : [
+                      "What can you help me with?",
+                      "Walk me through the next steps.",
+                      "Summarize what this workflow is for.",
+                    ]
+              }
               onStarter={(text) => {
                 void send(text);
               }}

@@ -22,6 +22,7 @@ from app.auth.dependencies import require_roles
 from app.db.models import Role, TeamConfig, TeamVersion
 from app.db.repositories import AgentRepository, TeamRepository
 from app.db.session import tenant_session
+from app.teams.settings import parse_settings
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/teams", tags=["admin-teams"])
@@ -56,6 +57,7 @@ async def _version_out(
         model_id=version.model_id,
         temperature=version.temperature,
         members=members,
+        settings=parse_settings(version.settings),
         created_at=version.created_at,
     )
 
@@ -117,13 +119,17 @@ async def list_team_catalog(
         )
         editable = draft or published
         member_count = len(await repo.members(editable.id)) if editable else 0
+        tool_count = len(await repo.bindings(editable.id)) if editable else 0
         items.append(
             TeamCatalogItemOut(
                 id=config.id,
                 slug=config.slug,
                 name=config.name,
+                description=config.description,
                 status="published" if published else "draft",
                 mode=editable.mode if editable else "coordinate",
+                hidden=parse_settings(editable.settings).hidden if editable else False,
+                tool_count=tool_count,
                 member_count=member_count,
                 published_version=published.version if published else None,
                 updated_at=config.updated_at,
@@ -167,6 +173,7 @@ async def create_team(
             temperature=body.temperature,
             member_config_ids=body.member_config_ids,
             tools=[tool.model_dump() for tool in body.tools],
+            settings=body.settings.model_dump(mode="json") if body.settings else None,
         )
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -242,6 +249,7 @@ async def clone_team(
             temperature=editable.temperature,
             member_config_ids=[member.agent_config_id for member in members],
             tools=tools,
+            settings=editable.settings,
         )
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -274,6 +282,7 @@ async def update_team(
         body.temperature,
         body.member_config_ids,
         body.tools,
+        body.settings,
     )
     if any(value is not None for value in version_fields):
         editable = await repo.get_latest_draft(team_id)
@@ -318,6 +327,9 @@ async def update_team(
                 tools=[tool.model_dump() for tool in body.tools]
                 if body.tools is not None
                 else existing_tools,
+                settings=body.settings.model_dump(mode="json")
+                if body.settings is not None
+                else (editable.settings if editable else None),
             )
         except (LookupError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

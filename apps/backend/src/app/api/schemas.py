@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
+from app.teams.settings import TeamMode, TeamSettings
 from app.tools.custom import CUSTOM_TOOL_SPECS
 from app.tools.providers import (
     MUTATING_METHODS,
@@ -52,8 +53,11 @@ class TeamCatalogItemOut(BaseModel):
     id: uuid.UUID
     slug: str
     name: str
+    description: str | None = None
     status: str
     mode: str
+    hidden: bool = False
+    tool_count: int = 0
     member_count: int = 0
     published_version: int | None = None
     updated_at: datetime
@@ -416,11 +420,12 @@ class TeamCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
     instructions: str = "Coordinate the team specialists and return one clear answer."
-    mode: Literal["route", "coordinate"] = "coordinate"
+    mode: TeamMode = "coordinate"
     model_id: str = "openai:gpt-4.1-mini"
     temperature: float = Field(default=0.2, ge=0, le=2)
     member_config_ids: list[uuid.UUID] = Field(default_factory=list)
     tools: list[ToolBindingIn] = Field(default_factory=list)
+    settings: TeamSettings | None = None
 
 
 class TeamUpdateIn(BaseModel):
@@ -430,11 +435,12 @@ class TeamUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     instructions: str | None = None
-    mode: Literal["route", "coordinate"] | None = None
+    mode: TeamMode | None = None
     model_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     member_config_ids: list[uuid.UUID] | None = None
     tools: list[ToolBindingIn] | None = None
+    settings: TeamSettings | None = None
 
 
 class TeamMemberOut(BaseModel):
@@ -456,6 +462,7 @@ class TeamVersionOut(BaseModel):
     model_id: str
     temperature: float
     members: list[TeamMemberOut] = Field(default_factory=list)
+    settings: TeamSettings = Field(default_factory=TeamSettings)
     created_at: datetime
 
 

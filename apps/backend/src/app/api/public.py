@@ -13,6 +13,7 @@ from app.db.repositories import (
     WorkflowRepository,
 )
 from app.db.session import SessionFactory, tenant_session
+from app.teams.settings import parse_settings
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/public", tags=["public"])
@@ -61,6 +62,10 @@ async def get_team_chat_surface(tenant_slug: str, team_slug: str) -> dict[str, o
         config = await TeamRepository(session, context).get_config_by_slug(team_slug)
         if config is None or config.published_version_id is None:
             raise HTTPException(status_code=404, detail="Published team not found")
+        published = await TeamRepository(session, context).get_version(
+            config.published_version_id
+        )
+        settings = parse_settings(published.settings if published else None)
         branding = tenant.branding or {}
         return {
             "tenant": {
@@ -80,6 +85,15 @@ async def get_team_chat_surface(tenant_slug: str, team_slug: str) -> dict[str, o
                     "teamWelcomeMessage",
                     f"Hi, we're {config.name}. How can our specialists help?",
                 ),
+                "suggestedActions": [
+                    {
+                        "label": action.label,
+                        "description": action.description,
+                        "prompt": action.prompt,
+                    }
+                    for action in settings.suggestive_actions
+                    if action.active
+                ],
             },
         }
     finally:

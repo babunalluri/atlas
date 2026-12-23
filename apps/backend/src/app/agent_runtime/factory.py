@@ -31,10 +31,16 @@ from app.db.repositories import (
     ToolDefinitionVersionRepository,
     WorkflowRepository,
 )
-from app.knowledge.embeddings import EmbeddingService
 from app.knowledge import build_tenant_knowledge_store
+from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
 from app.observability.tracing import trace_metadata
+from app.teams.settings import (
+    parse_settings,
+    plan_tool,
+    planning_instructions,
+    runtime_kwargs,
+)
 from app.tenancy.context import TenantContext, current_tenant
 from app.tools.providers import (
     PROVIDERS,
@@ -653,8 +659,11 @@ class TeamFactoryService:
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Team version not found for tenant")
+        settings = parse_settings(version.settings)
+        lite = version.mode == "lite"
         # Empty members is valid: Agno Team can run leader-only with tools.
-        member_rows = await self.repo.members(version.id)
+        # Lite teams skip members entirely: one direct model call with tools.
+        member_rows = [] if lite else await self.repo.members(version.id)
         members = [
             await self.agent_factory.create(
                 RuntimeRequest(
@@ -691,11 +700,43 @@ class TeamFactoryService:
             "team_mode": version.mode,
             "skipped_tools": skipped_mcp,
         }
+        plan = plan_tool(settings)
+        if plan is not None:
+            tools = [*tools, plan]
+        instructions = planning_instructions(
+            _with_skipped_mcp_note(version.instructions, skipped_mcp), settings
+        )
+        name = f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}"
+        if lite:
+            if Agent is None:
+                raise RuntimeError("Agno Agent runtime is unavailable")
+            agent_values = {
+                "id": str(version.team_config_id),
+                "name": name,
+                "model": model,
+                "instructions": instructions,
+                "tools": tools,
+                "db": get_agno_db(),
+                "metadata": metadata,
+                "markdown": True,
+                "add_history_to_context": True,
+                "max_tool_calls_from_history": None if settings.include_tool_results else 0,
+                "cache_session": True,
+                "store_events": True,
+                "stream_events": True,
+                **runtime_kwargs(settings),
+            }
+            agent = Agent(**_supported_kwargs(Agent, agent_values))
+            if hasattr(agent, "initialize_agent"):
+                agent.initialize_agent()
+            agent._saas_metadata = metadata
+            await self.agent_factory._attach_session_state(agent)
+            return agent
         values = {
             "id": str(version.team_config_id),
-            "name": f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}",
+            "name": name,
             "members": members,
-            "instructions": _with_skipped_mcp_note(version.instructions, skipped_mcp),
+            "instructions": instructions,
             "mode": version.mode,
             "model": model,
             "tools": tools,
@@ -705,7 +746,7 @@ class TeamFactoryService:
             "cache_session": True,
             "store_events": True,
             "stream_events": True,
-            "debug_mode": False,
+            **runtime_kwargs(settings),
         }
         team = Team(**_supported_kwargs(Team, values))
         if hasattr(team, "initialize_team"):

@@ -86,6 +86,7 @@ class _TeamSnap:
     temperature: float
     member_config_ids: list[uuid.UUID]
     tools: list[dict[str, Any]]
+    settings: dict[str, Any] | None = None
 
 
 @dataclass
@@ -343,6 +344,7 @@ async def _collect_team(
         temperature=editable.temperature,
         member_config_ids=member_ids,
         tools=tools,
+        settings=editable.settings,
     )
 
 
@@ -574,6 +576,7 @@ async def materialize_import_bundle(
             temperature=snap.temperature,
             member_config_ids=member_ids,
             tools=tools,
+            settings=snap.settings,
         )
         team_map[old_id] = config.id
         result.teams[str(old_id)] = str(config.id)

@@ -3,6 +3,9 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 
+/** A starter chip: a plain prompt, or a labelled one (a team's suggested action). */
+export type ChatStarter = string | { label: string; prompt: string; description?: string };
+
 export function ChatMessageList({
   messages,
   dark = false,
@@ -18,7 +21,7 @@ export function ChatMessageList({
   markdown?: boolean;
   /** Tighter desk sidebar layout — compact welcome banner, less padding. */
   compact?: boolean;
-  starters?: string[];
+  starters?: ChatStarter[];
   onStarter?: (text: string) => void;
   targetName?: string;
 }) {
@@ -150,10 +153,15 @@ export function ChatMessageList({
               Try asking
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {starters!.map((prompt) => (
+              {starters!.map((starter) => {
+                const prompt = typeof starter === "string" ? starter : starter.prompt;
+                const label = typeof starter === "string" ? starter : starter.label;
+                const hint = typeof starter === "string" ? undefined : starter.description;
+                return (
                 <button
-                  key={prompt}
+                  key={`${label}:${prompt}`}
                   type="button"
+                  title={hint || undefined}
                   onClick={() => onStarter?.(prompt)}
                   className={cn(
                     "rounded-xl border px-3.5 py-2.5 text-left text-sm transition",
@@ -162,9 +170,10 @@ export function ChatMessageList({
                       : "border-line bg-raised text-ink-soft hover:border-teal/35 hover:bg-teal/[0.06] hover:text-ink",
                   )}
                 >
-                  {prompt}
+                  {label}
                 </button>
-              ))}
+                );
+              })}
             </div>
           </div>
         ) : null}

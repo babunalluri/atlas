@@ -30,7 +30,44 @@ export interface PlatformAuditEvent {
   createdAt: string;
 }
 export type AgentStatus = "draft" | "published" | "archived";
-export type TeamMode = "route" | "coordinate";
+export type TeamMode = "route" | "coordinate" | "lite";
+
+/** A prompt shortcut shown to people who open a team. */
+export interface SuggestiveAction {
+  label: string;
+  description: string;
+  prompt: string;
+  active: boolean;
+}
+
+/** Command's task settings, kept on each team version. */
+export interface TeamSettings {
+  expectedOutput: string;
+  successCriteria: string;
+  planning: boolean;
+  requiresApproval: boolean;
+  timeContext: boolean;
+  timezone: string;
+  toolCallLimit: number | null;
+  debug: boolean;
+  hidden: boolean;
+  includeToolResults: boolean;
+  suggestiveActions: SuggestiveAction[];
+}
+
+export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
+  expectedOutput: "",
+  successCriteria: "",
+  planning: false,
+  requiresApproval: false,
+  timeContext: true,
+  timezone: "UTC",
+  toolCallLimit: null,
+  debug: false,
+  hidden: false,
+  includeToolResults: true,
+  suggestiveActions: [],
+};
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
 
@@ -289,6 +326,7 @@ export interface TeamConfig {
   status: AgentStatus;
   tools: ToolBinding[];
   members: TeamMember[];
+  settings: TeamSettings;
   draftVersion: number;
   publishedVersion: number | null;
   updatedAt: string;
@@ -313,6 +351,7 @@ export interface TeamVersionDetail {
   model: ModelId;
   temperature: number;
   members: TeamMember[];
+  settings: TeamSettings;
   createdAt: string;
 }
 
@@ -320,8 +359,11 @@ export interface TeamSummary {
   id: string;
   name: string;
   slug: string;
+  description?: string;
   status: AgentStatus;
   mode: TeamMode;
+  hidden?: boolean;
+  toolCount?: number;
   memberCount: number;
   publishedVersion: number | null;
   updatedAt: string;
@@ -337,6 +379,7 @@ export interface TeamDraftInput {
   temperature: number;
   memberConfigIds: string[];
   tools: ToolBinding[];
+  settings: TeamSettings;
 }
 
 export interface WorkflowStep {
@@ -467,6 +510,8 @@ export interface PublicTeamSurface {
     slug: string;
     description: string;
     welcomeMessage: string;
+    /** The team's active suggested actions, shown as starter chips. */
+    suggestedActions?: Array<{ label: string; description: string; prompt: string }>;
   };
 }
 
