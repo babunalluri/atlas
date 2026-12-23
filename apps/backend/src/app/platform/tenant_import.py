@@ -368,24 +368,20 @@ async def _collect_workflow(
         raise LookupError(f"Workflow has no version to import: {config.slug}")
 
     steps_out: list[dict[str, Any]] = []
-    for step in await repo.steps(editable.id):
-        target_id = (
-            step.agent_config_id if step.target_type == "agent" else step.team_config_id
-        )
-        if target_id is None:
+    for step in await repo.step_inputs(editable.id):
+        kind = step["target_type"]
+        if kind == "agents":
+            for agent_id in step["agent_config_ids"]:
+                await _collect_agent(session, context, bundle, agent_id)
+        elif step.get("target_config_id") is None:
             continue
-        if step.target_type == "agent":
-            await _collect_agent(session, context, bundle, target_id)
-        else:
-            await _collect_team(session, context, bundle, target_id)
-        steps_out.append(
-            {
-                "name": step.name,
-                "target_type": step.target_type,
-                "target_config_id": target_id,
-                "condition_expression": step.condition_expression,
-            }
-        )
+        elif kind == "agent":
+            await _collect_agent(session, context, bundle, step["target_config_id"])
+        elif kind == "team":
+            await _collect_team(session, context, bundle, step["target_config_id"])
+        elif kind == "tool":
+            await _collect_tool(session, context, bundle, step["target_config_id"])
+        steps_out.append(step)
 
     bundle.workflows[workflow_id] = _WorkflowSnap(
         config_id=workflow_id,
@@ -594,21 +590,18 @@ async def materialize_import_bundle(
         )
         steps = []
         for step in snap.steps:
-            old_target = step["target_config_id"]
-            if step["target_type"] == "agent":
-                mapped = agent_map.get(old_target)
-            else:
-                mapped = team_map.get(old_target)
+            kind = step["target_type"]
+            if kind == "agents":
+                mapped_agents = [agent_map.get(agent_id) for agent_id in step["agent_config_ids"]]
+                if any(agent_id is None for agent_id in mapped_agents):
+                    raise LookupError(f"Missing imported agent for flow step {step['name']}")
+                steps.append(step | {"agent_config_ids": mapped_agents})
+                continue
+            target_map = {"agent": agent_map, "team": team_map, "tool": tool_map}[kind]
+            mapped = target_map.get(step["target_config_id"])
             if mapped is None:
-                raise LookupError(f"Missing imported target for workflow step {step['name']}")
-            steps.append(
-                {
-                    "name": step["name"],
-                    "target_type": step["target_type"],
-                    "target_config_id": mapped,
-                    "condition_expression": step.get("condition_expression"),
-                }
-            )
+                raise LookupError(f"Missing imported target for flow step {step['name']}")
+            steps.append(step | {"target_config_id": mapped})
         if steps:
             await workflows.create_draft(
                 config_id=config.id,

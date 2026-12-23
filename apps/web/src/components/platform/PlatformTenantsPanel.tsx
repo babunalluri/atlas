@@ -465,7 +465,7 @@ export function PlatformTenantsPanel({
         </div>
 
         <div className="mt-4">
-          <p className="th-label mb-2">Teams and workflows</p>
+          <p className="th-label mb-2">Teams and flows</p>
           {!sourceTenantId ? (
             <p className="text-sm text-slate-muted">
               Choose a source tenant to load its catalog.
@@ -474,7 +474,7 @@ export function PlatformTenantsPanel({
             <p className="text-sm text-slate-muted">Loading catalog…</p>
           ) : catalog.length === 0 ? (
             <p className="text-sm text-slate-muted">
-              No teams or workflows in this tenant yet.
+              No teams or flows in this tenant yet.
             </p>
           ) : (
             <div className="overlay-y-auto max-h-64 space-y-3 rounded-lg border border-line bg-canvas/40 p-3">
@@ -485,7 +485,7 @@ export function PlatformTenantsPanel({
                     return (
                       <div key={kind} className="mb-2 last:mb-0">
                         <p className="px-1 pb-1 text-[11px] font-medium uppercase tracking-[0.14em] text-slate-muted">
-                          {kind === "team" ? "Teams" : "Workflows"}
+                          {kind === "team" ? "Teams" : "Flows"}
                         </p>
                         {rows.map((item) => {
                           const checked = selectedIds.includes(item.id);

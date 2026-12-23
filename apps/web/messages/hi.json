@@ -33,7 +33,7 @@
       "platform": "प्लेटफ़ॉर्म"
     },
     "items": {
-      "workflows": "वर्कफ़्लो",
+      "workflows": "फ़्लो",
       "workflowsHint": "उपयोगकर्ता और API क्या चला सकते हैं",
       "wings": "Wings",
       "wingsHint": "टीम, वर्कफ़्लो, टूल और डैशबोर्ड को समूहित करने वाली व्यावसायिक भूमिकाएँ",
@@ -118,7 +118,7 @@
     "previewPortalLabel": "Industry workspace",
     "previewPrompt": "आप किस पर काम करना चाहते हैं?",
     "previewSubtext": "आपके खाते के लिए असाइन किए गए वर्कफ़्लो और टीमें।",
-    "previewWorkflowKind": "Workflow",
+    "previewWorkflowKind": "Flow",
     "previewTeamKind": "Team",
     "previewWorkflowName": "Collections follow-up",
     "previewTeamName": "Support triage",

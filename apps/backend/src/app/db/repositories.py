@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -47,6 +48,7 @@ from app.db.models import (
     WorkflowAssignment,
     WorkflowConfig,
     WorkflowStep,
+    WorkflowStepAgent,
     WorkflowVersion,
 )
 from app.tenancy.context import TenantContext
@@ -63,6 +65,53 @@ def _validate_cel_condition_expression(expression: str) -> None:
         raise ValueError("Invalid CEL condition expression")
     if not validate_cel_expression(expression):
         raise ValueError("Invalid CEL condition expression")
+
+
+MAX_PARALLEL_AGENTS = 8
+MAX_TOOL_ARGUMENT_BYTES = 16 * 1024
+_TOOL_FUNCTION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,119}$")
+
+
+def check_tool_step(tool: Any, function: Any, arguments: Any) -> None:
+    """Rules for a flow step that calls one tool function directly.
+
+    Approval-gated tools are refused: a flow step has nobody to approve the
+    call, so those must run inside an agent or team where approval applies.
+    """
+    if not isinstance(function, str) or not _TOOL_FUNCTION_RE.match(function):
+        raise ValueError("Tool step needs a function name (letters, digits, underscores)")
+    if arguments is not None and not isinstance(arguments, dict):
+        raise ValueError("Tool step arguments must be a JSON object")
+    if len(json.dumps(arguments or {}, default=str).encode("utf-8")) > MAX_TOOL_ARGUMENT_BYTES:
+        raise ValueError("Tool step arguments are too large")
+    if tool.approval_required:
+        raise ValueError(
+            f"Tool {tool.name} needs human approval, so it cannot be a flow step. "
+            "Give it to an agent or team instead."
+        )
+
+
+def step_input_dict(step: WorkflowStep, members: Sequence[Any] = ()) -> dict[str, Any]:
+    """One stored step in the shape ``WorkflowRepository.create_draft`` takes."""
+    base: dict[str, Any] = {
+        "name": step.name,
+        "target_type": step.target_type,
+        "condition_expression": step.condition_expression,
+    }
+    if step.target_type == "agent":
+        return base | {"target_config_id": step.agent_config_id}
+    if step.target_type == "team":
+        return base | {"target_config_id": step.team_config_id}
+    if step.target_type == "agents":
+        return base | {
+            "target_config_id": None,
+            "agent_config_ids": [member.agent_config_id for member in members],
+        }
+    return base | {
+        "target_config_id": step.tool_definition_id,
+        "tool_function": step.tool_function,
+        "tool_arguments": dict(step.tool_arguments or {}),
+    }
 
 
 def wing_granted_targets(tenant_id: uuid.UUID, user_id: str, column: Any) -> Select[Any]:
@@ -536,10 +585,16 @@ class AgentRepository(TenantRepository):
                 WorkflowStep.agent_config_id == config_id,
             )
         )
-        if int(workflow_refs or 0) > 0:
-            raise ValueError(
-                "Agent is used by a workflow — remove it from workflows first"
+        parallel_refs = await self.session.scalar(
+            select(func.count())
+            .select_from(WorkflowStepAgent)
+            .where(
+                WorkflowStepAgent.tenant_id == self.context.tenant_id,
+                WorkflowStepAgent.agent_config_id == config_id,
             )
+        )
+        if int(workflow_refs or 0) + int(parallel_refs or 0) > 0:
+            raise ValueError("Agent is used by a flow — remove it from flows first")
         config.published_version_id = None
         await self.session.flush()
         await self.session.delete(config)
@@ -972,7 +1027,7 @@ class TeamRepository(TenantRepository):
         )
         if int(workflow_refs or 0) > 0:
             raise ValueError(
-                "Team is used by a workflow — remove it from workflows first"
+                "Team is used by a flow — remove it from flows first"
             )
         await self.session.execute(
             delete(TeamAssignment).where(
@@ -1634,6 +1689,31 @@ class WorkflowRepository(TenantRepository):
         )
         return rows.all()
 
+    async def step_agents(
+        self, step_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[WorkflowStepAgent]]:
+        """Members of parallel-agents steps, keyed by step id, in run order."""
+        if not step_ids:
+            return {}
+        rows = await self.session.scalars(
+            self.scoped(
+                select(WorkflowStepAgent)
+                .where(WorkflowStepAgent.workflow_step_id.in_(list(step_ids)))
+                .order_by(WorkflowStepAgent.workflow_step_id, WorkflowStepAgent.position),
+                WorkflowStepAgent,
+            )
+        )
+        grouped: dict[uuid.UUID, list[WorkflowStepAgent]] = {}
+        for row in rows.all():
+            grouped.setdefault(row.workflow_step_id, []).append(row)
+        return grouped
+
+    async def step_inputs(self, version_id: uuid.UUID) -> list[dict[str, Any]]:
+        """A version's steps in the shape ``create_draft`` takes (clone, restore, edit)."""
+        steps = list(await self.steps(version_id))
+        members = await self.step_agents([step.id for step in steps])
+        return [step_input_dict(step, members.get(step.id, [])) for step in steps]
+
     async def restore_version(
         self, config_id: uuid.UUID, version_id: uuid.UUID, *, as_draft: bool = False
     ) -> WorkflowVersion:
@@ -1646,19 +1726,7 @@ class WorkflowRepository(TenantRepository):
             raise LookupError("Workflow version not found")
 
         if as_draft:
-            steps = [
-                {
-                    "name": step.name,
-                    "target_type": step.target_type,
-                    "target_config_id": (
-                        step.agent_config_id
-                        if step.target_type == "agent"
-                        else step.team_config_id
-                    ),
-                    "condition_expression": step.condition_expression,
-                }
-                for step in await self.steps(version.id)
-            ]
+            steps = await self.step_inputs(version.id)
             draft = await self.create_draft(
                 config_id=config_id,
                 mode=version.mode,
@@ -1734,37 +1802,51 @@ class WorkflowRepository(TenantRepository):
         await self._archive_drafts(config_id)
         agent_repo = AgentRepository(self.session, self.context)
         team_repo = TeamRepository(self.session, self.context)
+        tool_repo = ToolDefinitionRepository(self.session, self.context)
+
+        async def runnable_agent(agent_id: Any) -> tuple[uuid.UUID, uuid.UUID]:
+            agent_target = await agent_repo.get_config(agent_id)
+            if agent_target is None:
+                raise LookupError("Flow agent step not found for tenant")
+            agent_draft = await agent_repo.get_latest_draft(agent_target.id)
+            agent_version = agent_draft.id if agent_draft else agent_target.published_version_id
+            if agent_version is None:
+                raise ValueError(f"Agent {agent_target.name} has no runnable version")
+            return agent_target.id, agent_version
+
         resolved: list[dict[str, Any]] = []
         for step in steps:
             target_type = step["target_type"]
-            target_config_id = step["target_config_id"]
             if target_type == "agent":
-                agent_target = await agent_repo.get_config(target_config_id)
-                if agent_target is None:
-                    raise LookupError("Workflow agent step not found for tenant")
-                agent_draft = await agent_repo.get_latest_draft(agent_target.id)
-                version_id = (
-                    agent_draft.id if agent_draft else agent_target.published_version_id
-                )
-                target_id = agent_target.id
-                target_name = agent_target.name
+                target_id, version_id = await runnable_agent(step["target_config_id"])
+                resolved.append(step | {"target_id": target_id, "version_id": version_id})
             elif target_type == "team":
-                team_target = await team_repo.get_config(target_config_id)
+                team_target = await team_repo.get_config(step["target_config_id"])
                 if team_target is None:
-                    raise LookupError("Workflow team step not found for tenant")
+                    raise LookupError("Flow team step not found for tenant")
                 team_draft = await team_repo.get_latest_draft(team_target.id)
-                version_id = (
-                    team_draft.id if team_draft else team_target.published_version_id
-                )
-                target_id = team_target.id
-                target_name = team_target.name
+                team_version = team_draft.id if team_draft else team_target.published_version_id
+                if team_version is None:
+                    raise ValueError(f"Team {team_target.name} has no runnable version")
+                resolved.append(step | {"target_id": team_target.id, "version_id": team_version})
+            elif target_type == "agents":
+                agent_ids = list(step.get("agent_config_ids") or [])
+                if len(agent_ids) < 2 or len(agent_ids) > MAX_PARALLEL_AGENTS:
+                    raise ValueError(
+                        f"A parallel step needs 2 to {MAX_PARALLEL_AGENTS} agents"
+                    )
+                if len(set(agent_ids)) != len(agent_ids):
+                    raise ValueError("A parallel step lists the same agent twice")
+                members = [await runnable_agent(agent_id) for agent_id in agent_ids]
+                resolved.append(step | {"members": members})
+            elif target_type == "tool":
+                tool = await tool_repo.get(step["target_config_id"])
+                if tool is None:
+                    raise LookupError("Flow tool step not found for tenant")
+                check_tool_step(tool, step.get("tool_function"), step.get("tool_arguments"))
+                resolved.append(step | {"target_id": tool.id})
             else:
-                raise ValueError("Workflow step target must be agent or team")
-            if version_id is None:
-                raise ValueError(
-                    f"{target_type.title()} {target_name} has no runnable version"
-                )
-            resolved.append(step | {"target_id": target_id, "version_id": version_id})
+                raise ValueError("Flow step target must be agent, team, agents or tool")
 
         version: WorkflowVersion | None = None
         next_version = 0
@@ -1800,23 +1882,43 @@ class WorkflowRepository(TenantRepository):
         if version is None:
             raise RuntimeError("Could not allocate a unique workflow version number")
         for position, item in enumerate(resolved):
-            is_agent = item["target_type"] == "agent"
-            self.session.add(
-                WorkflowStep(
-                    id=new_id(),
-                    tenant_id=self.context.tenant_id,
-                    workflow_config_id=config_id,
-                    workflow_version_id=version.id,
-                    position=position,
-                    name=item["name"],
-                    target_type=item["target_type"],
-                    agent_config_id=item["target_id"] if is_agent else None,
-                    agent_version_id=item["version_id"] if is_agent else None,
-                    team_config_id=item["target_id"] if not is_agent else None,
-                    team_version_id=item["version_id"] if not is_agent else None,
-                    condition_expression=item.get("condition_expression"),
-                )
+            kind = item["target_type"]
+            step_row = WorkflowStep(
+                id=new_id(),
+                tenant_id=self.context.tenant_id,
+                workflow_config_id=config_id,
+                workflow_version_id=version.id,
+                position=position,
+                name=item["name"],
+                target_type=kind,
+                agent_config_id=item["target_id"] if kind == "agent" else None,
+                agent_version_id=item["version_id"] if kind == "agent" else None,
+                team_config_id=item["target_id"] if kind == "team" else None,
+                team_version_id=item["version_id"] if kind == "team" else None,
+                tool_definition_id=item["target_id"] if kind == "tool" else None,
+                tool_function=item.get("tool_function") if kind == "tool" else None,
+                tool_arguments=(
+                    dict(item.get("tool_arguments") or {}) if kind == "tool" else None
+                ),
+                condition_expression=item.get("condition_expression"),
             )
+            self.session.add(step_row)
+            if kind == "agents":
+                # The step row must exist before its members reference it.
+                await self.session.flush()
+                self.session.add_all(
+                    WorkflowStepAgent(
+                        id=new_id(),
+                        tenant_id=self.context.tenant_id,
+                        workflow_step_id=step_row.id,
+                        position=member_position,
+                        agent_config_id=agent_id,
+                        agent_version_id=agent_version,
+                    )
+                    for member_position, (agent_id, agent_version) in enumerate(
+                        item["members"]
+                    )
+                )
         await self.session.flush()
         await self.audit(
             action="workflow.draft",
@@ -1837,21 +1939,38 @@ class WorkflowRepository(TenantRepository):
             raise ValueError("Published workflows require at least one step")
         agents = AgentRepository(self.session, self.context)
         teams = TeamRepository(self.session, self.context)
+        tools = ToolDefinitionRepository(self.session, self.context)
+        members = await self.step_agents([step.id for step in steps])
         for step in steps:
             if step.target_type == "agent":
                 agent_config = await agents.get_config(
                     step.agent_config_id  # type: ignore[arg-type]
                 )
                 if agent_config is None or agent_config.published_version_id is None:
-                    raise ValueError("Every workflow agent step must be published")
+                    raise ValueError("Every flow agent step must be published")
                 step.agent_version_id = agent_config.published_version_id
-            else:
+            elif step.target_type == "team":
                 team_config = await teams.get_config(
                     step.team_config_id  # type: ignore[arg-type]
                 )
                 if team_config is None or team_config.published_version_id is None:
-                    raise ValueError("Every workflow team step must be published")
+                    raise ValueError("Every flow team step must be published")
                 step.team_version_id = team_config.published_version_id
+            elif step.target_type == "agents":
+                for member in members.get(step.id, []):
+                    member_config = await agents.get_config(member.agent_config_id)
+                    if member_config is None or member_config.published_version_id is None:
+                        raise ValueError(
+                            f"Every agent in parallel step {step.name!r} must be published"
+                        )
+                    member.agent_version_id = member_config.published_version_id
+            elif step.target_type == "tool":
+                tool = await tools.get(step.tool_definition_id)  # type: ignore[arg-type]
+                if tool is None:
+                    raise ValueError(f"Tool for step {step.name!r} no longer exists")
+                if not tool.active:
+                    raise ValueError(f"Tool {tool.name} is inactive")
+                check_tool_step(tool, step.tool_function, step.tool_arguments)
         version.status = AgentStatus.published
         await self._archive_drafts(
             version.workflow_config_id, except_version_id=version.id
@@ -2515,6 +2634,16 @@ class ToolDefinitionRepository(TenantRepository):
         definition = await self.get(definition_id)
         if definition is None:
             return False
+        flow_refs = await self.session.scalar(
+            select(func.count())
+            .select_from(WorkflowStep)
+            .where(
+                WorkflowStep.tenant_id == self.context.tenant_id,
+                WorkflowStep.tool_definition_id == definition_id,
+            )
+        )
+        if int(flow_refs or 0) > 0:
+            raise ValueError("Tool is used by a flow — remove it from flows first")
         await self.audit(
             action="tool.delete",
             resource_type="tool_definition",

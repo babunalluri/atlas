@@ -139,7 +139,7 @@ export function ChannelBindingsPanel({
             }}
           >
             <option value="team">Team</option>
-            <option value="workflow">Workflow</option>
+            <option value="workflow">Flow</option>
           </Select>
         </div>
         <div className="md:col-span-2">

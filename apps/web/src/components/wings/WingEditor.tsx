@@ -462,7 +462,7 @@ interface MemberRow {
 
 const TYPE_LABEL: Record<WingMemberType, string> = {
   team: "Team",
-  workflow: "Workflow",
+  workflow: "Flow",
   tool: "Tool",
 };
 

@@ -86,7 +86,7 @@ export function PublicApiTestBed({
       return;
     }
     if (!workflowId || !teamId) {
-      setError("Pick a workflow and team.");
+      setError("Pick a flow and team.");
       return;
     }
     if (!message.trim()) {
@@ -212,7 +212,7 @@ export function PublicApiTestBed({
           />
         </div>
         <div>
-          <Label htmlFor="testbed-workflow">Workflow</Label>
+          <Label htmlFor="testbed-workflow">Flow</Label>
           <select
             id="testbed-workflow"
             className="mt-1 w-full rounded-md border border-line bg-raised px-3 py-2 text-sm"
@@ -226,9 +226,9 @@ export function PublicApiTestBed({
             }}
           >
             {catalogLoading ? (
-              <option value="">Loading workflows…</option>
+              <option value="">Loading flows…</option>
             ) : catalog.length === 0 ? (
-              <option value="">No runnable workflows</option>
+              <option value="">No runnable flows</option>
             ) : (
               catalog.map((row) => (
                 <option key={row.workflow.id} value={row.workflow.id}>

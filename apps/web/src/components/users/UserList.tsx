@@ -87,7 +87,7 @@ export function UserList({ initialUsers }: { initialUsers: TenantUser[] }) {
             Users
           </h1>
           <p className="mt-0.5 text-sm text-slate-muted">
-            Directory members and the workflows they can open in chat.
+            Directory members and the flows they can open in chat.
           </p>
         </div>
         <Link

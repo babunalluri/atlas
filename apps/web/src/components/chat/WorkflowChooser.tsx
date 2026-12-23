@@ -155,7 +155,7 @@ export function WorkflowChooser({
               What would you like to work on?
             </h1>
             <p className="mt-3 text-base leading-relaxed text-slate-muted">
-              Choose a workflow or team assigned to your organization account.
+              Choose a flow or team assigned to your organization account.
             </p>
           </div>
 
@@ -222,7 +222,7 @@ export function WorkflowChooser({
                     {(
                       [
                         ["all", "All"],
-                        ["workflow", "Workflows"],
+                        ["workflow", "Flows"],
                         ["team", "Teams"],
                       ] as const
                     ).map(([value, label]) => (
@@ -246,7 +246,7 @@ export function WorkflowChooser({
                     <input
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Search workflows and teams"
+                      placeholder="Search flows and teams"
                       className="w-full rounded-xl border border-line bg-raised px-3.5 py-2.5 text-sm text-ink placeholder:text-slate-muted outline-none transition focus:border-[var(--tenant-accent)]/50"
                     />
                   </label>
@@ -277,7 +277,7 @@ export function WorkflowChooser({
                       />
                       <div className="flex items-center justify-between gap-3">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--tenant-accent)]">
-                          {row.kind === "workflow" ? "Workflow" : "Team"}
+                          {row.kind === "workflow" ? "Flow" : "Team"}
                         </p>
                         <span className="rounded-md border border-line px-1.5 py-0.5 font-mono text-[10px] text-slate-muted">
                           {row.item.slug}
@@ -289,7 +289,7 @@ export function WorkflowChooser({
                       <p className="mt-2 min-h-10 text-sm leading-relaxed text-slate-muted">
                         {row.item.description ||
                           (row.kind === "workflow"
-                            ? "Start this guided workflow."
+                            ? "Start this guided flow."
                             : "Chat with this coordinated team.")}
                       </p>
                       <span className="mt-6 inline-flex items-center text-sm font-semibold text-[var(--tenant-accent)]">
@@ -309,7 +309,7 @@ export function WorkflowChooser({
                     </p>
                     <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-slate-muted">
                       Ask your organization administrator to grant access to a
-                      published workflow or team under Users.
+                      published flow or team under Users.
                     </p>
                   </div>
                 ) : null}

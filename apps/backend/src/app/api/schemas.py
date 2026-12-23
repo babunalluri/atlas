@@ -499,10 +499,36 @@ class TeamConfigOut(BaseModel):
 
 
 class WorkflowStepIn(BaseModel):
+    """One flow step.
+
+    ``agent`` / ``team``: ``target_config_id`` is the agent or team.
+    ``agents``: ``agent_config_ids`` lists 2–8 agents that run side by side.
+    ``tool``: ``target_config_id`` is the tool; ``tool_function`` and
+    ``tool_arguments`` say what to call. String arguments may use ``{{input}}``
+    (the flow's input) and ``{{previous}}`` (the previous step's output).
+    """
+
     name: str = Field(min_length=1, max_length=255)
-    target_type: Literal["agent", "team"]
-    target_config_id: uuid.UUID
+    target_type: Literal["agent", "team", "agents", "tool"]
+    target_config_id: uuid.UUID | None = None
+    agent_config_ids: list[uuid.UUID] = Field(default_factory=list, max_length=8)
+    tool_function: str | None = Field(default=None, max_length=120)
+    tool_arguments: dict[str, Any] = Field(default_factory=dict)
     condition_expression: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_target(self) -> "WorkflowStepIn":
+        if self.target_type == "agents":
+            if len(self.agent_config_ids) < 2:
+                raise ValueError("A parallel step needs at least 2 agents")
+            self.target_config_id = None
+        elif self.target_config_id is None:
+            raise ValueError(f"A {self.target_type} step needs target_config_id")
+        if self.target_type == "tool":
+            if not (self.tool_function or "").strip():
+                raise ValueError("A tool step needs tool_function")
+            self.tool_function = self.tool_function.strip()  # type: ignore[union-attr]
+        return self
 
 
 class WorkflowCreateIn(BaseModel):
@@ -520,17 +546,30 @@ class WorkflowUpdateIn(BaseModel):
     steps: list[WorkflowStepIn] | None = None
 
 
+class WorkflowStepAgentOut(BaseModel):
+    config_id: uuid.UUID
+    version_id: uuid.UUID
+    name: str
+    slug: str
+    version: int
+    status: str
+
+
 class WorkflowStepOut(BaseModel):
     id: uuid.UUID
     position: int
     name: str
     target_type: str
-    target_config_id: uuid.UUID
-    target_version_id: uuid.UUID
-    target_name: str
-    target_slug: str
-    target_version: int
-    target_status: str
+    # Empty for ``agents`` steps; for ``tool`` steps the tool (unversioned).
+    target_config_id: uuid.UUID | None = None
+    target_version_id: uuid.UUID | None = None
+    target_name: str = ""
+    target_slug: str = ""
+    target_version: int = 0
+    target_status: str = ""
+    agents: list[WorkflowStepAgentOut] = Field(default_factory=list)
+    tool_function: str | None = None
+    tool_arguments: dict[str, Any] | None = None
     condition_expression: str | None = None
 
 

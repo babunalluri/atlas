@@ -33,7 +33,7 @@
       "platform": "Plataforma"
     },
     "items": {
-      "workflows": "Fluxos de trabalho",
+      "workflows": "Fluxos",
       "workflowsHint": "O que usuários e APIs podem executar",
       "wings": "Wings",
       "wingsHint": "Funções de negócio que agrupam equipes, fluxos, ferramentas e painéis",
@@ -62,7 +62,7 @@
       "learnings": "Aprendizados",
       "learningsHint": "Registros do armazenamento de aprendizado",
       "users": "Usuários",
-      "usersHint": "Pessoas e acesso a fluxos de trabalho",
+      "usersHint": "Pessoas e acesso a fluxos",
       "notifications": "Notificações",
       "notificationsHint": "Mensagem para um usuário ou para todos",
       "billing": "Cobrança",
@@ -118,7 +118,7 @@
     "previewPortalLabel": "Industry workspace",
     "previewPrompt": "No que você gostaria de trabalhar?",
     "previewSubtext": "Fluxos e equipes atribuídos à sua conta.",
-    "previewWorkflowKind": "Workflow",
+    "previewWorkflowKind": "Flow",
     "previewTeamKind": "Team",
     "previewWorkflowName": "Collections follow-up",
     "previewTeamName": "Support triage",

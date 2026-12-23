@@ -19,7 +19,7 @@ import { useAgentOsToken } from "@/lib/auth/token";
 import { useSearchParams } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
-/** One wing in a person's workspace: its dashboards, or its teams and workflows. */
+/** One wing in a person's workspace: its dashboards, or its teams and flows. */
 export function WingWorkspace({ tenantSlug, wingId }: { tenantSlug: string; wingId: string }) {
   const router = useRouter();
   const search = useSearchParams();
@@ -196,7 +196,7 @@ function WingOverview({ wing, tenantSlug }: { wing: AvailableWing; tenantSlug: s
             className="rounded-2xl border border-line bg-raised/70 p-5 transition hover:-translate-y-0.5 hover:border-teal/50"
           >
             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-teal">
-              {member.type === "team" ? "Team" : "Workflow"}
+              {member.type === "team" ? "Team" : "Flow"}
             </p>
             <h2 className="mt-2 font-display text-xl font-semibold">{member.name}</h2>
             <p className="mt-1 text-sm text-slate-muted">

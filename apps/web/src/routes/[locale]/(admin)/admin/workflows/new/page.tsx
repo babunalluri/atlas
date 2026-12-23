@@ -12,7 +12,7 @@ async function render(token: string, {
 }) {
   const { locale } = params;
   const created = await createWorkflow(token, {
-    name: "Untitled workflow",
+    name: "Untitled flow",
     slug: provisionalSlug("workflow"),
   });
   return redirect({ href: `/admin/workflows/${created.id}`, locale });

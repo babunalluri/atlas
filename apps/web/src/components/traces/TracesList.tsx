@@ -226,9 +226,9 @@ export function TracesList({
           id="traces-filter-target"
           value={target}
           onChange={setTarget}
-          placeholder="All teams / workflows"
+          placeholder="All teams / flows"
           options={[
-            { value: "all", label: "All teams / workflows" },
+            { value: "all", label: "All teams / flows" },
             ...targets.map((row) => ({
               value: targetFilterKey(row),
               label: `${row.personaName} (${activityTargetTypeLabel(row.personaType)})`,

@@ -14,6 +14,7 @@ from app.api.schemas import (
     WorkflowConfigOut,
     WorkflowCreateIn,
     WorkflowRestoreIn,
+    WorkflowStepAgentOut,
     WorkflowStepOut,
     WorkflowUpdateIn,
     WorkflowVersionOut,
@@ -21,7 +22,12 @@ from app.api.schemas import (
 )
 from app.auth.dependencies import require_roles
 from app.db.models import Role, WorkflowConfig, WorkflowVersion
-from app.db.repositories import AgentRepository, TeamRepository, WorkflowRepository
+from app.db.repositories import (
+    AgentRepository,
+    TeamRepository,
+    ToolDefinitionRepository,
+    WorkflowRepository,
+)
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 
@@ -33,51 +39,89 @@ async def _version_out(
 ) -> WorkflowVersionOut:
     agents = AgentRepository(repo.session, repo.context)
     teams = TeamRepository(repo.session, repo.context)
-    output: list[WorkflowStepOut] = []
-    for step in await repo.steps(version.id):
-        if step.target_type == "agent":
-            agent_config = await agents.get_config(
-                step.agent_config_id  # type: ignore[arg-type]
-            )
-            agent_version = await agents.get_version(
-                step.agent_version_id, allow_draft=True  # type: ignore[arg-type]
-            )
-            config_id = step.agent_config_id
-            version_id = step.agent_version_id
-            target_name = agent_config.name if agent_config else ""
-            target_slug = agent_config.slug if agent_config else ""
-            target_number = agent_version.version if agent_version else 0
-            target_status = agent_version.status.value if agent_version else ""
-        else:
-            team_config = await teams.get_config(
-                step.team_config_id  # type: ignore[arg-type]
-            )
-            team_version = await teams.get_version(
-                step.team_version_id, allow_draft=True  # type: ignore[arg-type]
-            )
-            config_id = step.team_config_id
-            version_id = step.team_version_id
-            target_name = team_config.name if team_config else ""
-            target_slug = team_config.slug if team_config else ""
-            target_number = team_version.version if team_version else 0
-            target_status = team_version.status.value if team_version else ""
-        if not target_name or config_id is None or version_id is None:
-            continue
-        output.append(
-            WorkflowStepOut(
-                id=step.id,
-                position=step.position,
-                name=step.name,
-                target_type=step.target_type,
-                target_config_id=config_id,
-                target_version_id=version_id,
-                target_name=target_name,
-                target_slug=target_slug,
-                target_version=target_number,
-                target_status=target_status,
-                condition_expression=step.condition_expression,
-            )
+    tools = ToolDefinitionRepository(repo.session, repo.context)
+    steps = list(await repo.steps(version.id))
+    members = await repo.step_agents([step.id for step in steps])
+
+    async def agent_out(config_id: uuid.UUID, version_id: uuid.UUID) -> WorkflowStepAgentOut | None:
+        agent_config = await agents.get_config(config_id)
+        if agent_config is None:
+            return None
+        agent_version = await agents.get_version(version_id, allow_draft=True)
+        return WorkflowStepAgentOut(
+            config_id=config_id,
+            version_id=version_id,
+            name=agent_config.name,
+            slug=agent_config.slug,
+            version=agent_version.version if agent_version else 0,
+            status=agent_version.status.value if agent_version else "",
         )
+
+    output: list[WorkflowStepOut] = []
+    for step in steps:
+        base = {
+            "id": step.id,
+            "position": step.position,
+            "name": step.name,
+            "target_type": step.target_type,
+            "condition_expression": step.condition_expression,
+        }
+        if step.target_type == "agent":
+            agent = await agent_out(
+                step.agent_config_id, step.agent_version_id  # type: ignore[arg-type]
+            )
+            if agent is None:
+                continue
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=agent.config_id,
+                    target_version_id=agent.version_id,
+                    target_name=agent.name,
+                    target_slug=agent.slug,
+                    target_version=agent.version,
+                    target_status=agent.status,
+                )
+            )
+        elif step.target_type == "team":
+            team_config = await teams.get_config(step.team_config_id)  # type: ignore[arg-type]
+            if team_config is None or step.team_version_id is None:
+                continue
+            team_version = await teams.get_version(step.team_version_id, allow_draft=True)
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=team_config.id,
+                    target_version_id=step.team_version_id,
+                    target_name=team_config.name,
+                    target_slug=team_config.slug,
+                    target_version=team_version.version if team_version else 0,
+                    target_status=team_version.status.value if team_version else "",
+                )
+            )
+        elif step.target_type == "agents":
+            listed = [
+                await agent_out(member.agent_config_id, member.agent_version_id)
+                for member in members.get(step.id, [])
+            ]
+            output.append(
+                WorkflowStepOut(**base, agents=[agent for agent in listed if agent])
+            )
+        elif step.target_type == "tool":
+            tool = await tools.get(step.tool_definition_id)  # type: ignore[arg-type]
+            if tool is None:
+                continue
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=tool.id,
+                    target_name=tool.name,
+                    target_slug=tool.slug,
+                    target_status="active" if tool.active else "inactive",
+                    tool_function=step.tool_function,
+                    tool_arguments=dict(step.tool_arguments or {}),
+                )
+            )
     return WorkflowVersionOut(
         id=version.id,
         version=version.version,
@@ -281,25 +325,13 @@ async def clone_workflow(
         description=source.description,
     )
     if editable is not None:
-        steps = await repo.steps(editable.id)
+        steps = await repo.step_inputs(editable.id)
         if steps:
             try:
                 await repo.create_draft(
                     config_id=config.id,
                     mode=editable.mode,
-                    steps=[
-                        {
-                            "name": step.name,
-                            "target_type": step.target_type,
-                            "target_config_id": (
-                                step.agent_config_id
-                                if step.target_type == "agent"
-                                else step.team_config_id
-                            ),
-                            "condition_expression": step.condition_expression,
-                        }
-                        for step in steps
-                    ],
+                    steps=steps,
                 )
             except (LookupError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -325,21 +357,7 @@ async def update_workflow(
         editable = await repo.get_latest_draft(workflow_id)
         if editable is None and config.published_version_id:
             editable = await repo.get_version(config.published_version_id)
-        current_steps = []
-        if editable:
-            current_steps = [
-                {
-                    "name": step.name,
-                    "target_type": step.target_type,
-                    "target_config_id": (
-                        step.agent_config_id
-                        if step.target_type == "agent"
-                        else step.team_config_id
-                    ),
-                    "condition_expression": step.condition_expression,
-                }
-                for step in await repo.steps(editable.id)
-            ]
+        current_steps = await repo.step_inputs(editable.id) if editable else []
         try:
             await repo.create_draft(
                 config_id=workflow_id,

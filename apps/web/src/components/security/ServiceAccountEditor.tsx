@@ -20,7 +20,7 @@ const SCOPE_GROUPS = [
     label: "Run",
     scopes: [
       ["teams:run", "Teams"],
-      ["workflows:run", "Workflows"],
+      ["workflows:run", "Flows"],
     ],
   },
   {

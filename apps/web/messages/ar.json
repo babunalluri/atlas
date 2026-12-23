@@ -33,7 +33,7 @@
       "platform": "المنصة"
     },
     "items": {
-      "workflows": "سير العمل",
+      "workflows": "التدفقات",
       "workflowsHint": "ما يمكن للمستخدمين وواجهات API تشغيله",
       "wings": "Wings",
       "wingsHint": "أدوار أعمال تجمع الفرق ومسارات العمل والأدوات ولوحات المعلومات",
@@ -118,7 +118,7 @@
     "previewSignedIn": "مسجّل الدخول",
     "previewPrompt": "ما الذي تريد العمل عليه؟",
     "previewSubtext": "سير العمل والفرق المعيّنة لحسابك.",
-    "previewWorkflowKind": "Workflow",
+    "previewWorkflowKind": "Flow",
     "previewTeamKind": "Team",
     "previewWorkflowName": "Collections follow-up",
     "previewTeamName": "Support triage",

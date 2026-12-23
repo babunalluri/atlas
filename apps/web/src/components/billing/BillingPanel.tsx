@@ -242,7 +242,7 @@ export function BillingPanel({
         <h2 className="font-display text-xl font-semibold">Grant free credits to a user</h2>
         <p className="mt-1 text-sm text-slate-muted">
           Top up someone&apos;s wallet instantly — no payment required. They need
-          credits before they can run workflows or chat.
+          credits before they can run flows or chat.
         </p>
         {prefillUserId && selectedUser ? (
           <p className="mt-3 rounded-md border border-teal/20 bg-teal/5 px-3 py-2 text-sm">

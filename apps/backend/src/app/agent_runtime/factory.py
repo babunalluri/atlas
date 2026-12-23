@@ -784,23 +784,28 @@ class WorkflowFactoryService:
 
         built_steps: list[Any] = []
         team_factory = TeamFactoryService(self.agent_factory)
-        for row in step_rows:
-            if row.target_type == "agent":
-                executor = await self.agent_factory.create(
-                    RuntimeRequest(
-                        version_id=row.agent_version_id,  # type: ignore[arg-type]
-                        session_id=request.session_id,
-                        preview=request.preview,
-                        pin_session=False,
-                    )
+        members = await self.repo.step_agents([row.id for row in step_rows])
+
+        async def agent_executor(version_id: uuid.UUID) -> Any:
+            return await self.agent_factory.create(
+                RuntimeRequest(
+                    version_id=version_id,
+                    session_id=request.session_id,
+                    preview=request.preview,
+                    pin_session=False,
                 )
+            )
+
+        for row in step_rows:
+            step: Any
+            if row.target_type == "agent":
                 step = Step(
                     name=row.name,
                     step_id=str(row.id),
-                    agent=executor,
+                    agent=await agent_executor(row.agent_version_id),  # type: ignore[arg-type]
                     description=f"Tenant agent step {row.position + 1}",
                 )
-            else:
+            elif row.target_type == "team":
                 executor = await team_factory.create(
                     TeamRuntimeRequest(
                         version_id=row.team_version_id,  # type: ignore[arg-type]
@@ -815,6 +820,27 @@ class WorkflowFactoryService:
                     team=executor,
                     description=f"Tenant team step {row.position + 1}",
                 )
+            elif row.target_type == "agents":
+                branch = members.get(row.id, [])
+                if len(branch) < 2:
+                    raise ValueError(f"Parallel step {row.name!r} has fewer than 2 agents")
+                step = Parallel(
+                    *[
+                        Step(
+                            name=f"{row.name} · {index + 1}",
+                            step_id=f"{row.id}:{index}",
+                            agent=await agent_executor(member.agent_version_id),
+                            description=f"Parallel agent {index + 1} of step {row.position + 1}",
+                        )
+                        for index, member in enumerate(branch)
+                    ],
+                    name=row.name,
+                    description=f"Parallel agents step {row.position + 1}",
+                )
+            elif row.target_type == "tool":
+                step = await self._tool_step(row)
+            else:
+                raise ValueError(f"Unknown flow step type {row.target_type!r}")
             if row.condition_expression:
                 if Condition is None:  # pragma: no cover
                     raise RuntimeError("Agno Condition runtime is unavailable")
@@ -869,6 +895,34 @@ class WorkflowFactoryService:
         workflow._saas_metadata = metadata
         await self.agent_factory._attach_session_state(workflow)
         return workflow
+
+    async def _tool_step(self, row: Any) -> Any:
+        """Build the tool now, while the session is open; call it when the step runs."""
+        from agno.workflow.step import Step
+
+        from app.agent_runtime.flow_steps import tool_step_executor
+        from app.db.repositories import ToolDefinitionRepository, check_tool_step
+        from app.tools.direct_call import DirectCallError, prepare_tool_function
+
+        context = self.agent_factory.context
+        session = self.agent_factory.repo.session
+        tool = await ToolDefinitionRepository(session, context).get(row.tool_definition_id)
+        if tool is None:
+            raise LookupError(f"Tool for flow step {row.name!r} not found")
+        check_tool_step(tool, row.tool_function, row.tool_arguments)
+        try:
+            target = await prepare_tool_function(session, context, tool, row.tool_function)
+        except DirectCallError as exc:
+            raise ValueError(f"Flow step {row.name!r}: {exc}") from exc
+        return Step(
+            name=row.name,
+            step_id=str(row.id),
+            executor=tool_step_executor(
+                target, dict(row.tool_arguments or {}), step_name=row.name
+            ),
+            description=f"Tool {tool.slug}.{row.tool_function}",
+            max_retries=0,
+        )
 
 
 # Backwards-compatible aliases used by earlier scaffold files/tests.

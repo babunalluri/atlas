@@ -117,7 +117,7 @@ export function WingList({
   async function onDelete(wing: WingSummary) {
     if (
       !window.confirm(
-        `Delete “${wing.name}”? Its dashboards and user access go with it. Teams, workflows and tools stay.`,
+        `Delete “${wing.name}”? Its dashboards and user access go with it. Teams, flows and tools stay.`,
       )
     ) {
       return;

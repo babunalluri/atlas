@@ -100,7 +100,7 @@ export function WorkspaceDashboardView({
               <p className="mt-1 text-xs text-slate-muted">Published / total</p>
             </div>
             <div className="surface-panel rounded-xl p-4">
-              <p className="th-label">Workflows</p>
+              <p className="th-label">Flows</p>
               <p className="mt-2 text-xl font-semibold tnum">
                 {data.catalog.published_workflows}/{data.catalog.workflows}
               </p>

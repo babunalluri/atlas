@@ -382,11 +382,29 @@ export interface TeamDraftInput {
   settings: TeamSettings;
 }
 
+/** agent / team: one target. agents: several agents side by side. tool: one tool function. */
+export type WorkflowStepType = "agent" | "team" | "agents" | "tool";
+
+export interface WorkflowStepAgent {
+  configId: string;
+  name: string;
+  slug: string;
+  versionId?: string;
+  version?: number;
+  status?: string;
+}
+
 export interface WorkflowStep {
   id?: string;
   name: string;
-  targetType: "agent" | "team";
+  targetType: WorkflowStepType;
+  /** The agent, team or tool. Empty for an `agents` step. */
   targetConfigId: string;
+  /** The agents of an `agents` step, in order. */
+  agents?: WorkflowStepAgent[];
+  toolFunction?: string | null;
+  /** Arguments for a `tool` step; strings may use {{input}} and {{previous}}. */
+  toolArguments?: Record<string, unknown> | null;
   targetVersionId?: string;
   targetName?: string;
   targetSlug?: string;

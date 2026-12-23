@@ -442,7 +442,7 @@ export function CustomerChat({
           preview: false,
         });
       } else {
-        throw new Error("Workflow id is missing for authenticated run");
+        throw new Error("Flow id is missing for authenticated run");
       }
       if (streamResult.lastEventId) {
         lastEventIdRef.current = streamResult.lastEventId;
@@ -657,7 +657,7 @@ export function CustomerChat({
                 href={`/t/${surface.tenant.slug}/chat`}
                 className="mt-4 text-xs font-medium text-slate-muted transition hover:text-[var(--tenant-accent)]"
               >
-                ← All workflows & teams
+                ← All flows & teams
               </Link>
             </aside>
           ) : null}
@@ -717,7 +717,7 @@ export function CustomerChat({
                         : "border-line text-slate-muted hover:border-line-strong hover:text-ink"
                     }`}
                   >
-                    Full workflow
+                    Full flow
                   </button>
                   {workflowTeams.map((team) => (
                     <button
@@ -751,7 +751,7 @@ export function CustomerChat({
                   : [
                       "What can you help me with?",
                       "Walk me through the next steps.",
-                      "Summarize what this workflow is for.",
+                      "Summarize what this flow is for.",
                     ]
               }
               onStarter={(text) => {

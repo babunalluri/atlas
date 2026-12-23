@@ -319,6 +319,9 @@ class WorkflowStep(Base, TenantScoped, TimestampMixin):
     agent_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     team_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     team_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    tool_definition_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    tool_function: Mapped[str | None] = mapped_column(String(120))
+    tool_arguments: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     condition_expression: Mapped[str | None] = mapped_column(String(1000))
     __table_args__ = (
         ForeignKeyConstraint(
@@ -343,16 +346,65 @@ class WorkflowStep(Base, TenantScoped, TimestampMixin):
             ondelete="RESTRICT",
             name="fk_workflow_step_tenant_team_version",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "tool_definition_id"],
+            ["tool_definitions.tenant_id", "tool_definitions.id"],
+            ondelete="RESTRICT",
+            name="fk_workflow_step_tenant_tool",
+        ),
         CheckConstraint(
-            "(target_type = 'agent' AND agent_config_id IS NOT NULL AND "
-            "agent_version_id IS NOT NULL AND team_config_id IS NULL AND team_version_id IS NULL) "
-            "OR (target_type = 'team' AND team_config_id IS NOT NULL AND "
-            "team_version_id IS NOT NULL AND agent_config_id IS NULL AND agent_version_id IS NULL)",
+            "(target_type = 'agent' AND agent_config_id IS NOT NULL "
+            "AND agent_version_id IS NOT NULL "
+            "AND team_config_id IS NULL AND team_version_id IS NULL "
+            "AND tool_definition_id IS NULL AND tool_function IS NULL) "
+            "OR (target_type = 'team' AND team_config_id IS NOT NULL "
+            "AND team_version_id IS NOT NULL "
+            "AND agent_config_id IS NULL AND agent_version_id IS NULL "
+            "AND tool_definition_id IS NULL AND tool_function IS NULL) "
+            "OR (target_type = 'agents' AND agent_config_id IS NULL AND agent_version_id IS NULL "
+            "AND team_config_id IS NULL AND team_version_id IS NULL "
+            "AND tool_definition_id IS NULL AND tool_function IS NULL) "
+            "OR (target_type = 'tool' AND tool_definition_id IS NOT NULL "
+            "AND tool_function IS NOT NULL "
+            "AND agent_config_id IS NULL AND agent_version_id IS NULL "
+            "AND team_config_id IS NULL AND team_version_id IS NULL)",
             name="ck_workflow_step_target",
         ),
+        UniqueConstraint("tenant_id", "id", name="uq_workflow_step_tenant_id"),
+        Index("ix_workflow_steps_tenant_tool", "tenant_id", "tool_definition_id"),
         Index("uq_workflow_step_position", "workflow_version_id", "position", unique=True),
     )
 
+
+
+class WorkflowStepAgent(Base, TenantScoped, TimestampMixin):
+    """One agent of a parallel-agents flow step, pinned to a version."""
+
+    __tablename__ = "workflow_step_agents"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workflow_step_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    agent_config_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agent_version_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "workflow_step_id"],
+            ["workflow_steps.tenant_id", "workflow_steps.id"],
+            ondelete="CASCADE",
+            name="fk_workflow_step_agent_tenant_step",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "agent_config_id", "agent_version_id"],
+            ["agent_versions.tenant_id", "agent_versions.agent_config_id", "agent_versions.id"],
+            ondelete="RESTRICT",
+            name="fk_workflow_step_agent_tenant_agent_version",
+        ),
+        UniqueConstraint("workflow_step_id", "agent_config_id", name="uq_workflow_step_agent"),
+        UniqueConstraint(
+            "workflow_step_id", "position", name="uq_workflow_step_agent_position"
+        ),
+        Index("ix_workflow_step_agents_tenant_agent", "tenant_id", "agent_config_id"),
+    )
 
 class WingStatus(enum.StrEnum):
     draft = "draft"

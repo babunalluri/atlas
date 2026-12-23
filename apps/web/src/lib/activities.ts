@@ -153,7 +153,7 @@ export function activityTargetTypeLabel(
 ): string {
   if (type === "agent") return "Agent";
   if (type === "team") return "Team";
-  return "Workflow";
+  return "Flow";
 }
 
 /** Fixed fallback when workspace timezone is unknown (SSR-safe). */

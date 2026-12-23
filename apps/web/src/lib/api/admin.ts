@@ -47,6 +47,7 @@ import type {
   ToolValidation,
   UserMemory,
   WorkflowConfig,
+  WorkflowStep,
   WorkflowAssignments,
   WorkflowDraftInput,
   WorkflowSummary,
@@ -219,14 +220,72 @@ interface BackendWorkflowStep {
   id: string;
   position: number;
   name: string;
-  target_type: "agent" | "team";
-  target_config_id: string;
-  target_version_id: string;
+  target_type: WorkflowStep["targetType"];
+  target_config_id: string | null;
+  target_version_id: string | null;
   target_name: string;
   target_slug: string;
   target_version: number;
   target_status: WorkflowConfig["status"];
+  agents?: Array<{
+    config_id: string;
+    version_id: string;
+    name: string;
+    slug: string;
+    version: number;
+    status: string;
+  }>;
+  tool_function?: string | null;
+  tool_arguments?: Record<string, unknown> | null;
   condition_expression: string | null;
+}
+
+export function mapWorkflowStep(step: BackendWorkflowStep): WorkflowStep {
+  return {
+    id: step.id,
+    name: step.name,
+    targetType: step.target_type,
+    targetConfigId: step.target_config_id ?? "",
+    targetVersionId: step.target_version_id ?? undefined,
+    targetName: step.target_name,
+    targetSlug: step.target_slug,
+    targetVersion: step.target_version,
+    targetStatus: step.target_status,
+    agents: (step.agents ?? []).map((agent) => ({
+      configId: agent.config_id,
+      versionId: agent.version_id,
+      name: agent.name,
+      slug: agent.slug,
+      version: agent.version,
+      status: agent.status,
+    })),
+    toolFunction: step.tool_function ?? null,
+    toolArguments: step.tool_arguments ?? null,
+    conditionExpression: step.condition_expression,
+  };
+}
+
+export function backendWorkflowStep(step: WorkflowStep) {
+  const base = {
+    name: step.name,
+    target_type: step.targetType,
+    condition_expression: step.conditionExpression || null,
+  };
+  if (step.targetType === "agents") {
+    return {
+      ...base,
+      agent_config_ids: (step.agents ?? []).map((agent) => agent.configId),
+    };
+  }
+  if (step.targetType === "tool") {
+    return {
+      ...base,
+      target_config_id: step.targetConfigId,
+      tool_function: step.toolFunction ?? "",
+      tool_arguments: step.toolArguments ?? {},
+    };
+  }
+  return { ...base, target_config_id: step.targetConfigId };
 }
 
 interface BackendWorkflowVersion {
@@ -421,18 +480,7 @@ function mapWorkflow(raw: BackendWorkflow): WorkflowConfig {
     description: raw.description ?? "",
     mode: editable?.mode ?? "sequential",
     status: raw.published ? "published" : "draft",
-    steps: (editable?.steps ?? []).map((step) => ({
-      id: step.id,
-      name: step.name,
-      targetType: step.target_type,
-      targetConfigId: step.target_config_id,
-      targetVersionId: step.target_version_id,
-      targetName: step.target_name,
-      targetSlug: step.target_slug,
-      targetVersion: step.target_version,
-      targetStatus: step.target_status,
-      conditionExpression: step.condition_expression,
-    })),
+    steps: (editable?.steps ?? []).map(mapWorkflowStep),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 0,
     publishedVersion: raw.published?.version ?? null,
     updatedAt: raw.updated_at,
@@ -1422,12 +1470,7 @@ export async function saveWorkflowDraft(
         name: draft.name,
         description: draft.description,
         mode: draft.mode,
-        steps: draft.steps.map((step) => ({
-          name: step.name,
-          target_type: step.targetType,
-          target_config_id: step.targetConfigId,
-          condition_expression: step.conditionExpression || null,
-        })),
+        steps: draft.steps.map(backendWorkflowStep),
       },
     }),
   );
@@ -1502,18 +1545,7 @@ export async function getWorkflowVersion(
     version: raw.version,
     status: raw.status,
     mode: raw.mode,
-    steps: (raw.steps ?? []).map((step) => ({
-      id: step.id,
-      name: step.name,
-      targetType: step.target_type,
-      targetConfigId: step.target_config_id,
-      targetVersionId: step.target_version_id,
-      targetName: step.target_name,
-      targetSlug: step.target_slug,
-      targetVersion: step.target_version,
-      targetStatus: step.target_status,
-      conditionExpression: step.condition_expression,
-    })),
+    steps: (raw.steps ?? []).map(mapWorkflowStep),
     createdAt: raw.created_at,
   };
 }
@@ -1534,6 +1566,34 @@ export async function restoreWorkflowVersion(
       },
     ),
   );
+}
+
+export interface ToolFunctionInfo {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  requiresApproval: boolean;
+}
+
+/** The functions a tool exposes, for a flow tool step. */
+export async function listToolFunctions(
+  accessToken: string,
+  toolId: string,
+): Promise<ToolFunctionInfo[]> {
+  const raw = await apiFetch<{
+    functions: Array<{
+      name: string;
+      description: string;
+      parameters: Record<string, unknown>;
+      requires_approval: boolean;
+    }>;
+  }>(`/admin/tools/${encodeURIComponent(toolId)}/functions`, { accessToken });
+  return raw.functions.map((fn) => ({
+    name: fn.name,
+    description: fn.description,
+    parameters: fn.parameters,
+    requiresApproval: fn.requires_approval,
+  }));
 }
 
 export async function deleteWorkflow(

@@ -101,7 +101,7 @@ export function WorkflowList({
             setError(
               reason instanceof Error
                 ? reason.message
-                : "Failed to load workflows",
+                : "Failed to load flows",
             );
           }
         } finally {
@@ -260,7 +260,7 @@ export function WorkflowList({
       router.push(`/admin/workflows/${cloned.id}`);
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Failed to clone workflow",
+        reason instanceof Error ? reason.message : "Failed to clone flow",
       );
       setCloningIds((current) => {
         const next = new Set(current);
@@ -292,7 +292,7 @@ export function WorkflowList({
       }
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Failed to delete workflow",
+        reason instanceof Error ? reason.message : "Failed to delete flow",
       );
     } finally {
       setDeletingIds((current) => {
@@ -308,10 +308,10 @@ export function WorkflowList({
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Workflows
+            Flows
           </h1>
           <p className="mt-0.5 text-sm text-slate-muted">
-            Connect teams and agents into a step-by-step flow users can run.
+            Connect agents, teams and tools into a step-by-step flow users can run.
           </p>
         </div>
         <Link
@@ -328,7 +328,7 @@ export function WorkflowList({
         <CatalogControls
           query={query}
           total={pageData.total}
-          noun="workflows"
+          noun="flows"
           loading={loading}
           onChange={setQuery}
         />
@@ -424,8 +424,8 @@ export function WorkflowList({
           {pageData.items.length === 0 ? (
             <li className="px-4 py-10 text-center text-sm text-slate-muted">
               {query.q || query.status !== "all"
-                ? "No workflows match this search."
-                : "No workflows yet — create one above."}
+                ? "No flows match this search."
+                : "No flows yet — create one above."}
             </li>
           ) : null}
         </ul>

@@ -96,7 +96,7 @@ export function McpServerPanel({
           <h2 className="text-lg font-semibold">Least-privilege scopes</h2>
           <ul className="mt-3 space-y-2 text-sm text-slate-muted">
             <li><code>mcp:access</code> — connect and negotiate MCP.</li>
-            <li><code>mcp:read</code> — discover tenant agents, teams, and workflows.</li>
+            <li><code>mcp:read</code> — discover tenant agents, teams, and flows.</li>
             <li><code>mcp:run</code> — run published resources.</li>
             <li><code>mcp:sessions:read</code> — read accessible session metadata.</li>
           </ul>

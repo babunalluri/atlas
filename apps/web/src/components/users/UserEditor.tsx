@@ -559,9 +559,9 @@ export function UserEditor({
       <section className="rounded-xl border border-line bg-raised/40 p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">Assigned workflows</h2>
+            <h2 className="text-sm font-semibold">Assigned flows</h2>
             <p className="text-xs text-slate-muted">
-              Published workflows this user can open in chat.
+              Published flows this user can open in chat.
             </p>
           </div>
           <Badge tone="info">{form.workflowIds.length} selected</Badge>
@@ -589,7 +589,7 @@ export function UserEditor({
           ))}
           {publishedWorkflows.length === 0 ? (
             <li className="px-3 py-4 text-center text-sm text-slate-muted">
-              Publish a workflow first, then assign it here.
+              Publish a flow first, then assign it here.
             </li>
           ) : null}
         </ul>

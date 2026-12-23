@@ -44,7 +44,7 @@ export function PublicApiPanel() {
           setError(
             reason instanceof Error
               ? reason.message
-              : "Failed to load workflows",
+              : "Failed to load flows",
           );
         }
       } finally {
@@ -65,7 +65,7 @@ export function PublicApiPanel() {
           </h1>
           <p className="mt-0.5 text-sm text-slate-muted">
             Share hosted customer chat embeds, or paste a service account token
-            to test runs against a published workflow and team.{" "}
+            to test runs against a published flow and team.{" "}
             <Link
               href="/admin/service-accounts"
               className="text-teal hover:text-teal-bright"

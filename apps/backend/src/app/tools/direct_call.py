@@ -119,15 +119,14 @@ async def describe_tool_functions(
     return described
 
 
-async def call_tool_function(
-    session: AsyncSession,
-    context: TenantContext,
-    tool: ToolDefinition,
-    function: str,
-    arguments: dict[str, Any],
-) -> Any:
-    if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
-        raise DirectCallError("Tool arguments are too large")
+async def prepare_tool_function(
+    session: AsyncSession, context: TenantContext, tool: ToolDefinition, function: str
+) -> CallableFunction:
+    """Build the tool now and return one function, ready to invoke later.
+
+    Flow steps call this while the flow is built (the DB session is open) and
+    invoke the function when the step runs.
+    """
     functions = await _build_functions(session, context, tool)
     target = functions.get(function)
     if target is None:
@@ -138,6 +137,12 @@ async def call_tool_function(
             "This function needs human approval. Run it through a team or agent instead.",
             status_code=403,
         )
+    return target
+
+
+async def invoke_tool_function(target: CallableFunction, arguments: dict[str, Any]) -> Any:
+    if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
+        raise DirectCallError("Tool arguments are too large")
     try:
         if inspect.iscoroutinefunction(target.entrypoint):
             result = await asyncio.wait_for(
@@ -152,10 +157,23 @@ async def call_tool_function(
         if inspect.isawaitable(result):
             result = await asyncio.wait_for(result, timeout=CALL_TIMEOUT_SECONDS)
     except TypeError as exc:
-        raise DirectCallError(f"Bad arguments for {function}: {exc}") from exc
+        raise DirectCallError(f"Bad arguments for {target.name}: {exc}") from exc
     except TimeoutError as exc:
         raise DirectCallError("Tool call timed out", status_code=504) from exc
     return _jsonable(result)
+
+
+async def call_tool_function(
+    session: AsyncSession,
+    context: TenantContext,
+    tool: ToolDefinition,
+    function: str,
+    arguments: dict[str, Any],
+) -> Any:
+    if len(json.dumps(arguments, default=str).encode("utf-8")) > MAX_ARGUMENT_BYTES:
+        raise DirectCallError("Tool arguments are too large")
+    target = await prepare_tool_function(session, context, tool, function)
+    return await invoke_tool_function(target, arguments)
 
 
 def _jsonable(value: Any) -> Any:

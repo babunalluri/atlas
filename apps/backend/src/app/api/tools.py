@@ -30,6 +30,7 @@ from app.db.repositories import (
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 from app.tools.custom import CUSTOM_TOOL_BY_KEY
+from app.tools.direct_call import DirectCallError, describe_tool_functions
 from app.tools.providers import (
     PROVIDERS,
     custom_tool_catalog,
@@ -440,6 +441,21 @@ async def get_tool(
     return _out(row)
 
 
+@router.get("/{tool_id}/functions")
+async def list_tool_functions(
+    tool_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> dict[str, Any]:
+    """The functions a tool exposes, for picking one in a flow tool step."""
+    row = await ToolDefinitionRepository(session, context).get(tool_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        functions = await describe_tool_functions(session, context, row)
+    except DirectCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"id": str(row.id), "slug": row.slug, "name": row.name, "functions": functions}
+
+
 @router.post("/{tool_id}/clone", response_model=ToolDefinitionOut, status_code=201)
 async def clone_tool(
     tool_id: uuid.UUID,
@@ -702,6 +718,8 @@ async def delete_tool(
 ) -> Response:
     try:
         deleted = await ToolDefinitionRepository(session, context).delete(tool_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
