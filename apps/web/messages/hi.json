@@ -30,7 +30,8 @@
       "build": "बनाएँ",
       "monitor": "निगरानी",
       "configure": "कॉन्फ़िगर करें",
-      "platform": "प्लेटफ़ॉर्म"
+      "platform": "प्लेटफ़ॉर्म",
+      "support": "सपोर्ट"
     },
     "items": {
       "workflows": "फ़्लो",
@@ -51,6 +52,8 @@
       "tracesHint": "चैट लॉग, रन और त्रुटियाँ",
       "activities": "गतिविधियाँ",
       "activitiesHint": "हर बातचीत और रन",
+      "supportTickets": "सपोर्ट टिकट",
+      "supportTicketsHint": "गतिविधियों पर खोले गए टिकट, L1 और L2 सपोर्ट द्वारा संभाले जाते हैं",
       "approvals": "अनुमोदन",
       "approvalsHint": "रोके गए टूल एक्शन जो आपके निर्णय की प्रतीक्षा कर रहे हैं",
       "schedules": "शेड्यूल",

@@ -6,7 +6,7 @@ import { Button, buttonClassName } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
 import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { deleteTenantUser, updateTenantUser } from "@/lib/api/admin";
-import { isProtectedAdminRole, type TenantUser } from "@/lib/api/types";
+import { isProtectedAdminRole, roleBadge, type TenantUser } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { cn, formatRelative } from "@/lib/utils";
 import { AdminFormDialog } from "@/components/ui/AdminFormDialog";
@@ -197,11 +197,7 @@ export function UserList({ initialUsers }: { initialUsers: TenantUser[] }) {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    <Badge
-                      tone={user.role === "tenant_admin" ? "info" : "neutral"}
-                    >
-                      {user.role === "tenant_admin" ? "Admin" : "User"}
-                    </Badge>
+                    <Badge tone={roleBadge(user.role).tone}>{roleBadge(user.role).label}</Badge>
                     {!user.isActive ? (
                       <Badge tone="warning">Inactive</Badge>
                     ) : null}

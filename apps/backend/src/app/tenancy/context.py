@@ -24,6 +24,17 @@ class TenantContext:
     def can_approve(self) -> bool:
         return self.can_administer()
 
+    @property
+    def support_level(self) -> int | None:
+        """1 or 2 for support desk users, else None. Admins are not support users."""
+        if self.principal_type != "user":
+            return None
+        return {Role.support_l1: 1, Role.support_l2: 2}.get(self.role)
+
+    def can_support(self) -> bool:
+        """Can open the Support Tickets desk (admins and both support levels)."""
+        return self.can_administer() or self.support_level is not None
+
     def has_scope(self, required: str) -> bool:
         return "agent_os:admin" in self.scopes or "*" in self.scopes or required in self.scopes
 

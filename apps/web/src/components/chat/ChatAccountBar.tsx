@@ -16,7 +16,7 @@ import { getWorkspaceInfo } from "@/lib/api/admin";
 import {
   sessionLooksSignedIn,
 } from "@/lib/auth/auth-session";
-import { canOpenOrgAdmin, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
+import { adminHomeHref, canOpenAdminApp, isSupportOnly } from "@/lib/auth/desk-admin";
 import { signOutFederated } from "@/lib/auth/federated-signout";
 import { localePrefixedPath } from "@/lib/auth/post-login";
 import { useAgentOsToken } from "@/lib/auth/token";
@@ -48,14 +48,15 @@ export function ChatAccountBar({
   const { data: session, status } = useSession();
   const { openSignIn } = useSignInModal();
   const { getAccessToken, isLoaded, isSignedIn } = useAgentOsToken();
-  const [canAdminister, setCanAdminister] = useState(false);
+  // Admin link target: the org admin, or the Support desk for support users.
+  const [adminLink, setAdminLink] = useState<{ href: string; support: boolean } | null>(null);
   const localTheme = useSurfaceTheme("workspace");
   const theme = themeProp ?? localTheme.theme;
   const changeTheme = onThemeChange ?? localTheme.changeTheme;
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn) {
-      setCanAdminister(false);
+      setAdminLink(null);
       return;
     }
     let cancelled = false;
@@ -63,9 +64,15 @@ export function ChatAccountBar({
       try {
         const token = await getAccessToken();
         const workspace = await getWorkspaceInfo(token);
-        if (!cancelled) setCanAdminister(canOpenOrgAdmin(workspace));
+        if (!cancelled) {
+          setAdminLink(
+            canOpenAdminApp(workspace)
+              ? { href: adminHomeHref(workspace), support: isSupportOnly(workspace) }
+              : null,
+          );
+        }
       } catch {
-        if (!cancelled) setCanAdminister(false);
+        if (!cancelled) setAdminLink(null);
       }
     })();
     return () => {
@@ -98,14 +105,14 @@ export function ChatAccountBar({
 
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-      {canAdminister ? (
+      {adminLink ? (
         <a
-          href={localePrefixedPath(locale, ORG_ADMIN_HREF)}
-          title="Open organization admin"
+          href={localePrefixedPath(locale, adminLink.href)}
+          title={adminLink.support ? "Open the support desk" : "Open organization admin"}
           className={buttonClassName({ variant: "secondary", size: "sm" })}
         >
           <AdminIcon className={BUTTON_ICON_CLASS} />
-          Admin
+          {adminLink.support ? "Support desk" : "Admin"}
         </a>
       ) : null}
       <ThemeToggle theme={theme} onChange={changeTheme} />

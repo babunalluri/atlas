@@ -442,6 +442,13 @@ async def get_activity(
     activity_id: uuid.UUID, context: AdminContext, session: TenantSession
 ) -> ActivityDetailOut:
     row = await _get_row(session, context, activity_id)
+    return await build_activity_detail(session, context, row)
+
+
+async def build_activity_detail(
+    session: AsyncSession, context: TenantContext, row: ConversationSession
+) -> ActivityDetailOut:
+    """The full activity view. Callers must have checked access to ``row``."""
     traces = list(
         (
             await session.scalars(

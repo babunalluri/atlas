@@ -30,7 +30,8 @@
       "build": "Créer",
       "monitor": "Surveiller",
       "configure": "Configurer",
-      "platform": "Plateforme"
+      "platform": "Plateforme",
+      "support": "Support"
     },
     "items": {
       "workflows": "Flux",
@@ -51,6 +52,8 @@
       "tracesHint": "Journaux de chat, exécutions et erreurs",
       "activities": "Activités",
       "activitiesHint": "Chaque conversation et exécution",
+      "supportTickets": "Tickets de support",
+      "supportTicketsHint": "Tickets ouverts sur des activités, traités par le support N1 et N2",
       "approvals": "Approbations",
       "approvalsHint": "Actions d'outils en pause en attente de vous",
       "schedules": "Planifications",

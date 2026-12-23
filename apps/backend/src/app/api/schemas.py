@@ -14,6 +14,8 @@ from app.tools.providers import (
 )
 from app.tools.toolkit_catalog import TOOLKIT_SPECS
 
+TenantUserRole = Literal["tenant_admin", "end_user", "support_l1", "support_l2"]
+
 
 class ToolBindingIn(BaseModel):
     tool_key: Literal["web_search", "rest_read", "rest_mutate"] | None = None
@@ -664,7 +666,7 @@ class TenantUserCreateIn(BaseModel):
     )
     password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     password_confirm: SecretStr | None = Field(default=None, max_length=256)
-    role: Literal["tenant_admin", "end_user"] = "end_user"
+    role: TenantUserRole = "end_user"
     is_active: bool = True
     timezone: str = Field(default="UTC", max_length=100)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
@@ -764,7 +766,7 @@ class TenantUserUpdateIn(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=40)
-    role: Literal["tenant_admin", "end_user"] | None = None
+    role: TenantUserRole | None = None
     is_active: bool | None = None
     timezone: str | None = Field(default=None, max_length=100)
     workflow_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)

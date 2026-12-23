@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
 from app.credentials.provider import AwsKmsCipher, LocalFernetCipher
-from app.db.models import Role
+from app.db.models import MEMBER_ROLES
 from app.db.repositories import UserVaultRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/me/vault", tags=["user-vault"])
 MeContext = Annotated[
     TenantContext,
     Depends(
-        require_roles(Role.platform_admin, Role.tenant_admin, Role.end_user)
+        require_roles(*MEMBER_ROLES)
     ),
 ]
 

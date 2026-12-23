@@ -90,7 +90,8 @@
       "build": "Build",
       "monitor": "Monitor",
       "configure": "Configure",
-      "platform": "Platform"
+      "platform": "Platform",
+      "support": "Support"
     },
     "items": {
       "workflows": "Flows",
@@ -111,6 +112,8 @@
       "tracesHint": "Chat logs, runs, and errors",
       "activities": "Activities",
       "activitiesHint": "Every conversation and run",
+      "supportTickets": "Support Tickets",
+      "supportTicketsHint": "Tickets raised on activities, worked by L1 and L2 support",
       "approvals": "Approvals",
       "approvalsHint": "Paused tool actions waiting on you",
       "schedules": "Schedules",

@@ -149,6 +149,13 @@ def wing_granted_targets(tenant_id: uuid.UUID, user_id: str, column: Any) -> Sel
     )
 
 
+# Roles a workspace admin can give a user (platform_admin is never assignable here).
+ASSIGNABLE_ROLES = frozenset(
+    {Role.tenant_admin, Role.end_user, Role.support_l1, Role.support_l2}
+)
+ASSIGNABLE_ROLES_ERROR = "Tenant users must be tenant_admin, end_user, support_l1 or support_l2"
+
+
 class TenantRepository:
     def __init__(self, session: AsyncSession, context: TenantContext) -> None:
         session_tenant = session.info.get("tenant_id")
@@ -1369,8 +1376,8 @@ class MembershipRepository(TenantRepository):
         existing = await self.get_by_user_id(user_id)
         if existing is not None:
             raise ValueError("A user with this ID already exists in the tenant")
-        if role not in {Role.tenant_admin, Role.end_user}:
-            raise ValueError("Tenant users must be tenant_admin or end_user")
+        if role not in ASSIGNABLE_ROLES:
+            raise ValueError(ASSIGNABLE_ROLES_ERROR)
         membership = Membership(
             id=new_id(),
             tenant_id=self.context.tenant_id,
@@ -1418,8 +1425,8 @@ class MembershipRepository(TenantRepository):
         if timezone is not None:
             membership.timezone = timezone
         if role is not None:
-            if role not in {Role.tenant_admin, Role.end_user}:
-                raise ValueError("Tenant users must be tenant_admin or end_user")
+            if role not in ASSIGNABLE_ROLES:
+                raise ValueError(ASSIGNABLE_ROLES_ERROR)
             membership.role = role
         if is_active is not None:
             membership.is_active = is_active

@@ -1,7 +1,12 @@
 import { locales } from "@/i18n/routing";
 import { tokenIsPlatformAdmin } from "@/lib/auth/access-context";
 import { safeAuthCallbackUrl } from "@/lib/auth/callback-url";
-import { canOpenOrgAdmin, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
+import {
+  canOpenAdminApp,
+  isSupportOnly,
+  ORG_ADMIN_HREF,
+  SUPPORT_DESK_HREF,
+} from "@/lib/auth/desk-admin";
 import {
   decodeJwtPayload,
   firstStringClaim,
@@ -32,6 +37,8 @@ const ORG_ROLE_RANK: Record<string, number> = {
 export type PostLoginWorkspace = {
   slug?: string | null;
   can_administer?: boolean;
+  can_support?: boolean;
+  role?: string | null;
 };
 
 /**
@@ -126,11 +133,13 @@ export function allowsAdminApp(input: {
   orgRole?: string | null;
   workspace?: {
     can_administer?: boolean;
+    can_support?: boolean;
     role?: string | null;
   } | null;
 }): boolean {
   if (claimsAllowAdmin(input)) return true;
-  return canOpenOrgAdmin(input.workspace);
+  // Support users get the admin app too; the shell limits them to the desk.
+  return canOpenAdminApp(input.workspace);
 }
 
 export function defaultAdminLandingHref(input: {
@@ -171,6 +180,9 @@ export async function resolvePostLoginHref(input: {
     workspace?.can_administer === false ? false : jwtAdmin;
 
   if (!canAdmin) {
+    if (isSupportOnly(workspace)) {
+      return callback && callback.includes(SUPPORT_DESK_HREF) ? callback : SUPPORT_DESK_HREF;
+    }
     const slug = workspace?.slug?.trim();
     if (slug) return workspaceDeskHref(slug);
     return "/chat";

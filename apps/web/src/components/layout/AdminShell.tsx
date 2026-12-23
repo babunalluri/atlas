@@ -21,6 +21,7 @@ import {
 } from "@/components/layout/ThemeToggle";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { filterAdminNavItems } from "@/lib/admin-nav";
+import { isSupportOnly, SUPPORT_DESK_HREF } from "@/lib/auth/desk-admin";
 import { buttonClassName } from "@/components/ui/Button";
 import { BUTTON_ICON_CLASS, WorkspaceIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
@@ -94,6 +95,13 @@ const icons = {
     <>
       <path d="M8 6h13M8 12h13M8 18h13" />
       <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </>,
+  ),
+  support: icon(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="m5.6 5.6 3.9 3.9M14.5 14.5l3.9 3.9M18.4 5.6l-3.9 3.9M9.5 14.5l-3.9 3.9" />
     </>,
   ),
   knowledge: icon(
@@ -218,7 +226,7 @@ const icons = {
   ),
 };
 
-function useLocalizedNav(isPlatformAdmin: boolean) {
+function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
   const t = useTranslations("nav");
   return useMemo(() => {
     const item = (
@@ -232,6 +240,15 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       hint: t(`items.${navKey}Hint`),
       icon,
     });
+    if (supportOnly) {
+      // Support users get the desk and nothing else; the API enforces the same.
+      return [
+        {
+          label: t("groups.support"),
+          items: [item(SUPPORT_DESK_HREF, "supportTickets", icons.support)],
+        },
+      ];
+    }
     const groups = [
       {
         label: t("groups.build"),
@@ -249,6 +266,7 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
         label: t("groups.monitor"),
         items: [
           item("/admin/activities", "activities", icons.activities),
+          item(SUPPORT_DESK_HREF, "supportTickets", icons.support),
           item("/admin/approvals", "approvals", icons.approvals),
           item("/admin/schedules", "schedules", icons.schedules),
           item("/admin/metrics", "metrics", icons.metrics),
@@ -291,19 +309,21 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       },
       ...groups,
     ];
-  }, [isPlatformAdmin, t]);
+  }, [isPlatformAdmin, supportOnly, t]);
 }
 
 function NavLinks({
   pathname,
   isPlatformAdmin,
+  supportOnly,
   onNavigate,
 }: {
   pathname: string;
   isPlatformAdmin: boolean;
+  supportOnly: boolean;
   onNavigate?: () => void;
 }) {
-  const groups = useLocalizedNav(isPlatformAdmin);
+  const groups = useLocalizedNav(isPlatformAdmin, supportOnly);
   // Ignore repeat clicks while a navigation is still in flight (slow RSC).
   const pendingHref = useRef<string | null>(null);
 
@@ -381,6 +401,7 @@ export function AdminShell({
   const { theme, changeTheme } = useSurfaceTheme("admin");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [supportOnly, setSupportOnly] = useState(false);
   const [selectedTenantName, setSelectedTenantName] = useState<string | null>(
     null,
   );
@@ -483,7 +504,11 @@ export function AdminShell({
           setWorkspaceHref(`/t/${slug}/chat`);
         }
         if (workspace.can_administer === false) {
-          router.replace(`/t/${workspace.slug}/chat`);
+          if (isSupportOnly(workspace)) {
+            setSupportOnly(true);
+          } else {
+            router.replace(`/t/${workspace.slug}/chat`);
+          }
         }
       } catch {
         // Ignore — individual pages still surface API errors.
@@ -498,6 +523,11 @@ export function AdminShell({
   useEffect(() => {
     setMobileNavOpen(false);
   }, [pathname]);
+
+  const offDesk = supportOnly && !pathname.startsWith(SUPPORT_DESK_HREF);
+  useEffect(() => {
+    if (offDesk) router.replace(SUPPORT_DESK_HREF);
+  }, [offDesk, router]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -616,6 +646,7 @@ export function AdminShell({
               <NavLinks
                 pathname={pathname}
                 isPlatformAdmin={isPlatformAdmin}
+                supportOnly={supportOnly}
                 onNavigate={() => setMobileNavOpen(false)}
               />
             </aside>
@@ -625,10 +656,11 @@ export function AdminShell({
           <NavLinks
             pathname={pathname}
             isPlatformAdmin={isPlatformAdmin}
+            supportOnly={supportOnly}
           />
         </aside>
         <main className="overlay-y-auto flex min-h-0 min-w-0 flex-1 flex-col px-5 py-8">
-          {children}
+          {offDesk ? null : children}
         </main>
       </div>
     </div>

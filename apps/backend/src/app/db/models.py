@@ -36,6 +36,21 @@ class Role(enum.StrEnum):
     platform_admin = "platform_admin"
     tenant_admin = "tenant_admin"
     end_user = "end_user"
+    # Support desk: L1 claims and escalates tickets, L2 handles escalated ones.
+    # Neither can administer the workspace; they see an activity only through a ticket.
+    support_l1 = "support_l1"
+    support_l2 = "support_l2"
+
+
+SUPPORT_ROLES = frozenset({Role.support_l1, Role.support_l2})
+# Every signed-in workspace member; support users keep their end-user access.
+MEMBER_ROLES = (
+    Role.platform_admin,
+    Role.tenant_admin,
+    Role.end_user,
+    Role.support_l1,
+    Role.support_l2,
+)
 
 
 class AgentStatus(enum.StrEnum):
@@ -1240,6 +1255,68 @@ class ActivityFeedback(Base, TenantScoped):
         Index(
             "uq_activity_feedback_user_trace", "tenant_id", "trace_id", "user_id", unique=True
         ),
+    )
+
+
+class SupportTicket(Base, TenantScoped, TimestampMixin):
+    """A support request raised against one activity (conversation).
+
+    ``status`` is open (unclaimed), in_progress, escalated (waiting for L2) or
+    resolved. ``level`` is 1 until the ticket is escalated, then 2.
+    """
+
+    __tablename__ = "support_tickets"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    session_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    requester_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str | None] = mapped_column(String(2000))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    level: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    assignee_id: Mapped[str | None] = mapped_column(String(255))
+    escalated_by: Mapped[str | None] = mapped_column(String(255))
+    resolution: Mapped[str | None] = mapped_column(String(2000))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "session_id"],
+            ["conversation_sessions.tenant_id", "conversation_sessions.id"],
+            ondelete="CASCADE",
+            name="fk_support_tickets_session",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'in_progress', 'escalated', 'resolved')",
+            name="ck_support_tickets_status",
+        ),
+        CheckConstraint("level IN (1, 2)", name="ck_support_tickets_level"),
+        UniqueConstraint("tenant_id", "id", name="uq_support_tickets_tenant_id"),
+        Index("uq_support_tickets_number", "tenant_id", "number", unique=True),
+        Index("ix_support_tickets_tenant_status", "tenant_id", "status", "level"),
+        Index("ix_support_tickets_tenant_session", "tenant_id", "session_id"),
+    )
+
+
+class SupportTicketEvent(Base, TenantScoped):
+    """One step in a ticket's history: created, work_started, escalated, resolved."""
+
+    __tablename__ = "support_ticket_events"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    note: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "ticket_id"],
+            ["support_tickets.tenant_id", "support_tickets.id"],
+            ondelete="CASCADE",
+            name="fk_support_ticket_events_ticket",
+        ),
+        Index("ix_support_ticket_events_ticket", "tenant_id", "ticket_id", "created_at"),
     )
 
 

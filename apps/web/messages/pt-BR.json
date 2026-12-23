@@ -30,7 +30,8 @@
       "build": "Criar",
       "monitor": "Monitorar",
       "configure": "Configurar",
-      "platform": "Plataforma"
+      "platform": "Plataforma",
+      "support": "Suporte"
     },
     "items": {
       "workflows": "Fluxos",
@@ -51,6 +52,8 @@
       "tracesHint": "Logs de chat, execuções e erros",
       "activities": "Atividades",
       "activitiesHint": "Cada conversa e execução",
+      "supportTickets": "Tickets de suporte",
+      "supportTicketsHint": "Tickets abertos sobre atividades, atendidos pelo suporte N1 e N2",
       "approvals": "Aprovações",
       "approvalsHint": "Ações de ferramentas pausadas aguardando você",
       "schedules": "Agendamentos",

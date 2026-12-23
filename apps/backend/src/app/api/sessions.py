@@ -184,6 +184,92 @@ async def give_feedback(
     return {"id": str(existing.id), "run_id": trace.run_id, "rating": existing.rating}
 
 
+class SessionTicketIn(BaseModel):
+    message: str | None = Field(default=None, max_length=2000)
+
+
+def _requester_ticket(ticket: Any, events: list[Any]) -> dict[str, Any]:
+    # What the person who raised it sees: progress, not support's internal notes.
+    return {
+        "id": str(ticket.id),
+        "number": ticket.number,
+        "status": ticket.status,
+        "message": ticket.message,
+        "resolution": ticket.resolution,
+        "created_at": ticket.created_at.isoformat(),
+        "resolved_at": ticket.resolved_at.isoformat() if ticket.resolved_at else None,
+        "history": [
+            {"kind": event.kind, "at": event.created_at.isoformat()} for event in events
+        ],
+    }
+
+
+@router.get("/sessions/{external_session_id}/tickets")
+async def list_session_tickets(
+    external_session_id: str,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: Annotated[AsyncSession, Depends(tenant_session)],
+) -> list[dict[str, Any]]:
+    """Support tickets on this conversation, for the person who had it."""
+    from sqlalchemy import select
+
+    from app.db.models import SupportTicket, SupportTicketEvent
+
+    row = await SessionRepository(session, context).get_accessible(
+        external_session_id, allow_admin=False
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    tickets = list(
+        (
+            await session.scalars(
+                select(SupportTicket)
+                .where(
+                    SupportTicket.tenant_id == context.tenant_id,
+                    SupportTicket.session_id == row.id,
+                )
+                .order_by(SupportTicket.created_at.desc())
+            )
+        ).all()
+    )
+    events: dict[uuid.UUID, list[Any]] = {ticket.id: [] for ticket in tickets}
+    if tickets:
+        for event in (
+            await session.scalars(
+                select(SupportTicketEvent)
+                .where(
+                    SupportTicketEvent.tenant_id == context.tenant_id,
+                    SupportTicketEvent.ticket_id.in_(list(events)),
+                )
+                .order_by(SupportTicketEvent.created_at, SupportTicketEvent.id)
+            )
+        ).all():
+            events[event.ticket_id].append(event)
+    return [_requester_ticket(ticket, events[ticket.id]) for ticket in tickets]
+
+
+@router.post("/sessions/{external_session_id}/tickets", status_code=201)
+async def raise_session_ticket(
+    external_session_id: str,
+    body: SessionTicketIn,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: Annotated[AsyncSession, Depends(tenant_session)],
+) -> dict[str, Any]:
+    """Ask support for help with this conversation (owner only)."""
+    from app.support import tickets as desk
+
+    row = await SessionRepository(session, context).get_accessible(
+        external_session_id, allow_admin=False
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    try:
+        ticket = await desk.create_ticket(session, context, row, body.message)
+    except desk.TicketError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return _requester_ticket(ticket, [])
+
+
 @router.delete("/sessions/{external_session_id}", status_code=204)
 async def delete_session(
     external_session_id: str,

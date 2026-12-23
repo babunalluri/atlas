@@ -11,6 +11,7 @@ import {
 import { ApprovalBanner } from "@/components/chat/ApprovalBanner";
 import { ChatAccountBar } from "@/components/chat/ChatAccountBar";
 import { MessageComposer } from "@/components/chat/MessageComposer";
+import { ChatSupportButton } from "@/components/support/ChatSupportButton";
 import { ChatMessageList } from "@/components/chat/MessageList";
 import { SessionPicker } from "@/components/chat/SessionPicker";
 import { useSurfaceTheme } from "@/components/layout/ThemeToggle";
@@ -709,6 +710,12 @@ export function CustomerChat({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {!embedded &&
+                  useStaffAuth &&
+                  activeSessionId &&
+                  messages.some((message) => message.role === "assistant") ? (
+                    <ChatSupportButton key={activeSessionId} sessionId={activeSessionId} />
+                  ) : null}
                   {!embedded ? (
                     <Link
                       href={`/t/${surface.tenant.slug}/chat`}

@@ -20,6 +20,8 @@ import {
 } from "@/lib/api/admin";
 import {
   isProtectedAdminRole,
+  ROLE_OPTIONS,
+  roleBadge,
   type TeamSummary,
   type TenantUser,
   type TenantUserInput,
@@ -301,11 +303,7 @@ export function UserEditor({
                 <Badge tone={form.isActive ? "success" : "warning"}>
                   {form.isActive ? "active" : "inactive"}
                 </Badge>
-                <Badge
-                  tone={form.role === "tenant_admin" ? "info" : "neutral"}
-                >
-                  {form.role === "tenant_admin" ? "Admin" : "User"}
-                </Badge>
+                <Badge tone={roleBadge(form.role).tone}>{roleBadge(form.role).label}</Badge>
                 {initial.invitePending || needsIdentitySync ? (
                   <Badge tone="warning">not synced</Badge>
                 ) : null}
@@ -521,8 +519,11 @@ export function UserEditor({
                 }))
               }
             >
-              <option value="end_user">End user</option>
-              <option value="tenant_admin">Tenant admin</option>
+              {ROLE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </Select>
           </div>
           <div>

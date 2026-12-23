@@ -64,6 +64,8 @@ export function SignInDialog({
           return {
             slug: workspace.slug || status?.tenant_slug || null,
             can_administer: workspace.can_administer,
+            can_support: workspace.can_support,
+            role: workspace.role ?? null,
           };
         },
       });

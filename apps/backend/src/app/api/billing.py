@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_roles
-from app.billing.service import BillingError, BillingService
+from app.billing.service import BillingService
 from app.core.settings import get_settings
-from app.db.models import BillingLedgerEntry, BillingPlan, BillingWallet, Role
+from app.db.models import MEMBER_ROLES, BillingLedgerEntry, BillingPlan, BillingWallet, Role
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 
@@ -25,7 +25,7 @@ AdminContext = Annotated[
 ]
 MeContext = Annotated[
     TenantContext,
-    Depends(require_roles(Role.platform_admin, Role.tenant_admin, Role.end_user)),
+    Depends(require_roles(*MEMBER_ROLES)),
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 

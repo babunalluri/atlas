@@ -6,6 +6,7 @@ import {
 } from "./mocks";
 import { DEFAULT_AGENT_SETTINGS, DEFAULT_TEAM_SETTINGS } from "./types";
 import type {
+  AssignableRole,
   AgentConfig,
   AgentDraftInput,
   AgentSettings,
@@ -1355,7 +1356,7 @@ interface BackendTenantUser {
   display_name: string;
   email: string | null;
   phone?: string | null;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   is_active: boolean;
   timezone?: string;
   invite_pending?: boolean;
@@ -3868,8 +3869,10 @@ export interface WorkspaceInfo {
   branding: Record<string, unknown>;
   email_inbound_domain?: string | null;
   user_id?: string;
-  role?: "platform_admin" | "tenant_admin" | "end_user";
+  role?: "platform_admin" | "tenant_admin" | "end_user" | "support_l1" | "support_l2";
   can_administer?: boolean;
+  /** Admins and support_l1 / support_l2 users: may open the Support Tickets desk. */
+  can_support?: boolean;
   timezone?: string;
   tenant_timezone?: string;
 }

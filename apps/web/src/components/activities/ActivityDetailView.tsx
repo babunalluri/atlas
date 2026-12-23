@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { JsonTree } from "@/components/activities/JsonTree";
+import { ActivityTickets } from "@/components/support/ActivityTickets";
 import { ChatMarkdown } from "@/components/chat/ChatMarkdown";
 import { BackLink } from "@/components/ui/BackLink";
 import { Badge } from "@/components/ui/Badge";
@@ -27,7 +28,7 @@ import {
 import { useAgentOsToken } from "@/lib/auth/token";
 import { cn, formatRelative } from "@/lib/utils";
 
-type Tab = "transcript" | "feedback";
+type Tab = "transcript" | "feedback" | "tickets";
 type Panel = { kind: "logs"; text: string } | { kind: "json"; value: unknown } | null;
 
 function runTone(status: string) {
@@ -38,7 +39,7 @@ function runTone(status: string) {
   return "neutral" as const;
 }
 
-function TokenTiles({ tokens, durationMs }: { tokens: TokenUsage; durationMs: number }) {
+export function TokenTiles({ tokens, durationMs }: { tokens: TokenUsage; durationMs: number }) {
   const tiles: Array<[string, string]> = [
     ["Tokens in", formatTokens(tokens.inputTokens)],
     ["Tokens out", formatTokens(tokens.outputTokens)],
@@ -60,7 +61,7 @@ function TokenTiles({ tokens, durationMs }: { tokens: TokenUsage; durationMs: nu
   );
 }
 
-function RunBlock({ run }: { run: ActivityRun }) {
+export function RunBlock({ run }: { run: ActivityRun }) {
   const [open, setOpen] = useState(false);
   const tools = run.steps.filter((step) => step.toolName);
   return (
@@ -295,6 +296,7 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
           [
             ["transcript", `Transcript (${activity.runCount})`],
             ["feedback", `Feedback (${activity.feedback.length})`],
+            ["tickets", "Support tickets"],
           ] as const
         ).map(([value, label]) => (
           <button
@@ -328,6 +330,8 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
             ))}
           </ol>
         </section>
+      ) : tab === "tickets" ? (
+        <ActivityTickets activityId={activity.id} />
       ) : (
         <section aria-label="Feedback" className="space-y-3">
           {activity.feedback.length === 0 ? (

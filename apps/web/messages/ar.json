@@ -30,7 +30,8 @@
       "build": "البناء",
       "monitor": "المراقبة",
       "configure": "الإعداد",
-      "platform": "المنصة"
+      "platform": "المنصة",
+      "support": "الدعم"
     },
     "items": {
       "workflows": "التدفقات",
@@ -51,6 +52,8 @@
       "tracesHint": "سجلات الدردشة والتشغيل والأخطاء",
       "activities": "الأنشطة",
       "activitiesHint": "كل محادثة وتشغيل",
+      "supportTickets": "تذاكر الدعم",
+      "supportTicketsHint": "تذاكر مفتوحة على الأنشطة يعالجها دعم المستوى الأول والثاني",
       "approvals": "الموافقات",
       "approvalsHint": "إجراءات أدوات متوقفة بانتظارك",
       "schedules": "الجداول",

@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.traces import _span, _summary
 from app.auth.dependencies import require_roles
 from app.db.models import (
+    MEMBER_ROLES,
     AgentConfig,
     ConversationSession,
-    Role,
     TeamConfig,
     TraceRecord,
     WorkflowConfig,
@@ -26,7 +26,7 @@ from app.tenancy.context import TenantContext
 router = APIRouter(prefix="/api/me/traces", tags=["user-traces"])
 MeContext = Annotated[
     TenantContext,
-    Depends(require_roles(Role.platform_admin, Role.tenant_admin, Role.end_user)),
+    Depends(require_roles(*MEMBER_ROLES)),
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { FieldError, FieldHint, Input, Label, Select } from "@/components/ui/Field";
 import { CloseIcon, SaveIcon } from "@/components/ui/icons";
-import type { TenantUser, TenantUserInput } from "@/lib/api/types";
+import { ROLE_OPTIONS, type TenantUser, type TenantUserInput } from "@/lib/api/types";
 import { formatApiError } from "@/lib/agentos/client";
 import { passwordError } from "@/components/users/SetPasswordForm";
 import {
@@ -111,8 +111,11 @@ export function EditUserForm({
               setRole(event.target.value as TenantUserInput["role"])
             }
           >
-            <option value="end_user">End user</option>
-            <option value="tenant_admin">Tenant admin</option>
+            {ROLE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </Select>
         </div>
         {canSetPassword ? (

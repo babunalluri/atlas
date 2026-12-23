@@ -1,6 +1,29 @@
 /** Shared frontend API types (mirrors packages/contracts + admin schemas). */
 
-export type TenantRole = "platform_admin" | "tenant_admin" | "end_user";
+export type TenantRole =
+  | "platform_admin"
+  | "tenant_admin"
+  | "end_user"
+  | "support_l1"
+  | "support_l2";
+
+/** Roles a workspace admin can give a user. Support roles work the Support Tickets desk. */
+export type AssignableRole = "tenant_admin" | "end_user" | "support_l1" | "support_l2";
+
+export const ROLE_OPTIONS: Array<{ value: AssignableRole; label: string }> = [
+  { value: "end_user", label: "End user" },
+  { value: "support_l1", label: "Support · L1" },
+  { value: "support_l2", label: "Support · L2" },
+  { value: "tenant_admin", label: "Tenant admin" },
+];
+
+/** Short badge text for a role. */
+export function roleBadge(role: string): { label: string; tone: "info" | "neutral" | "warning" } {
+  if (role === "tenant_admin" || role === "platform_admin") return { label: "Admin", tone: "info" };
+  if (role === "support_l1") return { label: "Support L1", tone: "warning" };
+  if (role === "support_l2") return { label: "Support L2", tone: "warning" };
+  return { label: "User", tone: "neutral" };
+}
 
 export function isProtectedAdminRole(role: string): boolean {
   return role === "tenant_admin" || role === "platform_admin";
@@ -619,7 +642,7 @@ export interface TenantUser {
   displayName: string;
   email: string | null;
   phone: string | null;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   isActive: boolean;
   timezone: string;
   invitePending?: boolean;
@@ -637,7 +660,7 @@ export interface TenantUserInput {
   displayName: string;
   email: string;
   phone?: string;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   isActive: boolean;
   timezone: string;
   workflowIds: string[];
