@@ -4,6 +4,7 @@ import type {
   ApprovalRequest,
   KnowledgeSource,
 } from "@/lib/api/types";
+import { DEFAULT_AGENT_SETTINGS } from "@/lib/api/types";
 
 export const MOCK_AGENTS: AgentSummary[] = [
   {
@@ -65,6 +66,8 @@ export const MOCK_AGENT_DETAIL: AgentConfig = {
   ],
   knowledgeBaseId: "kb_main",
   frameworkAdapter: "agno",
+  category: "Support",
+  settings: { ...DEFAULT_AGENT_SETTINGS },
   guardrails: {
     promptInjection: true,
     piiDetection: false,

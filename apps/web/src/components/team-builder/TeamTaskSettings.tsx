@@ -7,7 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { PencilIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { TimezoneSelect } from "@/components/ui/TimezoneSelect";
 import { formatApiError } from "@/lib/agentos/client";
-import { rephraseText, type RephraseKind } from "@/lib/api/team-tasks";
+import { rephraseText, type RephraseKind, type RephraseSubject } from "@/lib/api/team-tasks";
 import type { SuggestiveAction, TeamMode, TeamSettings } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
 
@@ -23,6 +23,8 @@ export function AssistedTextField({
   modelId,
   rows = 4,
   placeholder,
+  subject = "team",
+  maxLength,
 }: {
   id: string;
   label: string;
@@ -33,6 +35,9 @@ export function AssistedTextField({
   modelId: string;
   rows?: number;
   placeholder?: string;
+  /** Whose text this is: shapes the rewrite and the button's tooltip. */
+  subject?: RephraseSubject;
+  maxLength?: number;
 }) {
   const { getAccessToken } = useAgentOsToken();
   const [busy, setBusy] = useState(false);
@@ -45,7 +50,7 @@ export function AssistedTextField({
     setBusy(true);
     setError(null);
     try {
-      const next = await rephraseText(await getAccessToken(), value, kind, modelId);
+      const next = await rephraseText(await getAccessToken(), value, kind, modelId, subject);
       setPrevious(value);
       onChange(next);
     } catch (reason) {
@@ -81,7 +86,7 @@ export function AssistedTextField({
             variant="ghost"
             disabled={busy || !value.trim()}
             onClick={() => void rephrase()}
-            title="Rewrite this text more clearly with the team's model"
+            title={`Rewrite this text more clearly with the ${subject}'s model`}
           >
             {busy ? "Rephrasing…" : "Rephrase with AI"}
           </Button>
@@ -101,6 +106,7 @@ export function AssistedTextField({
         value={value}
         rows={rows}
         placeholder={placeholder}
+        maxLength={maxLength}
         onChange={(event) => {
           setPrevious(null);
           onChange(event.target.value);
@@ -179,7 +185,7 @@ function FullScreenTextEditor({
 
 /* ---- advanced settings -------------------------------------------------------- */
 
-function Switch({
+export function Switch({
   id,
   label,
   hint,

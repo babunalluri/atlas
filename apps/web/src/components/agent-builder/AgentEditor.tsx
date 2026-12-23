@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 
 import { BackLink } from "@/components/ui/BackLink";
@@ -10,19 +10,27 @@ import {
   Input,
   Label,
   Select,
-  Textarea,
 } from "@/components/ui/Field";
 import { ModelSelect } from "@/components/ui/ModelSelect";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
+import { PlayIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
+import { AssistedTextField } from "@/components/team-builder/TeamTaskSettings";
 import {
+  AgentBehaviourSection,
+  AgentTestDialog,
+  schemaToText,
+} from "@/components/agent-builder/AgentSettingsSection";
+import {
+  backendModel,
   deleteAgent,
+  listAgentCategories,
   publishAgent,
   saveAgentDraft,
   type CredentialSummary,
 } from "@/lib/api/admin";
 import {
+  DEFAULT_AGENT_SETTINGS,
   type AgentConfig,
   type AgentDraftInput,
   type FrameworkAdapter,
@@ -32,6 +40,7 @@ import {
 import { useAgentOsToken } from "@/lib/auth/token";
 import { formatBytes, formatRelative } from "@/lib/utils";
 import {
+  parseOutputSchema,
   slugifyName,
   validateAgentDraft,
 } from "@/lib/validation/agent-form";
@@ -60,7 +69,18 @@ function applyAgentToForm(agent: AgentConfig): AgentDraftInput {
       piiDetection: false,
       openaiModeration: false,
     },
+    category: agent.category ?? null,
+    settings: { ...DEFAULT_AGENT_SETTINGS, ...agent.settings },
   };
+}
+
+function fieldErrorsOf(issues: { path: PropertyKey[]; message: string }[]) {
+  const errs: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = issue.path[0]?.toString() ?? "form";
+    errs[key] ??= issue.message;
+  }
+  return errs;
 }
 
 export function AgentEditor({
@@ -87,6 +107,29 @@ export function AgentEditor({
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [schemaText, setSchemaText] = useState(() =>
+    schemaToText(initial.settings?.outputSchema ?? null),
+  );
+  const [saved, setSaved] = useState(() =>
+    JSON.stringify(applyAgentToForm(initial)),
+  );
+  const [testing, setTesting] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listAgentCategories(await getAccessToken());
+        if (live) setCategories(found);
+      } catch {
+        // Suggestions only: typing a category still works.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
 
   const sources = initial.knowledgeBase?.sources ?? [];
 
@@ -105,25 +148,44 @@ export function AgentEditor({
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  async function onSave() {
-    setBanner(null);
-    const parsed = validateAgentDraft(form);
+  /** Validate the form, with the output-schema text folded in. */
+  function checkForm(): AgentDraftInput | null {
+    const schema = parseOutputSchema(schemaText);
+    if (schema.error) {
+      setFieldErrors({ settings: schema.error });
+      return null;
+    }
+    const candidate = {
+      ...form,
+      category: form.category?.trim() ? form.category.trim() : null,
+      settings: { ...form.settings, outputSchema: schema.schema },
+    };
+    const parsed = validateAgentDraft(candidate);
     if (!parsed.success) {
-      const errs: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0]?.toString() ?? "form";
-        errs[key] = issue.message;
-      }
-      setFieldErrors(errs);
-      return;
+      setFieldErrors(fieldErrorsOf(parsed.error.issues));
+      return null;
     }
     setFieldErrors({});
+    return parsed.data;
+  }
+
+  const unsaved =
+    JSON.stringify({
+      ...form,
+      settings: { ...form.settings, outputSchema: parseOutputSchema(schemaText).schema },
+    }) !== saved;
+
+  async function onSave() {
+    setBanner(null);
+    const parsed = checkForm();
+    if (!parsed) return;
     setSaving(true);
     try {
       const token = await getAccessToken();
-      const saved = await saveAgentDraft(token, initial.id, parsed.data);
-      setStatus(saved.status);
-      setDraftVersion(saved.draftVersion);
+      const result = await saveAgentDraft(token, initial.id, parsed);
+      setStatus(result.status);
+      setDraftVersion(result.draftVersion);
+      setSaved(JSON.stringify(parsed));
       setBanner("Draft saved");
     } catch (err) {
       setBanner(err instanceof Error ? err.message : "Save failed");
@@ -134,21 +196,13 @@ export function AgentEditor({
 
   async function onPublish() {
     setBanner(null);
-    const parsed = validateAgentDraft(form);
-    if (!parsed.success) {
-      const errs: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0]?.toString() ?? "form";
-        errs[key] = issue.message;
-      }
-      setFieldErrors(errs);
-      return;
-    }
-    setFieldErrors({});
+    const parsed = checkForm();
+    if (!parsed) return;
     setPublishing(true);
     try {
       const token = await getAccessToken();
-      await saveAgentDraft(token, initial.id, parsed.data);
+      await saveAgentDraft(token, initial.id, parsed);
+      setSaved(JSON.stringify(parsed));
       const published = await publishAgent(token, initial.id);
       setStatus(published.status);
       setPublishedVersion(published.publishedVersion);
@@ -201,6 +255,15 @@ export function AgentEditor({
           </div>
         </div>
         <EditorActions>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<PlayIcon />}
+            onClick={() => setTesting(true)}
+            disabled={saving || publishing || deleting}
+          >
+            Test
+          </Button>
           <Button
             variant="danger"
             size="sm"
@@ -264,14 +327,40 @@ export function AgentEditor({
                 />
                 <FieldError message={fieldErrors.slug} />
               </div>
-              <div className="md:col-span-3">
-                <Label htmlFor="description">Description</Label>
-                <Input
+              <div className="md:col-span-2">
+                <AssistedTextField
                   id="description"
+                  label="Description"
+                  hint="Shown in the agent list"
                   value={form.description}
-                  onChange={(e) => update("description", e.target.value)}
+                  onChange={(value) => update("description", value)}
+                  kind="description"
+                  subject="agent"
+                  modelId={backendModel(form.model)}
+                  maxLength={280}
+                  rows={2}
                   placeholder="Optional"
                 />
+                <FieldError message={fieldErrors.description} />
+              </div>
+              <div>
+                <Label htmlFor="category" hint="Groups agents in the list">
+                  Category
+                </Label>
+                <Input
+                  id="category"
+                  list="agent-categories"
+                  maxLength={100}
+                  value={form.category ?? ""}
+                  placeholder="e.g. Support"
+                  onChange={(e) => update("category", e.target.value || null)}
+                />
+                <datalist id="agent-categories">
+                  {categories.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <FieldError message={fieldErrors.category} />
               </div>
               <ModelSelect
                 id="model"
@@ -310,13 +399,16 @@ export function AgentEditor({
                 </Select>
               </div>
               <div className="md:col-span-3">
-                <Label htmlFor="instructions">Instructions</Label>
-                <Textarea
+                <AssistedTextField
                   id="instructions"
+                  label="Instructions"
                   value={form.instructions}
-                  onChange={(e) => update("instructions", e.target.value)}
+                  onChange={(value) => update("instructions", value)}
+                  kind="instructions"
+                  subject="agent"
+                  modelId={backendModel(form.model)}
+                  maxLength={20_000}
                   rows={5}
-                  className="min-h-0 font-mono text-[13px]"
                 />
                 <FieldError message={fieldErrors.instructions} />
               </div>
@@ -380,6 +472,15 @@ export function AgentEditor({
             </div>
           </section>
 
+          <AgentBehaviourSection
+            settings={form.settings}
+            onChange={(settings) => update("settings", settings)}
+            schemaText={schemaText}
+            onSchemaText={setSchemaText}
+            modelId={backendModel(form.model)}
+            errors={fieldErrors}
+          />
+
           <ToolAttachmentSection
             tools={form.tools}
             onChange={(tools) => update("tools", tools)}
@@ -429,6 +530,15 @@ export function AgentEditor({
             </div>
           </section>
       </div>
+      {testing ? (
+        <AgentTestDialog
+          agentId={initial.id}
+          agentName={form.name}
+          hasPublished={publishedVersion !== null && publishedVersion !== undefined}
+          unsaved={unsaved}
+          onClose={() => setTesting(false)}
+        />
+      ) : null}
     </div>
   );
 }

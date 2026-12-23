@@ -19,6 +19,8 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
+from app.agents.settings import parse_settings as parse_agent_settings
+from app.agents.settings import runtime_kwargs as agent_runtime_kwargs
 from app.core.settings import get_settings
 from app.credentials.provider import AwsKmsCipher, EncryptedEnvelope, LocalFernetCipher
 from app.db.models import AgentToolBinding, AgentVersion, TeamToolBinding
@@ -312,6 +314,8 @@ class AgentFactoryService:
             "metadata": self._metadata(version, request),
             "debug_mode": False,
             "pre_hooks": pre_hooks or None,
+            # Goal, expected output, tool call limit, output schema, learning.
+            **agent_runtime_kwargs(parse_agent_settings(version.settings)),
         }
         agent = Agent(**_supported_kwargs(Agent, values))
         if hasattr(agent, "initialize_agent"):

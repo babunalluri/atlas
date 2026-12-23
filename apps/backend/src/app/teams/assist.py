@@ -42,7 +42,10 @@ class RephrasedText(BaseModel):
     text: str
 
 
-RephraseKind = Literal["instructions", "expected_output", "success_criteria", "description"]
+RephraseKind = Literal[
+    "instructions", "expected_output", "success_criteria", "description", "goal"
+]
+RephraseSubject = Literal["team", "agent"]
 
 GENERATE_INSTRUCTIONS = """\
 You design AI teams for a business workspace. From the user's description,
@@ -163,6 +166,7 @@ async def rephrase(
     text: str,
     kind: RephraseKind,
     model_id: str,
+    subject: RephraseSubject = "team",
 ) -> str:
     from app.teams import assist
 
@@ -172,7 +176,7 @@ async def rephrase(
         context,
         model_id=model_id,
         instructions=REPHRASE_INSTRUCTIONS,
-        prompt=f"Text to rewrite (this is a team's {label}):\n\n{text}",
+        prompt=f"Text to rewrite (this is an AI {subject}'s {label}):\n\n{text}",
         schema=RephrasedText,
     )
     return result.text.strip()

@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
+from app.agents.settings import AgentSettings
 from app.teams.settings import TeamMode, TeamSettings
 from app.tools.custom import CUSTOM_TOOL_SPECS
 from app.tools.providers import (
@@ -43,8 +44,13 @@ class AgentCatalogItemOut(BaseModel):
     id: uuid.UUID
     slug: str
     name: str
+    description: str | None = None
+    category: str | None = None
     status: str
     model_id: str
+    tool_count: int = 0
+    # Tools by kind, e.g. {"python": 1, "http": 2}.
+    tool_kinds: dict[str, int] = Field(default_factory=dict)
     published_version: int | None = None
     updated_at: datetime
 
@@ -311,6 +317,8 @@ class AgentCreateIn(BaseModel):
     slug: str
     name: str
     description: str | None = None
+    category: str | None = Field(default=None, max_length=100)
+    settings: AgentSettings | None = None
     instructions: str = "You are a helpful assistant."
     model_id: str = "openai:gpt-4.1-mini"
     temperature: float = Field(default=0.2, ge=0, le=2)
@@ -324,6 +332,9 @@ class AgentCreateIn(BaseModel):
 class AgentUpdateIn(BaseModel):
     name: str | None = None
     description: str | None = None
+    # "" clears the category; leaving it out keeps it.
+    category: str | None = Field(default=None, max_length=100)
+    settings: AgentSettings | None = None
     instructions: str | None = None
     model_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -343,6 +354,7 @@ class AgentVersionOut(BaseModel):
     temperature: float
     memory_mode: str
     framework_adapter: FrameworkAdapter = "agno"
+    settings: AgentSettings = Field(default_factory=AgentSettings)
     created_at: datetime
 
 
@@ -370,6 +382,7 @@ class AgentConfigOut(BaseModel):
     slug: str
     name: str
     description: str | None
+    category: str | None = None
     published_version_id: uuid.UUID | None
     updated_at: datetime
     tools: list[ToolBindingIn] = Field(default_factory=list)

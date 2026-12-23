@@ -382,6 +382,7 @@ class GeneratedTeamOut(BaseModel):
 class RephraseIn(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_REPHRASE_CHARS)
     kind: assist.RephraseKind = "instructions"
+    subject: assist.RephraseSubject = "team"
     model_id: str = DEFAULT_ASSIST_MODEL
 
 
@@ -445,7 +446,12 @@ async def rephrase_text(
     await _require_credits(session, context)
     try:
         text = await assist.rephrase(
-            session, context, text=body.text, kind=body.kind, model_id=body.model_id
+            session,
+            context,
+            text=body.text,
+            kind=body.kind,
+            model_id=body.model_id,
+            subject=body.subject,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

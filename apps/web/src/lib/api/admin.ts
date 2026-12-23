@@ -4,10 +4,11 @@ import {
   MOCK_APPROVALS,
   MOCK_INGESTION,
 } from "./mocks";
-import { DEFAULT_TEAM_SETTINGS } from "./types";
+import { DEFAULT_AGENT_SETTINGS, DEFAULT_TEAM_SETTINGS } from "./types";
 import type {
   AgentConfig,
   AgentDraftInput,
+  AgentSettings,
   AgentSummary,
   AvailableWorkflow,
   AvailableTeam,
@@ -72,7 +73,36 @@ interface BackendVersion {
   model_id: string;
   temperature: number;
   memory_mode: string;
+  settings?: BackendAgentSettings | null;
   created_at: string;
+}
+
+interface BackendAgentSettings {
+  goal?: string;
+  expected_output?: string;
+  tool_call_limit?: number;
+  output_schema?: Record<string, unknown> | null;
+  learning?: boolean;
+}
+
+export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): AgentSettings {
+  return {
+    goal: raw?.goal ?? DEFAULT_AGENT_SETTINGS.goal,
+    expectedOutput: raw?.expected_output ?? DEFAULT_AGENT_SETTINGS.expectedOutput,
+    toolCallLimit: raw?.tool_call_limit ?? DEFAULT_AGENT_SETTINGS.toolCallLimit,
+    outputSchema: raw?.output_schema ?? null,
+    learning: Boolean(raw?.learning),
+  };
+}
+
+export function backendAgentSettings(settings: AgentSettings): BackendAgentSettings {
+  return {
+    goal: settings.goal.trim(),
+    expected_output: settings.expectedOutput.trim(),
+    tool_call_limit: settings.toolCallLimit,
+    output_schema: settings.outputSchema,
+    learning: settings.learning,
+  };
 }
 
 interface BackendAgent {
@@ -80,6 +110,7 @@ interface BackendAgent {
   name: string;
   slug: string;
   description: string | null;
+  category?: string | null;
   published_version_id: string | null;
   updated_at: string;
   tools: Array<{
@@ -380,6 +411,8 @@ function mapAgent(raw: BackendAgent): AgentConfig {
       piiDetection: Boolean(raw.guardrails?.pii_detection),
       openaiModeration: Boolean(raw.guardrails?.openai_moderation),
     },
+    category: raw.category ?? null,
+    settings: mapAgentSettings(editable?.settings),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 1,
     publishedVersion: raw.published?.version ?? null,
     updatedAt: raw.updated_at,
@@ -416,6 +449,9 @@ function backendDraft(draft: AgentDraftInput) {
       pii_detection: draft.guardrails.piiDetection,
       openai_moderation: draft.guardrails.openaiModeration,
     },
+    // "" clears the category on the server.
+    category: draft.category ?? "",
+    settings: backendAgentSettings(draft.settings),
   };
 }
 
@@ -508,6 +544,8 @@ async function withFallback<T>(
 export type CatalogListParams = {
   q?: string;
   status?: "all" | "published" | "draft";
+  /** Agents only: a category name, or "" for agents with none. */
+  category?: string;
   page?: number;
   pageSize?: number;
 };
@@ -515,6 +553,7 @@ export type CatalogListParams = {
 function catalogQuery(params: CatalogListParams = {}): string {
   const search = new URLSearchParams();
   if (params.q?.trim()) search.set("q", params.q.trim());
+  if (params.category !== undefined) search.set("category", params.category);
   if (params.status && params.status !== "all") {
     search.set("status", params.status);
   }
@@ -552,6 +591,10 @@ export async function listAgentCatalog(
       model_id: string;
       published_version: number | null;
       updated_at: string;
+      description?: string | null;
+      category?: string | null;
+      tool_count?: number;
+      tool_kinds?: Record<string, number>;
     }>;
     total: number;
     page: number;
@@ -566,6 +609,10 @@ export async function listAgentCatalog(
       model: frontendModel(item.model_id),
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
+      description: item.description ?? "",
+      category: item.category ?? null,
+      toolCount: item.tool_count ?? 0,
+      toolKinds: item.tool_kinds ?? {},
     })),
     total: row.total,
     page: row.page,
@@ -885,8 +932,121 @@ export function createAgent(
         piiDetection: false,
         openaiModeration: false,
       },
+      category: null,
+      settings: { ...DEFAULT_AGENT_SETTINGS },
       updatedAt: new Date().toISOString(),
     },
+  );
+}
+
+export function listAgentCategories(accessToken: string): Promise<string[]> {
+  return apiFetch<string[]>("/admin/agents/categories", { accessToken });
+}
+
+export interface AgentTestResult {
+  version: number;
+  status: "completed" | "paused";
+  content: string;
+  toolCalls: Array<{ name: string; arguments: string; error: boolean }>;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  durationMs: number | null;
+}
+
+/** Run an agent once on `input` (its draft by default) and get the reply. */
+export async function testAgent(
+  accessToken: string,
+  agentId: string,
+  input: string,
+  version: "draft" | "published" = "draft",
+): Promise<AgentTestResult> {
+  const raw = await apiFetch<{
+    version: number;
+    status: AgentTestResult["status"];
+    content: string;
+    tool_calls: Array<{ name: string; arguments: string; error: boolean }>;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    duration_ms: number | null;
+  }>(`/admin/agents/${encodeURIComponent(agentId)}/test`, {
+    accessToken,
+    method: "POST",
+    body: { input, version },
+  });
+  return {
+    version: raw.version,
+    status: raw.status,
+    content: raw.content,
+    toolCalls: raw.tool_calls,
+    inputTokens: raw.input_tokens,
+    outputTokens: raw.output_tokens,
+    durationMs: raw.duration_ms,
+  };
+}
+
+export interface GeneratedAgentDraft {
+  name: string;
+  slug: string;
+  description: string;
+  category: string | null;
+  instructions: string;
+  goal: string;
+  expectedOutput: string;
+  toolDefinitionIds: string[];
+}
+
+/** Ask the model to fill in a new agent from a description. Nothing is saved. */
+export async function generateAgentDraft(
+  accessToken: string,
+  prompt: string,
+): Promise<GeneratedAgentDraft> {
+  const raw = await apiFetch<{
+    name: string;
+    slug: string;
+    description: string;
+    category: string | null;
+    instructions: string;
+    goal: string;
+    expected_output: string;
+    tool_definition_ids: string[];
+  }>("/admin/agent-assist/generate", { accessToken, method: "POST", body: { prompt } });
+  return {
+    name: raw.name,
+    slug: raw.slug,
+    description: raw.description,
+    category: raw.category,
+    instructions: raw.instructions,
+    goal: raw.goal,
+    expectedOutput: raw.expected_output,
+    toolDefinitionIds: raw.tool_definition_ids,
+  };
+}
+
+/** Create a draft agent with everything the generator proposed. */
+export async function createAgentFromDraft(
+  accessToken: string,
+  draft: GeneratedAgentDraft,
+): Promise<AgentConfig> {
+  return mapAgent(
+    await apiFetch<BackendAgent>("/admin/agents", {
+      accessToken,
+      method: "POST",
+      body: {
+        slug: draft.slug,
+        name: draft.name,
+        description: draft.description,
+        category: draft.category,
+        instructions: draft.instructions,
+        model_id: "openai:gpt-4.1-mini",
+        memory_mode: "session",
+        tools: draft.toolDefinitionIds.map((id) => ({ tool_definition_id: id, config: {} })),
+        settings: backendAgentSettings({
+          ...DEFAULT_AGENT_SETTINGS,
+          goal: draft.goal,
+          expectedOutput: draft.expectedOutput,
+        }),
+      },
+    }),
   );
 }
 

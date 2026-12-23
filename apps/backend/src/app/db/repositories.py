@@ -68,6 +68,15 @@ def _validate_cel_condition_expression(expression: str) -> None:
 
 
 MAX_PARALLEL_AGENTS = 8
+MAX_CATEGORY_CHARS = 100
+
+
+def clean_category(value: str | None) -> str | None:
+    """Trim and collapse spaces; empty means no category."""
+    if value is None:
+        return None
+    cleaned = " ".join(value.split())[:MAX_CATEGORY_CHARS]
+    return cleaned or None
 MAX_TOOL_ARGUMENT_BYTES = 16 * 1024
 _TOOL_FUNCTION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,119}$")
 
@@ -212,20 +221,36 @@ class AgentRepository(TenantRepository):
         *,
         q: str | None = None,
         status: str | None = None,
+        category: str | None = None,
         page: int = 1,
         page_size: int = 25,
     ) -> tuple[Sequence[AgentConfig], int]:
+        """Search name, slug, description, category and the goal of live/draft versions."""
         page = max(1, page)
         page_size = min(max(1, page_size), 100)
         filters = [AgentConfig.tenant_id == self.context.tenant_id]
         if q and q.strip():
             pattern = f"%{q.strip().lower()}%"
+            goal_matches = select(AgentVersion.agent_config_id).where(
+                AgentVersion.tenant_id == self.context.tenant_id,
+                AgentVersion.status != AgentStatus.archived,
+                func.lower(AgentVersion.settings["goal"].as_string()).like(pattern),
+            )
             filters.append(
                 or_(
                     func.lower(AgentConfig.name).like(pattern),
                     func.lower(AgentConfig.slug).like(pattern),
+                    func.lower(func.coalesce(AgentConfig.description, "")).like(pattern),
+                    func.lower(func.coalesce(AgentConfig.category, "")).like(pattern),
+                    AgentConfig.id.in_(goal_matches),
                 )
             )
+        if category is not None:
+            cleaned = clean_category(category)
+            if cleaned is None:
+                filters.append(AgentConfig.category.is_(None))
+            else:
+                filters.append(func.lower(AgentConfig.category) == cleaned.lower())
         if status == "published":
             filters.append(AgentConfig.published_version_id.is_not(None))
         elif status == "draft":
@@ -241,6 +266,18 @@ class AgentRepository(TenantRepository):
             .limit(page_size)
         )
         return rows.all(), int(total or 0)
+
+    async def categories(self) -> list[str]:
+        rows = await self.session.scalars(
+            select(AgentConfig.category)
+            .where(
+                AgentConfig.tenant_id == self.context.tenant_id,
+                AgentConfig.category.is_not(None),
+            )
+            .distinct()
+            .order_by(AgentConfig.category)
+        )
+        return [row for row in rows.all() if row]
 
     async def get_config(self, config_id: uuid.UUID) -> AgentConfig | None:
         return await self.session.scalar(
@@ -258,6 +295,7 @@ class AgentRepository(TenantRepository):
         slug: str,
         name: str,
         description: str | None = None,
+        category: str | None = None,
     ) -> AgentConfig:
         config = AgentConfig(
             id=new_id(),
@@ -265,6 +303,7 @@ class AgentRepository(TenantRepository):
             slug=validate_slug(slug),
             name=name,
             description=description,
+            category=clean_category(category),
         )
         self.session.add(config)
         await self.session.flush()
@@ -276,8 +315,14 @@ class AgentRepository(TenantRepository):
         return config
 
     async def update_config(
-        self, config_id: uuid.UUID, *, name: str | None = None, description: str | None = None
+        self,
+        config_id: uuid.UUID,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        category: str | None = None,
     ) -> AgentConfig | None:
+        """Change config fields; ``category=""`` clears the category, None leaves it."""
         config = await self.get_config(config_id)
         if config is None:
             return None
@@ -285,8 +330,35 @@ class AgentRepository(TenantRepository):
             config.name = name
         if description is not None:
             config.description = description
+        if category is not None:
+            config.category = clean_category(category)
         await self.session.flush()
         return config
+
+    async def draft_inputs(self, version: AgentVersion) -> dict[str, Any]:
+        """Everything ``create_draft`` needs to copy ``version`` (clone, restore, edit)."""
+        team_config = version.team_config or {}
+        kb_raw = team_config.get("knowledge_base_id")
+        guardrails = team_config.get("guardrails")
+        return {
+            "instructions": version.instructions,
+            "model_id": version.model_id,
+            "temperature": version.temperature,
+            "memory_mode": version.memory_mode,
+            "tools": [
+                {
+                    "tool_key": binding.tool_key,
+                    "tool_definition_id": binding.tool_definition_id,
+                    "config": binding.config or {},
+                    "credential_id": binding.credential_id,
+                }
+                for binding in await self.bindings(version.id)
+            ],
+            "knowledge_base_id": uuid.UUID(str(kb_raw)) if kb_raw else None,
+            "guardrails": guardrails if isinstance(guardrails, dict) else None,
+            "framework_adapter": str(team_config.get("framework_adapter") or "agno"),
+            "settings": dict(version.settings or {}) or None,
+        }
 
     async def get_version(
         self, version_id: uuid.UUID, *, allow_draft: bool = False
@@ -372,10 +444,14 @@ class AgentRepository(TenantRepository):
         knowledge_base_id: uuid.UUID | None = None,
         guardrails: dict[str, Any] | None = None,
         framework_adapter: str = "agno",
+        settings: Any = None,
     ) -> AgentVersion:
+        from app.agents.settings import stored_settings
+
         config = await self.get_config(config_id)
         if config is None:
             raise LookupError("Agent config not found")
+        settings_json = stored_settings(settings)
         await self._archive_drafts(config_id)
         team_config: dict[str, Any] = {}
         if knowledge_base_id:
@@ -415,6 +491,7 @@ class AgentRepository(TenantRepository):
                 temperature=temperature,
                 memory_mode=memory_mode,
                 team_config=team_config or None,
+                settings=settings_json,
                 created_by=self.context.user_id,
             )
             try:
@@ -505,31 +582,8 @@ class AgentRepository(TenantRepository):
             raise LookupError("Agent version not found")
 
         if as_draft:
-            kb_raw = (version.team_config or {}).get("knowledge_base_id")
-            knowledge_base_id = uuid.UUID(str(kb_raw)) if kb_raw else None
-            guardrails = (version.team_config or {}).get("guardrails")
-            framework_adapter = str(
-                (version.team_config or {}).get("framework_adapter") or "agno"
-            )
-            tools = [
-                {
-                    "tool_key": binding.tool_key,
-                    "tool_definition_id": binding.tool_definition_id,
-                    "config": binding.config or {},
-                    "credential_id": binding.credential_id,
-                }
-                for binding in await self.bindings(version.id)
-            ]
             draft = await self.create_draft(
-                config_id=config_id,
-                instructions=version.instructions,
-                model_id=version.model_id,
-                temperature=version.temperature,
-                memory_mode=version.memory_mode,
-                tools=tools,
-                knowledge_base_id=knowledge_base_id,
-                guardrails=guardrails if isinstance(guardrails, dict) else None,
-                framework_adapter=framework_adapter,
+                config_id=config_id, **await self.draft_inputs(version)
             )
             await self.audit(
                 action="agent.restore_draft",

@@ -31,7 +31,15 @@ export interface GeneratedTeam {
   suggestiveActions: SuggestiveAction[];
 }
 
-export type RephraseKind = "instructions" | "expected_output" | "success_criteria" | "description";
+export type RephraseKind =
+  | "instructions"
+  | "expected_output"
+  | "success_criteria"
+  | "description"
+  | "goal";
+
+/** What the text belongs to, so the rewrite reads right. */
+export type RephraseSubject = "team" | "agent";
 
 interface BackendTemplate {
   id: string;
@@ -168,11 +176,12 @@ export async function rephraseText(
   text: string,
   kind: RephraseKind,
   modelId?: string,
+  subject: RephraseSubject = "team",
 ): Promise<string> {
   const raw = await apiFetch<{ text: string }>("/admin/team-assist/rephrase", {
     accessToken,
     method: "POST",
-    body: { text, kind, ...(modelId ? { model_id: modelId } : {}) },
+    body: { text, kind, subject, ...(modelId ? { model_id: modelId } : {}) },
   });
   return raw.text;
 }

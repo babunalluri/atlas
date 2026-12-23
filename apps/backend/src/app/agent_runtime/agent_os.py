@@ -605,6 +605,7 @@ def create_app() -> FastAPI:
 
     base_app.include_router(health_api.router)
     base_app.include_router(agents_api.router)
+    base_app.include_router(agents_api.assist_router)
     base_app.include_router(knowledge_api.router)
     base_app.include_router(approvals_api.router)
     base_app.include_router(credentials_api.router)

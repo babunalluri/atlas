@@ -102,9 +102,11 @@ class AgentConfig(Base, TenantScoped, TimestampMixin):
     slug: Mapped[str] = mapped_column(String(100), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(String(100))
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     __table_args__ = (
         Index("uq_agent_tenant_slug", "tenant_id", "slug", unique=True),
+        Index("ix_agent_configs_tenant_category", "tenant_id", "category"),
         UniqueConstraint("tenant_id", "id", name="uq_agent_config_tenant_id"),
     )
 
@@ -122,6 +124,8 @@ class AgentVersion(Base, TenantScoped, TimestampMixin):
     temperature: Mapped[float] = mapped_column(Float, default=0.2, nullable=False)
     memory_mode: Mapped[str] = mapped_column(String(32), default="session", nullable=False)
     team_config: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # Goal, expected output, tool call limit, output schema, learning (app.agents.settings).
+    settings: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     __table_args__ = (
         Index("uq_agent_version", "tenant_id", "agent_config_id", "version", unique=True),

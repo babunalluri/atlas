@@ -248,7 +248,31 @@ export interface AgentSummary {
   model: ModelId;
   updatedAt: string;
   publishedVersion?: number | null;
+  description?: string;
+  category?: string | null;
+  toolCount?: number;
+  /** Tools by kind, e.g. { python: 1, http: 2 }. */
+  toolKinds?: Record<string, number>;
 }
+
+/** Per-version agent settings (Command's goal, limits, output schema, learning). */
+export interface AgentSettings {
+  goal: string;
+  expectedOutput: string;
+  /** 1 to 50. */
+  toolCallLimit: number;
+  /** A JSON Schema object the reply must follow, or null for free text. */
+  outputSchema: Record<string, unknown> | null;
+  learning: boolean;
+}
+
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
+  goal: "",
+  expectedOutput: "",
+  toolCallLimit: 25,
+  outputSchema: null,
+  learning: false,
+};
 
 export interface CatalogPage<T> {
   items: T[];
@@ -285,6 +309,8 @@ export interface AgentConfig {
   knowledgeBase?: KnowledgeBaseSummary | null;
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
+  category: string | null;
+  settings: AgentSettings;
   draftVersion: number;
   publishedVersion: number | null;
   updatedAt: string;
@@ -302,6 +328,8 @@ export interface AgentDraftInput {
   knowledgeBaseId: string | null;
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
+  category: string | null;
+  settings: AgentSettings;
 }
 
 export interface TeamMember {

@@ -72,6 +72,9 @@ class _AgentSnap:
     memory_mode: str
     knowledge_base_id: uuid.UUID | None
     tools: list[dict[str, Any]]
+    category: str | None = None
+    settings: dict[str, Any] | None = None
+    guardrails: dict[str, Any] | None = None
 
 
 @dataclass
@@ -298,6 +301,13 @@ async def _collect_agent(
         memory_mode=editable.memory_mode,
         knowledge_base_id=knowledge_base_id,
         tools=tools,
+        category=config.category,
+        settings=dict(editable.settings or {}) or None,
+        guardrails=(
+            dict(editable.team_config["guardrails"])
+            if isinstance((editable.team_config or {}).get("guardrails"), dict)
+            else None
+        ),
     )
 
 
@@ -530,6 +540,7 @@ async def materialize_import_bundle(
             slug=await _allocate_slug(snap.slug, agent_slug_taken),
             name=snap.name,
             description=snap.description,
+            category=snap.category,
         )
         tools = _remap_tools(snap.tools, tool_map, result.warnings)
         kb_id = kb_map.get(snap.knowledge_base_id) if snap.knowledge_base_id else None
@@ -541,6 +552,8 @@ async def materialize_import_bundle(
             memory_mode=snap.memory_mode,
             tools=tools,
             knowledge_base_id=kb_id,
+            guardrails=snap.guardrails,
+            settings=snap.settings,
         )
         agent_map[old_id] = config.id
         result.agents[str(old_id)] = str(config.id)

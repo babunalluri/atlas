@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   ALLOWED_MODELS,
+  DEFAULT_AGENT_SETTINGS,
   TOOL_CATALOG,
   type ModelId,
   type ToolKind,
@@ -60,7 +61,50 @@ export const agentDraftSchema = z.object({
     piiDetection: z.boolean(),
     openaiModeration: z.boolean(),
   }),
+  category: z.string().trim().max(100, "Category is too long").nullable().default(null),
+  settings: z
+    .object({
+    goal: z.string().trim().max(4000, "Goal is too long"),
+    expectedOutput: z.string().trim().max(8000, "Expected output is too long"),
+    toolCallLimit: z
+      .number()
+      .int("Tool call limit must be a whole number")
+      .min(1, "Tool call limit must be between 1 and 50")
+      .max(50, "Tool call limit must be between 1 and 50"),
+    outputSchema: z.record(z.unknown()).nullable(),
+    learning: z.boolean(),
+  })
+    .default({ ...DEFAULT_AGENT_SETTINGS }),
 });
+
+const MAX_OUTPUT_SCHEMA_CHARS = 32_000;
+
+/**
+ * Read the output-schema textarea. Blank means "no schema". The server
+ * checks the schema fully; this catches the mistakes worth showing inline.
+ */
+export function parseOutputSchema(
+  text: string,
+): { schema: Record<string, unknown> | null; error: string | null } {
+  const trimmed = text.trim();
+  if (!trimmed) return { schema: null, error: null };
+  if (trimmed.length > MAX_OUTPUT_SCHEMA_CHARS) {
+    return { schema: null, error: "The output schema is too large (32 KB at most)." };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { schema: null, error: "The output schema is not valid JSON." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { schema: null, error: "The output schema must be a JSON object." };
+  }
+  if ((parsed as Record<string, unknown>).type !== "object") {
+    return { schema: null, error: 'The output schema needs "type": "object" at the top.' };
+  }
+  return { schema: parsed as Record<string, unknown>, error: null };
+}
 
 export type AgentDraftFormValues = z.infer<typeof agentDraftSchema>;
 
