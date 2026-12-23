@@ -1,7 +1,5 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 
 import { useSignInModal } from "@/components/auth/SignInModalProvider";

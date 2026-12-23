@@ -27,6 +27,7 @@ services:
     environment:
       CORS_ORIGINS: https://pilot.example.com
       APP_PUBLIC_URL: https://pilot.example.com
+      API_PUBLIC_URL: https://api.pilot.example.com
 
   keycloak:
     environment:
@@ -37,15 +38,9 @@ services:
   web:
     build:
       args:
-        NEXT_PUBLIC_AGENTOS_URL: https://pilot.example.com
-        NEXT_PUBLIC_APP_URL: https://pilot.example.com
-        NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
-    environment:
-      NEXT_PUBLIC_AGENTOS_URL: https://pilot.example.com
-      NEXT_PUBLIC_APP_URL: https://pilot.example.com
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
-      AUTH_URL: https://pilot.example.com
-      AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
+        VITE_API_URL: https://api.pilot.example.com
+        VITE_APP_URL: https://pilot.example.com
+        VITE_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
 
 volumes:
   caddy_data:

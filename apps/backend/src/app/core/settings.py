@@ -364,7 +364,7 @@ class Settings(BaseSettings):
     )
     app_public_url: str = Field(
         default="http://localhost:3000",
-        validation_alias=AliasChoices("APP_PUBLIC_URL", "NEXT_PUBLIC_APP_URL"),
+        validation_alias=AliasChoices("APP_PUBLIC_URL", "BACKEND_APP_PUBLIC_URL"),
         description="Public web origin for approval links in email auto-replies.",
     )
     api_public_url: str = Field(

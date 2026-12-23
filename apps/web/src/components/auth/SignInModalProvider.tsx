@@ -1,5 +1,3 @@
-"use client";
-
 import {
   createContext,
   Suspense,
@@ -11,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams } from "@/lib/router";
 
 import { SignInDialog } from "@/components/auth/SignInDialog";
 import { usePathname, useRouter } from "@/i18n/navigation";

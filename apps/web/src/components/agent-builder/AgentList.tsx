@@ -1,5 +1,3 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useRef, useState } from "react";
 

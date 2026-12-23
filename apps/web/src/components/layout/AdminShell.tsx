@@ -1,14 +1,10 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useSession } from "next-auth/react";
-import { useLocale, useTranslations } from "next-intl";
+import { useSession } from "@/lib/auth/session";
+import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { AuthControls } from "@/components/auth/AuthControls";
 import {
   sessionLooksSignedIn,
-  visibleAuthSession,
 } from "@/lib/auth/auth-session";
 import { BrandMark } from "@/components/layout/BrandMark";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
@@ -28,6 +24,7 @@ import { filterAdminNavItems } from "@/lib/admin-nav";
 import { buttonClassName } from "@/components/ui/Button";
 import { BUTTON_ICON_CLASS, WorkspaceIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { devAuth } from "@/lib/env";
 
 type NavItem = {
   navKey: string;
@@ -347,10 +344,8 @@ function NavLinks({
 
 export function AdminShell({
   children,
-  serverSession = null,
 }: {
   children: React.ReactNode;
-  serverSession?: Session | null;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -358,10 +353,9 @@ export function AdminShell({
   const tNav = useTranslations("nav");
   const tCommon = useTranslations("common");
   const { getAccessToken, isLoaded, isSignedIn } = useAgentOsToken();
-  const { data: clientSession, status } = useSession();
-  const session = visibleAuthSession(status, clientSession, serverSession);
+  const { data: session, status } = useSession();
   const orgId = (session as { orgId?: string } | null)?.orgId;
-  const allowDevBypass = process.env.NEXT_PUBLIC_DEV_AUTH === "true";
+  const allowDevBypass = devAuth();
   const { theme, changeTheme } = useSurfaceTheme("admin");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
@@ -378,7 +372,7 @@ export function AdminShell({
   useEffect(() => {
     if (allowDevBypass) return;
     if (status === "loading") return;
-    if (status === "authenticated" || sessionLooksSignedIn(clientSession)) {
+    if (status === "authenticated" || sessionLooksSignedIn(session)) {
       return;
     }
     if (status !== "unauthenticated") return;
@@ -388,7 +382,7 @@ export function AdminShell({
     );
   }, [
     allowDevBypass,
-    clientSession,
+    session,
     locale,
     pathname,
     router,
@@ -577,7 +571,7 @@ export function AdminShell({
             ) : null}
             <ThemeToggle theme={theme} onChange={changeTheme} />
             <NotificationBell />
-            <AuthControls serverSession={serverSession} />
+            <AuthControls />
           </div>
         </div>
       </header>

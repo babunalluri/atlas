@@ -1,6 +1,4 @@
-"use client";
-
-import { useLocale } from "next-intl";
+import { useLocale } from "use-intl";
 import { useEffect } from "react";
 
 import { rtlLocales, type AppLocale } from "@/i18n/routing";

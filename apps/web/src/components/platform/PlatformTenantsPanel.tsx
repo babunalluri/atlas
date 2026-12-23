@@ -1,6 +1,4 @@
-"use client";
-
-import { useLocale } from "next-intl";
+import { useLocale } from "use-intl";
 import { useEffect, useMemo, useState } from "react";
 
 import { PlatformAuditLog } from "@/components/platform/PlatformAuditLog";

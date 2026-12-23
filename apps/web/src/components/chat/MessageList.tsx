@@ -1,5 +1,3 @@
-"use client";
-
 import type { ChatMessage } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/Badge";

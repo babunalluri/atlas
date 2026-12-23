@@ -1,7 +1,5 @@
-"use client";
-
 import { useRouter } from "@/i18n/navigation";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";

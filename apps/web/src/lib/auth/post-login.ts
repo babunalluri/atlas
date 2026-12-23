@@ -1,11 +1,11 @@
-import { routing } from "@/i18n/routing";
+import { locales } from "@/i18n/routing";
 import { tokenIsPlatformAdmin } from "@/lib/auth/access-context";
 import { safeAuthCallbackUrl } from "@/lib/auth/callback-url";
 import { canOpenOrgAdmin, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
 import {
   decodeJwtPayload,
   firstStringClaim,
-} from "@/lib/auth/keycloak-password";
+} from "@/lib/auth/claims";
 
 /** Super Admin home — tenant catalog, not a tenant control plane. */
 export const PLATFORM_TENANTS_HREF = "/admin/platform/tenants";
@@ -58,8 +58,8 @@ export function stripLocalePrefix(pathname: string): string {
   const pathOnly = pathname.split(/[?#]/)[0] || "/";
   const parts = pathOnly.split("/");
   const maybeLocale = parts[1] ?? "";
-  if ((routing.locales as readonly string[]).includes(maybeLocale)) {
-    const rest = `/${parts.slice(2).join("/")}` || "/";
+  if ((locales as readonly string[]).includes(maybeLocale)) {
+    const rest = `/${parts.slice(2).join("/")}`;
     return rest.replace(/\/$/, "") || "/";
   }
   return pathOnly.replace(/\/$/, "") || "/";

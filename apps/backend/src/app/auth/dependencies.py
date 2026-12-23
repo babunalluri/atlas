@@ -164,7 +164,7 @@ async def resolve_auth_identity(
         user_id = request.headers.get("x-dev-user-id", "dev-user")
         org_role = request.headers.get("x-dev-org-role", "org:admin")
         # Prefer the active dev tenant's org so provisioned workspaces do not
-        # look unprovisioned when NEXT_PUBLIC_DEV_AUTH is enabled.
+        # look unprovisioned when the web app runs with VITE_DEV_AUTH.
         tenant_value = request.headers.get("x-dev-tenant-id")
         if tenant_value:
             try:

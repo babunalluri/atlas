@@ -1,33 +1,25 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useSession } from "next-auth/react";
-import { useLocale, useTranslations } from "next-intl";
+import { useSession } from "@/lib/auth/session";
+import { useLocale, useTranslations } from "use-intl";
 
 import { UserIdentityChip } from "@/components/auth/UserIdentityChip";
 import { Button } from "@/components/ui/Button";
 import { SignOutIcon } from "@/components/ui/icons";
 import {
   sessionLooksSignedIn,
-  visibleAuthSession,
 } from "@/lib/auth/auth-session";
 import { signOutFederated } from "@/lib/auth/federated-signout";
+import { devAuth } from "@/lib/env";
 
 function devAuthEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_DEV_AUTH === "true";
+  return devAuth();
 }
 
-export function AuthControls({
-  serverSession = null,
-}: {
-  serverSession?: Session | null;
-}) {
+export function AuthControls() {
   const t = useTranslations("common");
   const locale = useLocale();
-  const { data: clientSession, status } = useSession();
-  const session = visibleAuthSession(status, clientSession, serverSession);
+  const { data: session, status } = useSession();
 
-  if (status === "loading" && !sessionLooksSignedIn(serverSession)) {
+  if (status === "loading") {
     return (
       <span className="rounded-md border border-line bg-raised px-3 py-2 text-sm text-slate-muted">
         {t("loading")}

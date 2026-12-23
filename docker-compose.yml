@@ -173,6 +173,7 @@ services:
       RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:7777}
       SANDBOX_MANAGER_URL: http://sandbox-manager:8090
       SANDBOX_CALLBACK_BASE_URL: http://backend:7777
       SANDBOX_PYTHON_IMAGE: atlas-sandbox-python:local
@@ -221,37 +222,27 @@ services:
       - path: ./apps/web/.env.local
         required: false
     environment:
-      NEXT_PUBLIC_AGENTOS_URL: http://localhost:7777
-      AGENTOS_INTERNAL_URL: http://backend:7777
-      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
-      AUTH_SECRET: ${AUTH_SECRET:-dev-only-auth-secret-change-me-please}
-      AUTH_KEYCLOAK_ID: ${AUTH_KEYCLOAK_ID:-atlas-web}
-      AUTH_KEYCLOAK_SECRET: ${AUTH_KEYCLOAK_SECRET:-atlas-web-dev-secret-change-me}
-      # Browser-facing issuer (authorization redirect + token `iss`).
-      AUTH_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
-      # In-network issuer for Auth.js token/userinfo/jwks inside the web container.
-      AUTH_KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/atlas
-      NEXT_PUBLIC_AUTH_PROVIDER: keycloak
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ID: atlas-web
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
-      NEXT_PUBLIC_DEV_AUTH: "false"
-      NEXT_PUBLIC_DEV_TENANT_ID: "11111111-1111-1111-1111-111111111111"
-      NEXT_PUBLIC_DEV_USER_ID: "dev-admin"
-      NEXT_PUBLIC_DEV_ROLE: "tenant_admin"
+      VITE_API_URL: http://localhost:7777
+      VITE_APP_URL: http://localhost:3000
+      VITE_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
+      # Development only: skip sign-in and send x-dev-* headers instead.
+      VITE_DEV_AUTH: "false"
+      VITE_DEV_TENANT_ID: "11111111-1111-1111-1111-111111111111"
+      VITE_DEV_USER_ID: "dev-admin"
+      VITE_DEV_ROLE: "tenant_admin"
       TZ: ${TZ:-Asia/Kolkata}
-      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
     ports:
       - "3000:3000"
     volumes:
       - ./apps/web:/app
       - web_node_modules:/app/node_modules
-      - web_next:/app/.next
     depends_on:
       backend:
         condition: service_healthy
       keycloak:
         condition: service_healthy
-    command: sh -c "npm install --include=optional && npm run dev -- --hostname 0.0.0.0"
+    command: sh -c "npm install --include=optional && npm run dev -- --host 0.0.0.0"
     healthcheck:
       test:
         [
@@ -270,4 +261,3 @@ volumes:
   minio_data:
   keycloak_data:
   web_node_modules:
-  web_next:

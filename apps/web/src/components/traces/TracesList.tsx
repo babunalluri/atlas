@@ -1,5 +1,3 @@
-"use client";
-
 import { Link } from "@/i18n/navigation";
 import { useMemo, useState, type CSSProperties } from "react";
 

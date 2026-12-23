@@ -1,8 +1,5 @@
-"use client";
-
-import { getSession, signIn } from "next-auth/react";
-import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import { useLocale, useTranslations } from "use-intl";
+import { useEffect, useState } from "react";
 
 import { AdminFormDialog } from "@/components/ui/AdminFormDialog";
 import { Button } from "@/components/ui/Button";
@@ -10,6 +7,13 @@ import { Input, Label } from "@/components/ui/Field";
 import { EyeIcon, EyeOffIcon, SignInIcon } from "@/components/ui/icons";
 import { getOnboardingStatus, getWorkspaceInfo } from "@/lib/api/admin";
 import { keycloakResetCredentialsUrl } from "@/lib/auth/keycloak-public";
+import {
+  fetchAuthConfig,
+  SignInError,
+  signInWithPassword,
+  signInWithProvider,
+} from "@/lib/auth/session";
+import { navigate } from "@/lib/router";
 import {
   localePrefixedPath,
   resolvePostLoginHref,
@@ -30,40 +34,32 @@ export function SignInDialog({
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [providers, setProviders] = useState<string[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAuthConfig().then((config) => {
+      if (!cancelled) setProviders(config.providers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function submit() {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await signIn("credentials", {
-        username,
-        password,
-        redirect: false,
-        callbackUrl,
-      });
-      if (result?.error || result?.ok === false) {
-        setError(t("invalidCredentials"));
-        setBusy(false);
-        return;
-      }
-      const session = (await getSession()) as {
-        accessToken?: string;
-        orgRole?: string;
-      } | null;
-      if (!session?.accessToken) {
-        setError(t("invalidCredentials"));
-        setBusy(false);
-        return;
-      }
+      const session = await signInWithPassword(username, password);
       const dest = await resolvePostLoginHref({
-        accessToken: session.accessToken,
+        accessToken: session.accessToken ?? "",
         orgRole: session.orgRole,
         callbackUrl,
         loadWorkspace: async () => {
           const [status, workspace] = await Promise.all([
-            getOnboardingStatus(session.accessToken!).catch(() => null),
-            getWorkspaceInfo(session.accessToken!),
+            getOnboardingStatus(session.accessToken ?? "").catch(() => null),
+            getWorkspaceInfo(session.accessToken ?? ""),
           ]);
           return {
             slug: workspace.slug || status?.tenant_slug || null,
@@ -71,11 +67,23 @@ export function SignInDialog({
           };
         },
       });
-      window.location.assign(localePrefixedPath(locale, dest));
-    } catch {
-      setError(t("invalidCredentials"));
+      onClose();
+      navigate(localePrefixedPath(locale, dest));
+    } catch (reason) {
+      setError(
+        reason instanceof SignInError && reason.code !== "invalid_credentials"
+          ? t(reason.code === "rate_limited" ? "signInRateLimited" : "signInUnavailable")
+          : t("invalidCredentials"),
+      );
       setBusy(false);
     }
+  }
+
+  function continueWith(provider: string) {
+    const target = callbackUrl
+      ? localePrefixedPath(locale, callbackUrl)
+      : `/${locale}`;
+    signInWithProvider(provider, target);
   }
 
   return (
@@ -85,6 +93,28 @@ export function SignInDialog({
       onClose={onClose}
       showCloseButton
     >
+      {providers.length ? (
+        <div className="mb-4 space-y-2">
+          {providers.map((provider) => (
+            <Button
+              key={provider}
+              type="button"
+              variant="secondary"
+              className="w-full"
+              onClick={() => continueWith(provider)}
+            >
+              {provider === "google"
+                ? t("continueWithGoogle")
+                : provider === "microsoft"
+                  ? t("continueWithMicrosoft")
+                  : t("continueWithProvider", { provider })}
+            </Button>
+          ))}
+          <p className="pt-1 text-center text-xs uppercase tracking-wide text-slate-muted">
+            {t("orUsePassword")}
+          </p>
+        </div>
+      ) : null}
       <form
         className="space-y-3"
         onSubmit={(event) => {

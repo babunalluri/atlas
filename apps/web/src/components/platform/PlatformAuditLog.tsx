@@ -1,7 +1,5 @@
-"use client";
-
-import { useSession } from "next-auth/react";
-import { useLocale } from "next-intl";
+import { useSession } from "@/lib/auth/session";
+import { useLocale } from "use-intl";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { ChevronDownIcon } from "@/components/ui/icons";

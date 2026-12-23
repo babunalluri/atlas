@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 
 import { AdminFormDialog } from "@/components/ui/AdminFormDialog";

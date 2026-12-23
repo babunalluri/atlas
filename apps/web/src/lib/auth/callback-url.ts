@@ -1,3 +1,5 @@
+import { appUrl } from "@/lib/env";
+
 /**
  * Only allow same-origin relative paths as post-login redirects.
  * Absolute same-origin URLs are reduced to path+query+hash.
@@ -13,10 +15,7 @@ export function safeAuthCallbackUrl(
   }
   try {
     const url = new URL(value);
-    const appBase =
-      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-      process.env.AUTH_URL?.trim() ||
-      "";
+    const appBase = appUrl();
     const allowedOrigins = new Set<string>();
     if (appBase) {
       try {

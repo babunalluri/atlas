@@ -1,7 +1,4 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import {
   useCallback,
   useEffect,
@@ -66,12 +63,10 @@ function sourceLabels(value: unknown): string[] {
 export function CustomerChat({
   surface,
   embedded = false,
-  serverSession = null,
 }: {
   surface: PublicTeamSurface | PublicWorkflowSurface;
   /** Compact layout for iframe embeds (no session sidebar). */
   embedded?: boolean;
-  serverSession?: Session | null;
 }) {
   const tCommon = useTranslations("common");
   const workflowTeams =
@@ -703,7 +698,6 @@ export function CustomerChat({
                     <ChatAccountBar
                       tenantSlug={surface.tenant.slug}
                       signInRedirect={`/t/${surface.tenant.slug}/chat`}
-                      serverSession={serverSession}
                       theme={theme}
                       onThemeChange={changeTheme}
                     />

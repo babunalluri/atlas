@@ -76,7 +76,13 @@
     "signUpFallback": "Create account",
     "alreadyHaveAccount": "Already have an account? Sign in",
     "backToHome": "Back to home",
-    "devUsers": "Dev users"
+    "devUsers": "Dev users",
+    "continueWithGoogle": "Continue with Google",
+    "continueWithMicrosoft": "Continue with Microsoft",
+    "continueWithProvider": "Continue with {provider}",
+    "orUsePassword": "or use your password",
+    "signInUnavailable": "Sign-in is unavailable right now. Try again shortly.",
+    "signInRateLimited": "Too many attempts. Wait a minute and try again."
   },
   "nav": {
     "brandSubtitle": "MULTI-TENANT CONTROL",

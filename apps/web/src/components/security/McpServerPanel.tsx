@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -10,6 +8,7 @@ import {
   type McpServerSettings,
 } from "@/lib/api/admin";
 import { useAgentOsToken } from "@/lib/auth/token";
+import { apiUrl } from "@/lib/env";
 
 export function McpServerPanel({
   initial,
@@ -20,9 +19,7 @@ export function McpServerPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { getAccessToken } = useAgentOsToken();
-  const publicBase =
-    process.env.NEXT_PUBLIC_AGENTOS_URL?.replace(/\/$/, "") ??
-    "http://localhost:7777";
+  const publicBase = apiUrl();
   const endpoint = `${publicBase}${settings.endpoint}`;
 
   async function toggle() {

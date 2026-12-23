@@ -58,6 +58,7 @@ import {
 import { agentOsUrl, apiFetch } from "@/lib/agentos/client";
 import { unpackAccessContext } from "@/lib/auth/access-context";
 import { devTenantHeaders } from "@/lib/auth/token";
+import { apiMocksEnabled } from "@/lib/env";
 
 interface BackendVersion {
   id: string;
@@ -371,7 +372,7 @@ function mapWorkflow(raw: BackendWorkflow): WorkflowConfig {
 }
 
 function mocksEnabled() {
-  return process.env.NEXT_PUBLIC_USE_MOCKS === "1";
+  return apiMocksEnabled();
 }
 
 async function withFallback<T>(

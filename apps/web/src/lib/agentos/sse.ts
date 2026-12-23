@@ -13,6 +13,7 @@ export type {
   StreamPublicRunOptions,
   StreamRunOptions,
 } from "./types";
+import { devAuth, devIdentity } from "@/lib/env";
 export { SseError } from "./types";
 
 function isAbortError(err: unknown): boolean {
@@ -167,14 +168,11 @@ export async function streamAgentRun(
   if (access.platformTenantId) {
     headers["X-Platform-Tenant-ID"] = access.platformTenantId;
   }
-  if (process.env.NEXT_PUBLIC_DEV_AUTH === "true") {
-    headers["X-Dev-Tenant-ID"] =
-      process.env.NEXT_PUBLIC_DEV_TENANT_ID ??
-      "11111111-1111-1111-1111-111111111111";
-    headers["X-Dev-User-ID"] =
-      process.env.NEXT_PUBLIC_DEV_USER_ID ?? "dev-admin";
-    headers["X-Dev-Role"] =
-      process.env.NEXT_PUBLIC_DEV_ROLE ?? "tenant_admin";
+  if (devAuth()) {
+    const identity = devIdentity();
+    headers["X-Dev-Tenant-ID"] = identity.tenantId;
+    headers["X-Dev-User-ID"] = identity.userId;
+    headers["X-Dev-Role"] = identity.role;
   }
   if (!(body instanceof FormData)) {
     headers["Content-Type"] = "application/json";

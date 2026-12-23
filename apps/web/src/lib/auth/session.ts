@@ -1,0 +1,223 @@
+/**
+ * Signed-in session for the browser.
+ *
+ * The API owns sign-in (/auth/*): it keeps the refresh token in an httpOnly
+ * cookie and hands this page a short-lived access token, which lives only in
+ * memory here. `getSession()` renews it shortly before it expires.
+ */
+import { useSyncExternalStore } from "react";
+
+import type { AtlasClientSession, AuthSessionStatus } from "@/lib/auth/auth-session";
+import { apiUrl, devAuth, devIdentity } from "@/lib/env";
+
+type ApiSession = {
+  access_token: string;
+  expires_at: number;
+  user: {
+    id?: string | null;
+    email?: string | null;
+    name?: string | null;
+    org_id?: string | null;
+    org_role?: string | null;
+    platform_admin?: boolean;
+  };
+};
+
+type State = {
+  status: AuthSessionStatus;
+  data: AtlasClientSession | null;
+  expiresAtMs: number;
+};
+
+const RENEW_BEFORE_MS = 60_000;
+const AUTH_HEADERS = { "X-Atlas-Auth": "1" };
+
+let state: State = { status: "loading", data: null, expiresAtMs: 0 };
+const listeners = new Set<() => void>();
+let inflight: Promise<AtlasClientSession | null> | null = null;
+let renewTimer: ReturnType<typeof setTimeout> | null = null;
+
+function setState(next: State): void {
+  state = next;
+  for (const listener of listeners) listener();
+  scheduleRenewal();
+}
+
+function scheduleRenewal(): void {
+  if (renewTimer) clearTimeout(renewTimer);
+  renewTimer = null;
+  if (typeof window === "undefined" || state.status !== "authenticated") return;
+  const delay = Math.max(5_000, state.expiresAtMs - Date.now() - RENEW_BEFORE_MS);
+  renewTimer = setTimeout(() => void refreshSession(), delay);
+}
+
+function toClientSession(payload: ApiSession): AtlasClientSession {
+  return {
+    user: {
+      id: payload.user.id ?? undefined,
+      name: payload.user.name ?? null,
+      email: payload.user.email ?? null,
+    },
+    accessToken: payload.access_token,
+    orgId: payload.user.org_id ?? undefined,
+    orgRole: payload.user.org_role ?? undefined,
+  };
+}
+
+function adopt(payload: ApiSession): AtlasClientSession {
+  const data = toClientSession(payload);
+  setState({ status: "authenticated", data, expiresAtMs: payload.expires_at * 1000 });
+  return data;
+}
+
+function signedOut(): null {
+  setState({ status: "unauthenticated", data: null, expiresAtMs: 0 });
+  return null;
+}
+
+function devSession(): AtlasClientSession {
+  const identity = devIdentity();
+  return {
+    user: { id: identity.userId, name: "Developer", email: null },
+    accessToken: "dev-token",
+    orgRole: identity.role,
+  };
+}
+
+async function post(path: string, body?: unknown): Promise<Response> {
+  return fetch(`${apiUrl()}/auth/${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers: body
+      ? { ...AUTH_HEADERS, "Content-Type": "application/json" }
+      : AUTH_HEADERS,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+/** Trade the refresh cookie for a new access token. */
+export async function refreshSession(): Promise<AtlasClientSession | null> {
+  if (devAuth()) {
+    const data = devSession();
+    setState({ status: "authenticated", data, expiresAtMs: Date.now() + 3_600_000 });
+    return data;
+  }
+  if (inflight) return inflight;
+  inflight = (async () => {
+    try {
+      const response = await post("refresh");
+      if (response.status === 401) return signedOut();
+      if (!response.ok) {
+        // API unreachable: keep what we have so a blip does not sign people out.
+        if (state.status === "loading") return signedOut();
+        return state.data;
+      }
+      return adopt((await response.json()) as ApiSession);
+    } catch {
+      if (state.status === "loading") return signedOut();
+      return state.data;
+    } finally {
+      inflight = null;
+    }
+  })();
+  return inflight;
+}
+
+/** The current session, renewed first when the access token is about to expire. */
+export async function getSession(): Promise<AtlasClientSession | null> {
+  if (
+    state.status === "authenticated" &&
+    state.expiresAtMs - Date.now() > RENEW_BEFORE_MS
+  ) {
+    return state.data;
+  }
+  if (state.status === "unauthenticated") return null;
+  return refreshSession();
+}
+
+export class SignInError extends Error {
+  readonly code: "invalid_credentials" | "unavailable" | "rate_limited";
+
+  constructor(code: SignInError["code"]) {
+    super(code);
+    this.name = "SignInError";
+    this.code = code;
+  }
+}
+
+export async function signInWithPassword(
+  username: string,
+  password: string,
+): Promise<AtlasClientSession> {
+  let response: Response;
+  try {
+    response = await post("login", { username, password });
+  } catch {
+    throw new SignInError("unavailable");
+  }
+  if (response.status === 401) throw new SignInError("invalid_credentials");
+  if (response.status === 429) throw new SignInError("rate_limited");
+  if (!response.ok) throw new SignInError("unavailable");
+  return adopt((await response.json()) as ApiSession);
+}
+
+/**
+ * Leave for Keycloak (optionally straight to Google or Microsoft); the API
+ * sends the browser back to `returnTo` once signed in.
+ */
+export function signInWithProvider(provider: string | null, returnTo: string): void {
+  const query = new URLSearchParams({ return_to: returnTo });
+  if (provider) query.set("provider", provider);
+  window.location.assign(`${apiUrl()}/auth/oidc/start?${query.toString()}`);
+}
+
+export async function signOut(): Promise<void> {
+  try {
+    await post("logout");
+  } catch {
+    // The session is dropped locally either way.
+  }
+  signedOut();
+}
+
+export type AuthConfig = { password: boolean; providers: string[] };
+
+export async function fetchAuthConfig(): Promise<AuthConfig> {
+  try {
+    const response = await fetch(`${apiUrl()}/auth/config`);
+    if (response.ok) return (await response.json()) as AuthConfig;
+  } catch {
+    // fall through
+  }
+  return { password: true, providers: [] };
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (state.status === "loading" && !inflight) void refreshSession();
+  return () => listeners.delete(listener);
+}
+
+function snapshot(): State {
+  return state;
+}
+
+/** Same shape as the old Auth.js hook: `{ data, status }`. */
+export function useSession(): { data: AtlasClientSession | null; status: AuthSessionStatus } {
+  const current = useSyncExternalStore(subscribe, snapshot, snapshot);
+  return { data: current.data, status: current.status };
+}
+
+/** Treat the access token as expired, e.g. after the API answered 401. */
+export function expireAccessToken(): void {
+  if (state.status === "authenticated") state = { ...state, expiresAtMs: 0 };
+  inflight = null;
+}
+
+/** Tests only. */
+export function resetSessionForTests(): void {
+  if (renewTimer) clearTimeout(renewTimer);
+  renewTimer = null;
+  inflight = null;
+  state = { status: "loading", data: null, expiresAtMs: 0 };
+}

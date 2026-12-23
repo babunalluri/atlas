@@ -1,6 +1,4 @@
-"use client";
-
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -9,14 +7,12 @@ import { Input, Label } from "@/components/ui/Field";
 import { extractTextContent, parseSseChunk } from "@/lib/agentos/sse";
 import type { PublicApiCatalogRow } from "@/lib/api/public-api-catalog";
 import { cn } from "@/lib/utils";
+import { apiUrl } from "@/lib/env";
 
 type RunMode = "first" | "continue" | "new";
 
 function apiBase(): string {
-  return (
-    process.env.NEXT_PUBLIC_AGENTOS_URL?.replace(/\/$/, "") ??
-    "http://localhost:7777"
-  );
+  return apiUrl();
 }
 
 function shellSingleQuote(value: string): string {

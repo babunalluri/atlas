@@ -10,17 +10,10 @@ import {
   invalidateAccessTokenCache,
 } from "@/lib/auth/token";
 import { randomUuid } from "@/lib/random-uuid";
+import { apiUrl, devAuth, devIdentity } from "@/lib/env";
 
 function agentOsBaseUrl(): string {
-  // Server-side (Docker/SSR) must reach the backend by service hostname.
-  // Browser clients keep using the public NEXT_PUBLIC_AGENTOS_URL.
-  const base =
-    (typeof window === "undefined"
-      ? process.env.AGENTOS_INTERNAL_URL
-      : undefined) ??
-    process.env.NEXT_PUBLIC_AGENTOS_URL ??
-    "http://localhost:7777";
-  return base.replace(/\/$/, "");
+  return apiUrl();
 }
 
 export function agentOsUrl(path: string): string {
@@ -238,15 +231,11 @@ async function doApiFetch(
       ...(platformTenantId
         ? { "X-Platform-Tenant-ID": platformTenantId }
         : {}),
-      ...(process.env.NEXT_PUBLIC_DEV_AUTH === "true"
+      ...(devAuth()
         ? {
-            "X-Dev-Tenant-ID":
-              process.env.NEXT_PUBLIC_DEV_TENANT_ID ??
-              "11111111-1111-1111-1111-111111111111",
-            "X-Dev-User-ID":
-              process.env.NEXT_PUBLIC_DEV_USER_ID ?? "dev-admin",
-            "X-Dev-Role":
-              process.env.NEXT_PUBLIC_DEV_ROLE ?? "tenant_admin",
+            "X-Dev-Tenant-ID": devIdentity().tenantId,
+            "X-Dev-User-ID": devIdentity().userId,
+            "X-Dev-Role": devIdentity().role,
           }
         : {}),
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),

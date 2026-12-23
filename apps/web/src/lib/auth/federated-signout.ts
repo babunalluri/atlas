@@ -1,27 +1,14 @@
-"use client";
-
-import { signOut } from "next-auth/react";
-
-import {
-  atlasSignedOutHomePath,
-  expireAtlasAuthCookies,
-} from "@/lib/auth/sign-out";
+import { atlasSignedOutHomePath } from "@/lib/auth/sign-out";
+import { signOut } from "@/lib/auth/session";
 
 /**
- * End the Atlas (Auth.js) session and land on the signed-out locale home.
- *
- * Password-grant sign-in never creates a browser IdP SSO session, so this
- * does not redirect through an IdP logout URL (that bounce left the Auth.js
- * cookie in place and HomeHero sent the user back to the desk).
+ * End the session (the API revokes it at Keycloak and clears the refresh
+ * cookie) and land on the signed-out locale home with a full page load, so
+ * no signed-in screen survives in memory.
  */
 export async function signOutFederated(callbackUrl = "/"): Promise<void> {
   const home = atlasSignedOutHomePath(callbackUrl);
-  try {
-    await signOut({ redirect: false, callbackUrl: home });
-  } catch {
-    // Still leave the authenticated shell; cookies are expired below.
-  }
-  expireAtlasAuthCookies();
+  await signOut();
   if (typeof window !== "undefined") {
     window.location.replace(home);
   }

@@ -1,6 +1,3 @@
-"use client";
-
-import type { Session } from "next-auth";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 
 import { ChatAccountBar } from "@/components/chat/ChatAccountBar";
@@ -26,10 +23,8 @@ type PortalItem =
 
 export function WorkflowChooser({
   tenant,
-  serverSession = null,
 }: {
   tenant: TenantBranding;
-  serverSession?: Session | null;
 }) {
   const router = useRouter();
   const { getAccessToken, isSignedIn, isLoaded } = useAgentOsToken();
@@ -144,7 +139,6 @@ export function WorkflowChooser({
               <ChatAccountBar
                 tenantSlug={tenant.slug}
                 signInRedirect={`/t/${tenant.slug}/chat`}
-                serverSession={serverSession}
                 theme={theme}
                 onThemeChange={changeTheme}
               />

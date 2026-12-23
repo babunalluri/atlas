@@ -1,5 +1,3 @@
-"use client";
-
 import { Button } from "@/components/ui/Button";
 import { CloseIcon, TrashIcon } from "@/components/ui/icons";
 import { AdminFormDialog } from "@/components/ui/AdminFormDialog";
