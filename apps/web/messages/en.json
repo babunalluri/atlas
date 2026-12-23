@@ -109,6 +109,8 @@
       "toolkitCatalogHint": "Enable built-in toolkits as tools",
       "traces": "Traces",
       "tracesHint": "Chat logs, runs, and errors",
+      "activities": "Activities",
+      "activitiesHint": "Every conversation and run",
       "approvals": "Approvals",
       "approvalsHint": "Paused tool actions waiting on you",
       "schedules": "Schedules",

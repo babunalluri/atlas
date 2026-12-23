@@ -374,6 +374,7 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
                 name=trace_name,
                 message=message,
                 metadata=metadata,
+                channel="email",
             )
 
             try:

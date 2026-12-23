@@ -556,6 +556,10 @@ export interface ChatMessage {
     status: "running" | "done" | "error" | "awaiting_approval";
   }>;
   pendingApproval?: boolean;
+  /** The run that produced this reply, for feedback. */
+  runId?: string;
+  /** The user's thumbs up (1) or down (-1) on this reply. */
+  feedback?: 1 | -1;
 }
 
 export interface PublicTeamSurface {

@@ -346,23 +346,83 @@ class SchedulerService:
             raise ValueError(
                 "Target type must be team or workflow — agents are not directly schedulable"
             )
-        if hasattr(target, "arun"):
-            output = await target.arun(message, stream=False)
-        else:
-            output = target.run(message, stream=False)
-        if hasattr(output, "to_dict"):
-            value = output.to_dict()
-            if isinstance(value, dict):
-                await record_output_billing(self.session, self.context, value)
-                return value
-        if hasattr(output, "model_dump"):
-            value = output.model_dump(mode="json")
-            if isinstance(value, dict):
-                await record_output_billing(self.session, self.context, value)
-                return value
-        result = {"content": str(output)}
+        trace_id = await self._start_trace(schedule, session_id, message)
+        try:
+            if hasattr(target, "arun"):
+                output = await target.arun(message, stream=False)
+            else:
+                output = target.run(message, stream=False)
+        except asyncio.CancelledError:
+            await self._end_trace(
+                trace_id, {"event": "RunError", "error": "Scheduled run timed out"}
+            )
+            raise
+        except Exception as exc:
+            await self._end_trace(trace_id, {"event": "RunError", "error": str(exc)[:2000]})
+            raise
+        result: dict[str, Any] | None = None
+        for method in ("to_dict", "model_dump"):
+            if result is None and hasattr(output, method):
+                value = output.to_dict() if method == "to_dict" else output.model_dump(mode="json")
+                if isinstance(value, dict):
+                    result = value
+        if result is None:
+            result = {"content": str(output)}
+        await self._end_trace(trace_id, self._terminal_event(result))
         await record_output_billing(self.session, self.context, result)
         return result
+
+    async def _start_trace(
+        self, schedule: Schedule, session_id: str, message: str
+    ) -> uuid.UUID | None:
+        """Scheduled runs show up in Activities like any other run."""
+        from app.db.repositories import SessionRepository
+        from app.observability.repository import TraceRepository
+
+        conversation = await SessionRepository(self.session, self.context).get_by_external(
+            session_id
+        )
+        if conversation is None:
+            return None
+        target_id = (
+            schedule.team_config_id or schedule.workflow_config_id or schedule.agent_config_id
+        )
+        assert target_id is not None
+        trace = await TraceRepository(self.session, self.context).start(
+            conversation=conversation,
+            target_id=target_id,
+            version_id=schedule.version_id,
+            name=f"Scheduled: {schedule.name}"[:255],
+            message=message,
+            metadata={"schedule_id": str(schedule.id)},
+            channel="scheduled",
+        )
+        return trace.id
+
+    async def _end_trace(self, trace_id: uuid.UUID | None, event: dict[str, Any]) -> None:
+        if trace_id is None:
+            return
+        from app.observability.repository import TraceRepository
+
+        try:
+            await TraceRepository(self.session, self.context).record_event(trace_id, event)
+        except Exception as exc:  # the run result matters more than its trace
+            logger.warning("scheduled_trace_update_failed", error=str(exc))
+
+    @staticmethod
+    def _terminal_event(result: dict[str, Any]) -> dict[str, Any]:
+        status = str(result.get("status") or "").lower()
+        if status.endswith("error"):
+            return {"event": "RunError", "error": str(result.get("content") or "Run failed")}
+        if status.endswith("paused"):
+            return {"event": "RunPaused", "run_id": result.get("run_id")}
+        event: dict[str, Any] = {"event": "RunCompleted"}
+        for key in ("content", "run_id", "metrics"):
+            if result.get(key) is not None:
+                event[key] = result[key]
+        if event.get("content") is not None and not isinstance(event["content"], str):
+            event["content"] = json.dumps(event["content"], default=str)[:20_000]
+        return event
 
 
 class SchedulerWorker:

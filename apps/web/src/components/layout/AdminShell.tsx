@@ -90,6 +90,12 @@ const icons = {
       <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
     </>,
   ),
+  activities: icon(
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </>,
+  ),
   knowledge: icon(
     <>
       <path d="M4 19V5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z" />
@@ -242,7 +248,7 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       {
         label: t("groups.monitor"),
         items: [
-          item("/admin/traces", "traces", icons.traces),
+          item("/admin/activities", "activities", icons.activities),
           item("/admin/approvals", "approvals", icons.approvals),
           item("/admin/schedules", "schedules", icons.schedules),
           item("/admin/metrics", "metrics", icons.metrics),

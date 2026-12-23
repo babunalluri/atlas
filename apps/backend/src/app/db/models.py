@@ -6,6 +6,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -1004,8 +1006,28 @@ class ConversationSession(Base, TenantScoped, TimestampMixin):
     runtime_user_id: Mapped[str] = mapped_column(String(512), default="", nullable=False)
     last_run_id: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    # Activities: where the conversation came from and a running summary of its runs.
+    channel: Mapped[str] = mapped_column(
+        String(24), default="chat", server_default="chat", nullable=False
+    )
+    activity_status: Mapped[str | None] = mapped_column(String(16))
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_message: Mapped[str | None] = mapped_column(String(500))
+    run_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    total_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    reasoning_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_conversation_session_tenant_id"),
+        Index("ix_conversation_sessions_tenant_activity", "tenant_id", "last_activity_at"),
+        Index("ix_conversation_sessions_tenant_channel", "tenant_id", "channel"),
+        Index(
+            "ix_conversation_sessions_tenant_activity_status", "tenant_id", "activity_status"
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "agent_config_id", "agent_version_id"],
             ["agent_versions.tenant_id", "agent_versions.agent_config_id", "agent_versions.id"],
@@ -1184,6 +1206,40 @@ class TraceRecord(Base, TenantScoped):
         ),
         Index("ix_trace_records_tenant_started", "tenant_id", "started_at"),
         Index("ix_trace_records_tenant_status", "tenant_id", "status"),
+    )
+
+
+class ActivityFeedback(Base, TenantScoped):
+    """A thumbs up or down (and optional comment) on one run of a conversation."""
+
+    __tablename__ = "activity_feedback"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    trace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    rating: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    comment: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "session_id"],
+            ["conversation_sessions.tenant_id", "conversation_sessions.id"],
+            ondelete="CASCADE",
+            name="fk_activity_feedback_session",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "trace_id"],
+            ["trace_records.tenant_id", "trace_records.id"],
+            ondelete="CASCADE",
+            name="fk_activity_feedback_trace",
+        ),
+        CheckConstraint("rating IN (-1, 1)", name="ck_activity_feedback_rating"),
+        Index("ix_activity_feedback_tenant_session", "tenant_id", "session_id"),
+        Index(
+            "uq_activity_feedback_user_trace", "tenant_id", "trace_id", "user_id", unique=True
+        ),
     )
 
 

@@ -71,6 +71,7 @@ from app.api import teams as teams_api
 from app.api import team_access as team_access_api
 from app.api import tools as tools_api
 from app.api import llms as llms_api
+from app.api import activities as activities_api
 from app.api import traces as traces_api
 from app.api import user_traces as user_traces_api
 from app.api import workflows as workflows_api
@@ -524,8 +525,14 @@ async def _start_runtime_trace(
     name: str,
     message: str,
     metadata: dict[str, Any],
+    channel: str | None = None,
 ) -> uuid.UUID:
+    """Start a trace for one run. ``channel`` says where it came from (Activities)."""
     from sqlalchemy import text
+
+    if channel is None:
+        service_account = getattr(context, "principal_type", "user") == "service_account"
+        channel = "api" if service_account else "chat"
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -546,6 +553,7 @@ async def _start_runtime_trace(
             name=name,
             message=message,
             metadata=metadata,
+            channel=channel,
         )
         await session.commit()
         return trace.id
@@ -623,6 +631,7 @@ def create_app() -> FastAPI:
     base_app.include_router(tools_api.router)
     base_app.include_router(tools_api.assist_router)
     base_app.include_router(llms_api.router)
+    base_app.include_router(activities_api.router)
     base_app.include_router(sandbox_internal_api.router)
     base_app.include_router(public_api.router)
     base_app.include_router(public_chat_api.router)
@@ -1233,6 +1242,7 @@ def create_app() -> FastAPI:
                 name="Public API team run",
                 message=message,
                 metadata=team_metadata,
+                channel="api",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:

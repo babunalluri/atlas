@@ -288,6 +288,7 @@ async def _run_member(
         name=f"Wing {target_type} run",
         message=body.message,
         metadata=metadata,
+        channel="wing",
     )
 
     def frames() -> AsyncIterator[bytes]:

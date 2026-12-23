@@ -49,6 +49,8 @@
       "toolkitCatalogHint": "Habilitar toolkits integrados como herramientas",
       "traces": "Trazas",
       "tracesHint": "Registros de chat, ejecuciones y errores",
+      "activities": "Actividades",
+      "activitiesHint": "Cada conversación y ejecución",
       "approvals": "Aprobaciones",
       "approvalsHint": "Acciones de herramientas en pausa que te esperan",
       "schedules": "Programaciones",

@@ -204,6 +204,7 @@ async def _run_binding(
                 name=trace_name,
                 message=message,
                 metadata=metadata,
+                channel=binding.provider,
             )
             try:
                 return await _collect_run_text(

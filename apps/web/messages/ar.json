@@ -49,6 +49,8 @@
       "toolkitCatalogHint": "تفعيل مجموعات الأدوات المدمجة كأدوات",
       "traces": "التتبعات",
       "tracesHint": "سجلات الدردشة والتشغيل والأخطاء",
+      "activities": "الأنشطة",
+      "activitiesHint": "كل محادثة وتشغيل",
       "approvals": "الموافقات",
       "approvalsHint": "إجراءات أدوات متوقفة بانتظارك",
       "schedules": "الجداول",

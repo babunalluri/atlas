@@ -125,6 +125,65 @@ async def get_session(
     return result
 
 
+class FeedbackIn(BaseModel):
+    rating: Literal[-1, 1]
+    comment: str | None = Field(default=None, max_length=2000)
+    # The run being rated; the latest run when left out.
+    run_id: str | None = Field(default=None, max_length=255)
+
+
+@router.post("/sessions/{external_session_id}/feedback")
+async def give_feedback(
+    external_session_id: str,
+    body: FeedbackIn,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: Annotated[AsyncSession, Depends(tenant_session)],
+) -> dict[str, Any]:
+    """Thumbs up or down on a reply, by the person who had the conversation."""
+    from sqlalchemy import select
+
+    from app.db.models import ActivityFeedback, TraceRecord
+    from app.tenancy.ids import new_id
+
+    row = await SessionRepository(session, context).get_accessible(
+        external_session_id, allow_admin=False
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    statement = select(TraceRecord).where(
+        TraceRecord.tenant_id == context.tenant_id, TraceRecord.session_id == row.id
+    )
+    if body.run_id:
+        statement = statement.where(TraceRecord.run_id == body.run_id)
+    trace = await session.scalar(statement.order_by(TraceRecord.started_at.desc()).limit(1))
+    if trace is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    comment = (body.comment or "").strip() or None
+    existing = await session.scalar(
+        select(ActivityFeedback).where(
+            ActivityFeedback.tenant_id == context.tenant_id,
+            ActivityFeedback.trace_id == trace.id,
+            ActivityFeedback.user_id == context.user_id,
+        )
+    )
+    if existing is None:
+        existing = ActivityFeedback(
+            id=new_id(),
+            tenant_id=context.tenant_id,
+            session_id=row.id,
+            trace_id=trace.id,
+            user_id=context.user_id,
+            rating=body.rating,
+            comment=comment,
+        )
+        session.add(existing)
+    else:
+        existing.rating = body.rating
+        existing.comment = comment
+    await session.flush()
+    return {"id": str(existing.id), "run_id": trace.run_id, "rating": existing.rating}
+
+
 @router.delete("/sessions/{external_session_id}", status_code=204)
 async def delete_session(
     external_session_id: str,

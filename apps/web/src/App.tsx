@@ -3,8 +3,8 @@ import { RouterView } from "@/lib/router";
 
 /** Old admin sections that moved; bookmarks still work. */
 const MOVED_ADMIN_SECTIONS: Record<string, string> = {
-  activities: "traces",
-  sessions: "traces",
+  traces: "activities",
+  sessions: "activities",
 };
 
 /**
@@ -19,8 +19,8 @@ export function resolvePath(pathname: string, search: string): string | null {
     return `/${preferredLocale()}${rest}${query}`;
   }
   if (parts[1] === "admin" && parts[2] && MOVED_ADMIN_SECTIONS[parts[2]]) {
+    // Old links carried a session id, not an activity id: open the list.
     const target = [parts[0], "admin", MOVED_ADMIN_SECTIONS[parts[2]]];
-    if (parts.length === 4) target.push(parts[3]);
     return `/${target.join("/")}${query}`;
   }
   return null;

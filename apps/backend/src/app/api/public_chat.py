@@ -276,6 +276,7 @@ async def run_public_team(
                 name="Public team chat",
                 message=message,
                 metadata=metadata,
+                channel="widget",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -413,6 +414,7 @@ async def run_public_workflow(
                 name="Public workflow chat",
                 message=message,
                 metadata=metadata,
+                channel="widget",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:

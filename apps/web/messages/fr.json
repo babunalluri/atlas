@@ -49,6 +49,8 @@
       "toolkitCatalogHint": "Activer les toolkits intégrés comme outils",
       "traces": "Traces d'exécution",
       "tracesHint": "Journaux de chat, exécutions et erreurs",
+      "activities": "Activités",
+      "activitiesHint": "Chaque conversation et exécution",
       "approvals": "Approbations",
       "approvalsHint": "Actions d'outils en pause en attente de vous",
       "schedules": "Planifications",

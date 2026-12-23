@@ -14,8 +14,11 @@ export function ChatMessageList({
   starters,
   onStarter,
   targetName,
+  onFeedback,
 }: {
   messages: ChatMessage[];
+  /** Show thumbs up/down under finished replies that have a run id. */
+  onFeedback?: (message: ChatMessage, rating: 1 | -1) => void;
   dark?: boolean;
   /** Render assistant replies as markdown (workspace chat only). */
   markdown?: boolean;
@@ -132,6 +135,32 @@ export function ChatMessageList({
                     ) : null}
                   </div>
                 ) : null}
+                {onFeedback && !isUser && message.runId && message.status === "complete" ? (
+                  <div
+                    className={cn(
+                      "mt-2 flex items-center gap-1",
+                      dark ? "text-white/55" : "text-slate-muted",
+                    )}
+                  >
+                    {([1, -1] as const).map((rating) => (
+                      <button
+                        key={rating}
+                        type="button"
+                        aria-label={rating === 1 ? "Helpful" : "Not helpful"}
+                        aria-pressed={message.feedback === rating}
+                        title={rating === 1 ? "Helpful" : "Not helpful"}
+                        onClick={() => onFeedback(message, rating)}
+                        className={cn(
+                          "rounded p-1 transition hover:bg-fog/60",
+                          message.feedback === rating &&
+                            (rating === 1 ? "text-teal" : "text-rose"),
+                        )}
+                      >
+                        <ThumbIcon down={rating === -1} />
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
           );
@@ -179,5 +208,23 @@ export function ChatMessageList({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function ThumbIcon({ down = false }: { down?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn("size-3.5", down && "rotate-180")}
+      aria-hidden
+    >
+      <path d="M7 10v11H4V10h3Z" />
+      <path d="M7 10l4-7a2 2 0 0 1 3 1.7V9h5a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 17.6 21H7" />
+    </svg>
   );
 }

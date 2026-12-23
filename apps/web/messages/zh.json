@@ -49,6 +49,8 @@
       "toolkitCatalogHint": "将内置工具包启用为工具",
       "traces": "追踪",
       "tracesHint": "聊天日志、运行记录和错误",
+      "activities": "活动",
+      "activitiesHint": "所有对话和运行",
       "approvals": "审批",
       "approvalsHint": "等待你处理的已暂停工具操作",
       "schedules": "计划任务",

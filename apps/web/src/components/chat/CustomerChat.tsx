@@ -33,6 +33,7 @@ import type {
   PublicTeamSurface,
   PublicWorkflowSurface,
 } from "@/lib/api/types";
+import { giveFeedback } from "@/lib/api/activities";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { randomUuid } from "@/lib/random-uuid";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -248,6 +249,25 @@ export function CustomerChat({
     setError(null);
   }
 
+  async function rateReply(message: ChatMessage, rating: 1 | -1) {
+    if (!activeSessionId || !message.runId) return;
+    const previous = message.feedback;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === message.id ? { ...m, feedback: rating } : m)),
+    );
+    try {
+      await giveFeedback(await getAccessToken(), activeSessionId, {
+        rating,
+        runId: message.runId,
+      });
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === message.id ? { ...m, feedback: previous } : m)),
+      );
+      setError("Could not save your feedback");
+    }
+  }
+
   function selectSession(sessionId: string) {
     abortActiveStream();
     setActiveSessionId(sessionId);
@@ -392,6 +412,7 @@ export function CustomerChat({
                         ? `${m.content}\n\nSources: ${sources.join(", ")}`
                         : m.content,
                     status: "complete",
+                    runId: runIdRef.current ?? m.runId,
                   }
                 : m,
             ),
@@ -491,7 +512,9 @@ export function CustomerChat({
             if (isTerminalRunEvent(event) && event.event === "RunCompleted") {
               setMessages((prev) =>
                 prev.map((m) =>
-                  m.id === assistantId ? { ...m, status: "complete" } : m,
+                  m.id === assistantId
+                    ? { ...m, status: "complete", runId: runIdRef.current ?? m.runId }
+                    : m,
                 ),
               );
             }
@@ -745,6 +768,7 @@ export function CustomerChat({
               dark={dark}
               markdown={!embedded}
               targetName={activeTargetName}
+              onFeedback={(message, rating) => void rateReply(message, rating)}
               starters={
                 "team" in surface && surface.team.suggestedActions?.length
                   ? surface.team.suggestedActions

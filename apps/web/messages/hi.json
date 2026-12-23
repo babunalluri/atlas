@@ -49,6 +49,8 @@
       "toolkitCatalogHint": "बिल्ट-इन टूलकिट को टूल के रूप में सक्षम करें",
       "traces": "ट्रेस",
       "tracesHint": "चैट लॉग, रन और त्रुटियाँ",
+      "activities": "गतिविधियाँ",
+      "activitiesHint": "हर बातचीत और रन",
       "approvals": "अनुमोदन",
       "approvalsHint": "रोके गए टूल एक्शन जो आपके निर्णय की प्रतीक्षा कर रहे हैं",
       "schedules": "शेड्यूल",

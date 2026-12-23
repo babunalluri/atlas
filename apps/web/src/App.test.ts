@@ -17,8 +17,9 @@ describe("resolvePath", () => {
   });
 
   it("forwards moved admin sections", () => {
-    expect(resolvePath("/en/admin/activities", "")).toBe("/en/admin/traces");
-    expect(resolvePath("/en/admin/sessions/abc", "")).toBe("/en/admin/traces/abc");
-    expect(resolvePath("/en/admin/sessions/a/b", "")).toBe("/en/admin/traces");
+    expect(resolvePath("/en/admin/activities", "")).toBeNull();
+    expect(resolvePath("/en/admin/traces", "")).toBe("/en/admin/activities");
+    expect(resolvePath("/en/admin/traces/abc", "")).toBe("/en/admin/activities");
+    expect(resolvePath("/en/admin/sessions/a/b", "")).toBe("/en/admin/activities");
   });
 });
