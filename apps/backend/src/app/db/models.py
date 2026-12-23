@@ -445,6 +445,69 @@ class WingAssignment(Base, TenantScoped, TimestampMixin):
     )
 
 
+class WingDashboard(Base, TenantScoped, TimestampMixin):
+    """A custom HTML/JS (React-capable) tab shown on a wing's workspace.
+
+    The HTML runs in a sandboxed iframe with an opaque origin. It reaches
+    teams, agents and tools only through the host bridge, limited to
+    ``allowed_targets``.
+    """
+
+    __tablename__ = "wing_dashboards"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    wing_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    icon: Mapped[str] = mapped_column(String(40), nullable=False, default="dashboard")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    html: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    allowed_targets: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "wing_id"],
+            ["wings.tenant_id", "wings.id"],
+            ondelete="CASCADE",
+            name="fk_wing_dashboard_tenant_wing",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_wing_dashboard_tenant_id"),
+    )
+
+
+class WingDashboardVersion(Base, TenantScoped):
+    """Immutable snapshot written on every dashboard save."""
+
+    __tablename__ = "wing_dashboard_versions"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    dashboard_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    icon: Mapped[str] = mapped_column(String(40), nullable=False)
+    html: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    allowed_targets: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "dashboard_id"],
+            ["wing_dashboards.tenant_id", "wing_dashboards.id"],
+            ondelete="CASCADE",
+            name="fk_wing_dashboard_version_tenant_dashboard",
+        ),
+        UniqueConstraint(
+            "tenant_id", "dashboard_id", "version", name="uq_wing_dashboard_version"
+        ),
+    )
+
+
 class AgentToolBinding(Base, TenantScoped, TimestampMixin):
     __tablename__ = "agent_tool_bindings"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

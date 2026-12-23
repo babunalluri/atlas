@@ -90,9 +90,7 @@ async def test_active_wing_grants_its_teams_and_workflows(session, tenant_a):
     assert await teams.is_assigned(team.id, "officer-1")
     assert await workflows.is_assigned(flow.id, "officer-1")
     assert [row.id for row in await teams.list_available_for_user("officer-1")] == [team.id]
-    assert [row.id for row in await workflows.list_available_for_user("officer-1")] == [
-        flow.id
-    ]
+    assert [row.id for row in await workflows.list_available_for_user("officer-1")] == [flow.id]
     assert not await teams.is_assigned(team.id, "someone-else")
 
     # Inactive wings stop granting access.
@@ -108,9 +106,7 @@ async def test_direct_and_wing_access_do_not_duplicate(session, tenant_a):
     await teams.replace_user_assignments("agent-1", [team.id])
 
     wings = WingRepository(session, tenant_a)
-    wing = await wings.create(
-        slug="support-desk", name="Support", status=WingStatus.active
-    )
+    wing = await wings.create(slug="support-desk", name="Support", status=WingStatus.active)
     await wings.set_members(wing.id, [WingTarget("team", team.id)])
     await wings.set_assignments(wing.id, ["agent-1"])
 
@@ -251,9 +247,7 @@ async def test_wing_http_flow_and_end_user_portal(http_db):
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         assert (await client.get("/admin/wings", headers=end_user)).status_code == 403
 
-        dept = await client.post(
-            "/admin/departments", json={"name": "Front office"}, headers=admin
-        )
+        dept = await client.post("/admin/departments", json={"name": "Front office"}, headers=admin)
         assert dept.status_code == 201
 
         created = await client.post(
@@ -308,7 +302,170 @@ async def test_wing_http_flow_and_end_user_portal(http_db):
         teams = await client.get("/api/teams/available", headers=end_user)
         assert [row["slug"] for row in teams.json()] == ["front-desk"]
 
-        assert (
-            await client.delete(f"/admin/wings/{wing_id}", headers=admin)
-        ).status_code == 204
+        assert (await client.delete(f"/admin/wings/{wing_id}", headers=admin)).status_code == 204
         assert (await client.get("/api/teams/available", headers=end_user)).json() == []
+
+
+# ---- custom dashboards and the tool bridge ----------------------------------
+
+
+async def _calculator_tool(session, tenant, *, slug: str, approval_required: bool = False):
+    from app.db.repositories import ToolDefinitionRepository
+
+    return await ToolDefinitionRepository(session, tenant).create(
+        {
+            "name": slug.title(),
+            "slug": slug,
+            "kind": "python_toolkit",
+            "config": {"toolkit": "calculator", "options": {}, "include_tools": ["add"]},
+            "approval_required": approval_required,
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_dashboard_versions_and_restore(session, tenant_a):
+    from app.db.wings import WingDashboardRepository
+
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wing = await WingRepository(session, tenant_a).create(slug="ops", name="Ops")
+    repo = WingDashboardRepository(session, tenant_a)
+    board = await repo.create(wing.id, name="Board", html="<h1>v1</h1>")
+    assert board.version == 1
+
+    await repo.update(board, html="<h1>v2</h1>")
+    await repo.update(board, html="<h1>v2</h1>")  # unchanged: no new version
+    assert board.version == 2
+
+    first = (await repo.versions(board.id))[-1]
+    await repo.restore(board, first)
+    assert board.version == 3
+    assert board.html == "<h1>v1</h1>"
+    assert [v.version for v in await repo.versions(board.id)] == [3, 2, 1]
+
+    with pytest.raises(ValueError, match="5 MB"):
+        await repo.update(board, html="x" * (5 * 1024 * 1024 + 1))
+
+
+@pytest.mark.asyncio
+async def test_dashboard_targets_must_belong_to_the_wing(session, tenant_a):
+    from app.db.wings import WingDashboardRepository
+
+    team, agent = await _published_team(session, tenant_a, "outside-team")
+    wing = await WingRepository(session, tenant_a).create(slug="tight", name="Tight")
+    repo = WingDashboardRepository(session, tenant_a)
+    with pytest.raises(ValueError, match="not part of this wing"):
+        await repo.create(
+            wing.id,
+            name="B",
+            html="<p>x</p>",
+            allowed_targets=[{"type": "team", "id": str(team.id)}],
+        )
+    board = await repo.create(
+        wing.id,
+        name="B",
+        html="<p>x</p>",
+        allowed_targets=[{"type": "agent", "id": str(agent.id)}],
+    )
+    assert board.allowed_targets == [{"type": "agent", "id": str(agent.id)}]
+
+
+@pytest.mark.asyncio
+async def test_dashboard_bridge_http(http_db):
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        team, _ = await _published_team(session, admin_ctx, "calc-team")
+        calc = await _calculator_tool(session, admin_ctx, slug="calc")
+        gated = await _calculator_tool(
+            session, admin_ctx, slug="gated-calc", approval_required=True
+        )
+        other = await _calculator_tool(session, admin_ctx, slug="not-allowed")
+        await _member(session, admin_ctx, "end-1")
+        await _member(session, admin_ctx, "outsider")
+        wings = WingRepository(session, admin_ctx)
+        wing = await wings.create(slug="calc-wing", name="Calc", status=WingStatus.active)
+        await wings.set_members(wing.id, [WingTarget("team", team.id)])
+        await wings.set_assignments(wing.id, ["end-1"])
+        await session.commit()
+
+    admin = _headers(tenant_id, "admin-1", Role.tenant_admin)
+    end_user = _headers(tenant_id, "end-1", Role.end_user)
+    outsider = _headers(tenant_id, "outsider", Role.end_user)
+    base = f"/admin/wings/{wing.id}/dashboards"
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        options = await client.get(f"/admin/wings/{wing.id}/dashboard-targets", headers=admin)
+        kinds = {(row["type"], row["slug"]) for row in options.json()}
+        assert ("team", "calc-team") in kinds and ("tool", "calc") in kinds
+
+        created = await client.post(
+            base,
+            json={
+                "name": "Calculator",
+                "icon": "gauge",
+                "html": "<script>atlas.callTool('calc','add',{a:1,b:2})</script>",
+                "allowed_targets": [
+                    {"type": "team", "id": str(team.id)},
+                    {"type": "tool", "id": str(calc.id)},
+                    {"type": "tool", "id": str(gated.id)},
+                ],
+            },
+            headers=admin,
+        )
+        assert created.status_code == 201, created.text
+        board_id = created.json()["id"]
+        assert {t["slug"] for t in created.json()["allowed_targets"]} == {
+            "calc-team",
+            "calc",
+            "gated-calc",
+        }
+        denied = await client.post(base, json={"name": "x", "html": "<p/>"}, headers=end_user)
+        assert denied.status_code == 403
+
+        portal = f"/api/wings/{wing.id}/dashboards"
+        listed = await client.get(portal, headers=end_user)
+        assert [row["name"] for row in listed.json()] == ["Calculator"]
+        opened = await client.get(f"{portal}/{board_id}", headers=end_user)
+        assert "atlas.callTool" in opened.json()["html"]
+        # A user without the wing cannot even see it exists.
+        assert (await client.get(portal, headers=outsider)).status_code == 404
+
+        call = f"{portal}/{board_id}/tools"
+        ok = await client.post(
+            f"{call}/{calc.id}/call",
+            json={"function": "add", "arguments": {"a": 2, "b": 3}},
+            headers=end_user,
+        )
+        assert ok.status_code == 200, ok.text
+        assert "5" in str(ok.json()["result"])
+
+        denied = await client.post(
+            f"{call}/{other.id}/call", json={"function": "add", "arguments": {}}, headers=end_user
+        )
+        assert denied.status_code == 403
+
+        needs_approval = await client.post(
+            f"{call}/{gated.id}/call",
+            json={"function": "add", "arguments": {"a": 1, "b": 1}},
+            headers=end_user,
+        )
+        assert needs_approval.status_code == 403
+        assert "approval" in needs_approval.json()["detail"]
+
+        unknown = await client.post(
+            f"{call}/{calc.id}/call", json={"function": "rm", "arguments": {}}, headers=end_user
+        )
+        assert unknown.status_code == 404
+
+        assert (
+            await client.post(
+                f"{call}/{calc.id}/call",
+                json={"function": "add", "arguments": {"a": 1, "b": 1}},
+                headers=outsider,
+            )
+        ).status_code == 404
+
+        versions = await client.get(f"{base}/{board_id}/versions", headers=admin)
+        assert [v["version"] for v in versions.json()] == [1]

@@ -10,11 +10,15 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select
 
 from app.db.models import (
+    AgentConfig,
     Department,
     Membership,
     TeamConfig,
+    ToolDefinition,
     Wing,
     WingAssignment,
+    WingDashboard,
+    WingDashboardVersion,
     WingMember,
     WingStatus,
     WorkflowConfig,
@@ -80,9 +84,7 @@ class WingRepository(TenantRepository):
 
     async def delete_department(self, department_id: uuid.UUID) -> bool:
         department = await self.session.scalar(
-            self.scoped(select(Department), Department).where(
-                Department.id == department_id
-            )
+            self.scoped(select(Department), Department).where(Department.id == department_id)
         )
         if department is None:
             return False
@@ -99,9 +101,7 @@ class WingRepository(TenantRepository):
         if department_id is None:
             return
         found = await self.session.scalar(
-            self.scoped(select(Department.id), Department).where(
-                Department.id == department_id
-            )
+            self.scoped(select(Department.id), Department).where(Department.id == department_id)
         )
         if found is None:
             raise LookupError("Department not found")
@@ -142,14 +142,10 @@ class WingRepository(TenantRepository):
         return counts
 
     async def get(self, wing_id: uuid.UUID) -> Wing | None:
-        return await self.session.scalar(
-            self.scoped(select(Wing), Wing).where(Wing.id == wing_id)
-        )
+        return await self.session.scalar(self.scoped(select(Wing), Wing).where(Wing.id == wing_id))
 
     async def get_by_slug(self, slug: str) -> Wing | None:
-        return await self.session.scalar(
-            self.scoped(select(Wing), Wing).where(Wing.slug == slug)
-        )
+        return await self.session.scalar(self.scoped(select(Wing), Wing).where(Wing.slug == slug))
 
     async def _unique_slug(self, base: str) -> str:
         candidate = validate_slug(base)
@@ -244,6 +240,22 @@ class WingRepository(TenantRepository):
                 WingAssignment.wing_id == wing_id,
             )
         )
+        dashboard_ids = select(WingDashboard.id).where(
+            WingDashboard.tenant_id == self.context.tenant_id,
+            WingDashboard.wing_id == wing_id,
+        )
+        await self.session.execute(
+            delete(WingDashboardVersion).where(
+                WingDashboardVersion.tenant_id == self.context.tenant_id,
+                WingDashboardVersion.dashboard_id.in_(dashboard_ids),
+            )
+        )
+        await self.session.execute(
+            delete(WingDashboard).where(
+                WingDashboard.tenant_id == self.context.tenant_id,
+                WingDashboard.wing_id == wing_id,
+            )
+        )
         await self.session.delete(wing)
         await self.session.flush()
         await self.audit(action="wing.delete", resource_type="wing", resource_id=str(wing_id))
@@ -324,9 +336,7 @@ class WingRepository(TenantRepository):
         )
         return {wing_id: int(count) for wing_id, count in rows.all()}
 
-    async def assignment_counts(
-        self, wing_ids: Sequence[uuid.UUID]
-    ) -> dict[uuid.UUID, int]:
+    async def assignment_counts(self, wing_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         if not wing_ids:
             return {}
         rows = await self.session.execute(
@@ -377,9 +387,7 @@ class WingRepository(TenantRepository):
                 wing_id=wing_id,
                 target_type=target.target_type,
                 team_config_id=target.config_id if target.target_type == "team" else None,
-                workflow_config_id=(
-                    target.config_id if target.target_type == "workflow" else None
-                ),
+                workflow_config_id=(target.config_id if target.target_type == "workflow" else None),
                 position=index,
             )
             for index, target in enumerate(ordered)
@@ -391,8 +399,7 @@ class WingRepository(TenantRepository):
             resource_id=str(wing_id),
             details={
                 "members": [
-                    {"type": target.target_type, "id": str(target.config_id)}
-                    for target in ordered
+                    {"type": target.target_type, "id": str(target.config_id)} for target in ordered
                 ]
             },
         )
@@ -500,8 +507,7 @@ class WingRepository(TenantRepository):
             select(Wing)
             .join(
                 WingAssignment,
-                (WingAssignment.wing_id == Wing.id)
-                & (WingAssignment.tenant_id == Wing.tenant_id),
+                (WingAssignment.wing_id == Wing.id) & (WingAssignment.tenant_id == Wing.tenant_id),
             )
             .where(
                 Wing.tenant_id == self.context.tenant_id,
@@ -530,3 +536,235 @@ def _clean_kpis(raw: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
             }
         )
     return cleaned
+
+
+# ---- custom dashboards -----------------------------------------------------
+
+MAX_DASHBOARD_BYTES = 5 * 1024 * 1024
+MAX_DASHBOARDS_PER_WING = 20
+MAX_DASHBOARD_TARGETS = 50
+DASHBOARD_TARGET_TYPES = ("team", "workflow", "agent", "tool")
+
+
+class WingDashboardRepository(TenantRepository):
+    async def list(self, wing_id: uuid.UUID) -> Sequence[WingDashboard]:
+        rows = await self.session.scalars(
+            self.scoped(select(WingDashboard), WingDashboard)
+            .where(WingDashboard.wing_id == wing_id)
+            .order_by(WingDashboard.position, WingDashboard.created_at)
+        )
+        return rows.all()
+
+    async def get(self, wing_id: uuid.UUID, dashboard_id: uuid.UUID) -> WingDashboard | None:
+        return await self.session.scalar(
+            self.scoped(select(WingDashboard), WingDashboard).where(
+                WingDashboard.wing_id == wing_id, WingDashboard.id == dashboard_id
+            )
+        )
+
+    async def validate_targets(
+        self, wing_id: uuid.UUID, raw: Sequence[dict[str, Any]]
+    ) -> list[dict[str, str]]:
+        """Check the bridge allowlist and return it normalized.
+
+        Teams and workflows must be members of this wing, so a dashboard can
+        never run something its users are not granted. Agents and tools must
+        exist in the tenant; tools must also be active.
+        """
+        if len(raw) > MAX_DASHBOARD_TARGETS:
+            raise ValueError(f"A dashboard can reach at most {MAX_DASHBOARD_TARGETS} targets")
+        members = await WingRepository(self.session, self.context).list_members(wing_id)
+        member_ids = {(m.target_type, m.config_id) for m in members}
+        seen: set[tuple[str, uuid.UUID]] = set()
+        cleaned: list[dict[str, str]] = []
+        for item in raw:
+            kind = str(item.get("type") or "")
+            if kind not in DASHBOARD_TARGET_TYPES:
+                raise ValueError("Dashboard targets must be teams, workflows, agents or tools")
+            try:
+                target_id = uuid.UUID(str(item.get("id")))
+            except ValueError as exc:
+                raise ValueError("Dashboard target id must be a UUID") from exc
+            if (kind, target_id) in seen:
+                continue
+            seen.add((kind, target_id))
+            if kind in {"team", "workflow"}:
+                if (kind, target_id) not in member_ids:
+                    raise ValueError(f"That {kind} is not part of this wing")
+            elif kind == "agent":
+                found = await self.session.scalar(
+                    select(AgentConfig.id).where(
+                        AgentConfig.tenant_id == self.context.tenant_id,
+                        AgentConfig.id == target_id,
+                    )
+                )
+                if found is None:
+                    raise LookupError("Agent not found")
+            else:
+                tool = await self.session.scalar(
+                    select(ToolDefinition).where(
+                        ToolDefinition.tenant_id == self.context.tenant_id,
+                        ToolDefinition.id == target_id,
+                    )
+                )
+                if tool is None or not tool.active:
+                    raise LookupError("Active tool not found")
+            cleaned.append({"type": kind, "id": str(target_id)})
+        return cleaned
+
+    async def _snapshot(self, dashboard: WingDashboard) -> None:
+        self.session.add(
+            WingDashboardVersion(
+                id=new_id(),
+                tenant_id=self.context.tenant_id,
+                dashboard_id=dashboard.id,
+                version=dashboard.version,
+                name=dashboard.name,
+                icon=dashboard.icon,
+                html=dashboard.html,
+                size_bytes=dashboard.size_bytes,
+                allowed_targets=list(dashboard.allowed_targets or []),
+                created_by=self.context.user_id,
+            )
+        )
+        await self.session.flush()
+
+    async def create(
+        self,
+        wing_id: uuid.UUID,
+        *,
+        name: str,
+        html: str,
+        icon: str = "dashboard",
+        allowed_targets: Sequence[dict[str, Any]] = (),
+    ) -> WingDashboard:
+        if len(await self.list(wing_id)) >= MAX_DASHBOARDS_PER_WING:
+            raise ValueError(f"A wing can have at most {MAX_DASHBOARDS_PER_WING} dashboards")
+        size = _html_size(html)
+        dashboard = WingDashboard(
+            id=new_id(),
+            tenant_id=self.context.tenant_id,
+            wing_id=wing_id,
+            name=name.strip(),
+            icon=icon,
+            position=len(await self.list(wing_id)),
+            version=1,
+            html=html,
+            size_bytes=size,
+            allowed_targets=await self.validate_targets(wing_id, allowed_targets),
+            updated_by=self.context.user_id,
+        )
+        self.session.add(dashboard)
+        await self.session.flush()
+        await self._snapshot(dashboard)
+        await self.audit(
+            action="wing.dashboard.create",
+            resource_type="wing_dashboard",
+            resource_id=str(dashboard.id),
+            details={"wing_id": str(wing_id), "size_bytes": size},
+        )
+        return dashboard
+
+    async def update(
+        self,
+        dashboard: WingDashboard,
+        *,
+        name: str | None = None,
+        html: str | None = None,
+        icon: str | None = None,
+        allowed_targets: Sequence[dict[str, Any]] | None = None,
+    ) -> WingDashboard:
+        """Apply changes and record them as the next version."""
+        changed = False
+        if name is not None and name.strip() != dashboard.name:
+            dashboard.name = name.strip()
+            changed = True
+        if icon is not None and icon != dashboard.icon:
+            dashboard.icon = icon
+            changed = True
+        if html is not None and html != dashboard.html:
+            dashboard.size_bytes = _html_size(html)
+            dashboard.html = html
+            changed = True
+        if allowed_targets is not None:
+            cleaned = await self.validate_targets(dashboard.wing_id, allowed_targets)
+            if cleaned != list(dashboard.allowed_targets or []):
+                dashboard.allowed_targets = cleaned
+                changed = True
+        if not changed:
+            return dashboard
+        dashboard.version += 1
+        dashboard.updated_by = self.context.user_id
+        await self.session.flush()
+        await self._snapshot(dashboard)
+        await self.audit(
+            action="wing.dashboard.update",
+            resource_type="wing_dashboard",
+            resource_id=str(dashboard.id),
+            details={"version": dashboard.version},
+        )
+        return dashboard
+
+    async def delete(self, dashboard: WingDashboard) -> None:
+        await self.session.execute(
+            delete(WingDashboardVersion).where(
+                WingDashboardVersion.tenant_id == self.context.tenant_id,
+                WingDashboardVersion.dashboard_id == dashboard.id,
+            )
+        )
+        await self.session.delete(dashboard)
+        await self.session.flush()
+        await self.audit(
+            action="wing.dashboard.delete",
+            resource_type="wing_dashboard",
+            resource_id=str(dashboard.id),
+        )
+
+    async def versions(self, dashboard_id: uuid.UUID) -> Sequence[WingDashboardVersion]:
+        rows = await self.session.scalars(
+            self.scoped(select(WingDashboardVersion), WingDashboardVersion)
+            .where(WingDashboardVersion.dashboard_id == dashboard_id)
+            .order_by(WingDashboardVersion.version.desc())
+        )
+        return rows.all()
+
+    async def get_version(
+        self, dashboard_id: uuid.UUID, version_id: uuid.UUID
+    ) -> WingDashboardVersion | None:
+        return await self.session.scalar(
+            self.scoped(select(WingDashboardVersion), WingDashboardVersion).where(
+                WingDashboardVersion.dashboard_id == dashboard_id,
+                WingDashboardVersion.id == version_id,
+            )
+        )
+
+    async def restore(
+        self, dashboard: WingDashboard, version: WingDashboardVersion
+    ) -> WingDashboard:
+        """Bring an old version back as a new version; history is never rewritten.
+
+        Targets that no longer qualify (e.g. a team removed from the wing) are
+        dropped rather than failing the restore.
+        """
+        kept: list[dict[str, str]] = []
+        for target in version.allowed_targets or []:
+            try:
+                kept.extend(await self.validate_targets(dashboard.wing_id, [target]))
+            except (LookupError, ValueError):
+                continue
+        return await self.update(
+            dashboard,
+            name=version.name,
+            icon=version.icon,
+            html=version.html,
+            allowed_targets=kept,
+        )
+
+
+def _html_size(html: str) -> int:
+    if not html.strip():
+        raise ValueError("Dashboard HTML is required")
+    size = len(html.encode("utf-8"))
+    if size > MAX_DASHBOARD_BYTES:
+        raise ValueError("Dashboard HTML must be 5 MB or smaller")
+    return size

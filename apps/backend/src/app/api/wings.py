@@ -4,18 +4,33 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_roles, require_tenant
-from app.db.models import Department, Role, Wing, WingStatus
+from app.db.models import (
+    AgentConfig,
+    Department,
+    Role,
+    ToolDefinition,
+    Wing,
+    WingDashboard,
+    WingDashboardVersion,
+    WingStatus,
+)
 from app.db.repositories import MembershipRepository
 from app.db.session import tenant_session
-from app.db.wings import WingMemberView, WingRepository, WingTarget
+from app.db.wings import (
+    WingDashboardRepository,
+    WingMemberView,
+    WingRepository,
+    WingTarget,
+)
 from app.tenancy.context import TenantContext
+from app.tools.direct_call import DirectCallError, call_tool_function
 
 router = APIRouter(prefix="/admin/wings", tags=["admin-wings"])
 departments_router = APIRouter(prefix="/admin/departments", tags=["admin-wings"])
@@ -140,9 +155,7 @@ def _validate_avatar(value: str | None) -> str | None:
     return value
 
 
-def _department_out(
-    wing: Wing, departments: dict[uuid.UUID, Department]
-) -> DepartmentOut | None:
+def _department_out(wing: Wing, departments: dict[uuid.UUID, Department]) -> DepartmentOut | None:
     if wing.department_id is None:
         return None
     department = departments.get(wing.department_id)
@@ -401,9 +414,7 @@ async def list_available_wings(
     Admins see every active wing. Only published members are listed, since
     drafts cannot be run from the portal.
     """
-    membership = await MembershipRepository(session, context).get_by_user_id(
-        context.user_id
-    )
+    membership = await MembershipRepository(session, context).get_by_user_id(context.user_id)
     if membership is not None and not membership.is_active:
         return []
     repo = WingRepository(session, context)
@@ -435,3 +446,419 @@ async def list_available_wings(
             }
         )
     return payload
+
+
+# ---- custom dashboards ------------------------------------------------------
+
+DashboardIcon = Literal[
+    "dashboard",
+    "grid",
+    "bar-chart",
+    "line-chart",
+    "pie-chart",
+    "network",
+    "trending",
+    "gauge",
+    "activity",
+    "target",
+]
+
+
+class DashboardTargetIn(BaseModel):
+    type: Literal["team", "workflow", "agent", "tool"]
+    id: uuid.UUID
+
+
+class DashboardCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    icon: DashboardIcon = "dashboard"
+    html: str = Field(min_length=1)
+    allowed_targets: list[DashboardTargetIn] = Field(default_factory=list, max_length=50)
+
+
+class DashboardUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    icon: DashboardIcon | None = None
+    html: str | None = Field(default=None, min_length=1)
+    allowed_targets: list[DashboardTargetIn] | None = Field(default=None, max_length=50)
+
+
+class DashboardTargetOut(BaseModel):
+    type: str
+    id: uuid.UUID
+    slug: str
+    name: str
+    published: bool = True
+
+
+class DashboardSummaryOut(BaseModel):
+    id: uuid.UUID
+    wing_id: uuid.UUID
+    name: str
+    icon: str
+    version: int
+    size_bytes: int
+    position: int
+    updated_by: str
+    updated_at: datetime
+
+
+class DashboardOut(DashboardSummaryOut):
+    html: str
+    allowed_targets: list[DashboardTargetOut]
+
+
+class DashboardVersionOut(BaseModel):
+    id: uuid.UUID
+    version: int
+    name: str
+    icon: str
+    size_bytes: int
+    created_by: str
+    created_at: datetime
+
+
+class DashboardVersionDetailOut(DashboardVersionOut):
+    html: str
+
+
+class ToolCallIn(BaseModel):
+    function: str = Field(min_length=1, max_length=200)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+def _summary(row: WingDashboard) -> DashboardSummaryOut:
+    return DashboardSummaryOut(
+        id=row.id,
+        wing_id=row.wing_id,
+        name=row.name,
+        icon=row.icon,
+        version=row.version,
+        size_bytes=row.size_bytes,
+        position=row.position,
+        updated_by=row.updated_by,
+        updated_at=row.updated_at,
+    )
+
+
+async def _resolve_targets(
+    session: AsyncSession, context: TenantContext, row: WingDashboard
+) -> list[DashboardTargetOut]:
+    """Attach slugs and names so the bridge can address targets by slug."""
+    from app.db.models import TeamConfig, WorkflowConfig
+
+    models = {
+        "team": TeamConfig,
+        "workflow": WorkflowConfig,
+        "agent": AgentConfig,
+        "tool": ToolDefinition,
+    }
+    resolved: list[DashboardTargetOut] = []
+    for target in row.allowed_targets or []:
+        model = models.get(target.get("type", ""))
+        if model is None:
+            continue
+        config = await session.get(model, uuid.UUID(target["id"]))
+        if config is None or config.tenant_id != context.tenant_id:
+            continue
+        if model is ToolDefinition:
+            published = bool(config.active)
+        else:
+            published = config.published_version_id is not None
+        resolved.append(
+            DashboardTargetOut(
+                type=target["type"],
+                id=config.id,
+                slug=config.slug,
+                name=config.name,
+                published=published,
+            )
+        )
+    return resolved
+
+
+async def _dashboard_out(
+    session: AsyncSession, context: TenantContext, row: WingDashboard
+) -> DashboardOut:
+    return DashboardOut(
+        **_summary(row).model_dump(),
+        html=row.html,
+        allowed_targets=await _resolve_targets(session, context, row),
+    )
+
+
+def _version_out(row: WingDashboardVersion) -> DashboardVersionOut:
+    return DashboardVersionOut(
+        id=row.id,
+        version=row.version,
+        name=row.name,
+        icon=row.icon,
+        size_bytes=row.size_bytes,
+        created_by=row.created_by,
+        created_at=row.created_at,
+    )
+
+
+async def _require_dashboard(
+    repo: WingDashboardRepository, wing_id: uuid.UUID, dashboard_id: uuid.UUID
+) -> WingDashboard:
+    row = await repo.get(wing_id, dashboard_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Dashboard not found")
+    return row
+
+
+@router.get("/{wing_id}/dashboard-targets", response_model=list[DashboardTargetOut])
+async def list_dashboard_target_options(
+    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> list[DashboardTargetOut]:
+    """What a dashboard on this wing may be allowed to reach."""
+    from sqlalchemy import select
+
+    wings = WingRepository(session, context)
+    await _require_wing(wings, wing_id)
+    options = [
+        DashboardTargetOut(
+            type=member.target_type,
+            id=member.config_id,
+            slug=member.slug,
+            name=member.name,
+            published=member.published,
+        )
+        for member in await wings.list_members(wing_id)
+    ]
+    agents = await session.scalars(
+        select(AgentConfig)
+        .where(AgentConfig.tenant_id == context.tenant_id)
+        .order_by(AgentConfig.name)
+    )
+    options.extend(
+        DashboardTargetOut(
+            type="agent",
+            id=row.id,
+            slug=row.slug,
+            name=row.name,
+            published=row.published_version_id is not None,
+        )
+        for row in agents.all()
+    )
+    tools = await session.scalars(
+        select(ToolDefinition)
+        .where(ToolDefinition.tenant_id == context.tenant_id, ToolDefinition.active.is_(True))
+        .order_by(ToolDefinition.name)
+    )
+    options.extend(
+        DashboardTargetOut(type="tool", id=row.id, slug=row.slug, name=row.name)
+        for row in tools.all()
+    )
+    return options
+
+
+@router.get("/{wing_id}/dashboards", response_model=list[DashboardSummaryOut])
+async def list_wing_dashboards(
+    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> list[DashboardSummaryOut]:
+    await _require_wing(WingRepository(session, context), wing_id)
+    rows = await WingDashboardRepository(session, context).list(wing_id)
+    return [_summary(row) for row in rows]
+
+
+@router.post("/{wing_id}/dashboards", response_model=DashboardOut, status_code=201)
+async def create_wing_dashboard(
+    wing_id: uuid.UUID, body: DashboardCreateIn, context: AdminContext, session: TenantSession
+) -> DashboardOut:
+    await _require_wing(WingRepository(session, context), wing_id)
+    repo = WingDashboardRepository(session, context)
+    try:
+        row = await repo.create(
+            wing_id,
+            name=body.name,
+            icon=body.icon,
+            html=body.html,
+            allowed_targets=[t.model_dump(mode="json") for t in body.allowed_targets],
+        )
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _dashboard_out(session, context, row)
+
+
+@router.get("/{wing_id}/dashboards/{dashboard_id}", response_model=DashboardOut)
+async def get_wing_dashboard(
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> DashboardOut:
+    repo = WingDashboardRepository(session, context)
+    row = await _require_dashboard(repo, wing_id, dashboard_id)
+    return await _dashboard_out(session, context, row)
+
+
+@router.patch("/{wing_id}/dashboards/{dashboard_id}", response_model=DashboardOut)
+async def update_wing_dashboard(
+    wing_id: uuid.UUID,
+    dashboard_id: uuid.UUID,
+    body: DashboardUpdateIn,
+    context: AdminContext,
+    session: TenantSession,
+) -> DashboardOut:
+    repo = WingDashboardRepository(session, context)
+    row = await _require_dashboard(repo, wing_id, dashboard_id)
+    try:
+        row = await repo.update(
+            row,
+            name=body.name,
+            icon=body.icon,
+            html=body.html,
+            allowed_targets=(
+                [t.model_dump(mode="json") for t in body.allowed_targets]
+                if body.allowed_targets is not None
+                else None
+            ),
+        )
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _dashboard_out(session, context, row)
+
+
+@router.delete("/{wing_id}/dashboards/{dashboard_id}", status_code=204)
+async def delete_wing_dashboard(
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> Response:
+    repo = WingDashboardRepository(session, context)
+    await repo.delete(await _require_dashboard(repo, wing_id, dashboard_id))
+    return Response(status_code=204)
+
+
+@router.get(
+    "/{wing_id}/dashboards/{dashboard_id}/versions",
+    response_model=list[DashboardVersionOut],
+)
+async def list_dashboard_versions(
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> list[DashboardVersionOut]:
+    repo = WingDashboardRepository(session, context)
+    await _require_dashboard(repo, wing_id, dashboard_id)
+    return [_version_out(row) for row in await repo.versions(dashboard_id)]
+
+
+@router.get(
+    "/{wing_id}/dashboards/{dashboard_id}/versions/{version_id}",
+    response_model=DashboardVersionDetailOut,
+)
+async def get_dashboard_version(
+    wing_id: uuid.UUID,
+    dashboard_id: uuid.UUID,
+    version_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> DashboardVersionDetailOut:
+    repo = WingDashboardRepository(session, context)
+    await _require_dashboard(repo, wing_id, dashboard_id)
+    version = await repo.get_version(dashboard_id, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    return DashboardVersionDetailOut(**_version_out(version).model_dump(), html=version.html)
+
+
+@router.post(
+    "/{wing_id}/dashboards/{dashboard_id}/versions/{version_id}/restore",
+    response_model=DashboardOut,
+)
+async def restore_dashboard_version(
+    wing_id: uuid.UUID,
+    dashboard_id: uuid.UUID,
+    version_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> DashboardOut:
+    repo = WingDashboardRepository(session, context)
+    row = await _require_dashboard(repo, wing_id, dashboard_id)
+    version = await repo.get_version(dashboard_id, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    row = await repo.restore(row, version)
+    return await _dashboard_out(session, context, row)
+
+
+# ---- end users: open dashboards and call tools through the bridge ---------
+
+
+async def _open_wing(session: AsyncSession, context: TenantContext, wing_id: uuid.UUID) -> Wing:
+    """The wing, if this user may open it; 404 otherwise (no existence leak)."""
+    membership = await MembershipRepository(session, context).get_by_user_id(context.user_id)
+    if membership is not None and not membership.is_active:
+        raise HTTPException(status_code=404, detail="Wing not found")
+    repo = WingRepository(session, context)
+    wing = await repo.get(wing_id)
+    if wing is None:
+        raise HTTPException(status_code=404, detail="Wing not found")
+    if context.can_administer():
+        return wing
+    if wing.status != WingStatus.active or context.user_id not in await repo.assigned_user_ids(
+        wing_id
+    ):
+        raise HTTPException(status_code=404, detail="Wing not found")
+    return wing
+
+
+@access_router.get("/{wing_id}/dashboards", response_model=list[DashboardSummaryOut])
+async def list_my_wing_dashboards(
+    wing_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: TenantSession,
+) -> list[DashboardSummaryOut]:
+    await _open_wing(session, context, wing_id)
+    rows = await WingDashboardRepository(session, context).list(wing_id)
+    return [_summary(row) for row in rows]
+
+
+@access_router.get("/{wing_id}/dashboards/{dashboard_id}", response_model=DashboardOut)
+async def open_my_wing_dashboard(
+    wing_id: uuid.UUID,
+    dashboard_id: uuid.UUID,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: TenantSession,
+) -> DashboardOut:
+    await _open_wing(session, context, wing_id)
+    repo = WingDashboardRepository(session, context)
+    row = await _require_dashboard(repo, wing_id, dashboard_id)
+    return await _dashboard_out(session, context, row)
+
+
+@access_router.post("/{wing_id}/dashboards/{dashboard_id}/tools/{tool_id}/call")
+async def call_dashboard_tool(
+    wing_id: uuid.UUID,
+    dashboard_id: uuid.UUID,
+    tool_id: uuid.UUID,
+    body: ToolCallIn,
+    context: Annotated[TenantContext, Depends(require_tenant)],
+    session: TenantSession,
+) -> dict[str, Any]:
+    """Run one tool function for a dashboard, if the dashboard allows that tool."""
+    await _open_wing(session, context, wing_id)
+    repo = WingDashboardRepository(session, context)
+    row = await _require_dashboard(repo, wing_id, dashboard_id)
+    allowed = {target["id"] for target in row.allowed_targets or [] if target.get("type") == "tool"}
+    if str(tool_id) not in allowed:
+        raise HTTPException(status_code=403, detail="This dashboard may not call that tool")
+    tool = await session.get(ToolDefinition, tool_id)
+    if tool is None or tool.tenant_id != context.tenant_id:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        result = await call_tool_function(session, context, tool, body.function, body.arguments)
+        ok, error = True, None
+    except DirectCallError as exc:
+        result, ok, error = None, False, exc
+    await repo.audit(
+        action="wing.dashboard.tool_call",
+        resource_type="tool_definition",
+        resource_id=str(tool_id),
+        details={
+            "wing_id": str(wing_id),
+            "dashboard_id": str(dashboard_id),
+            "function": body.function,
+            "ok": ok,
+        },
+    )
+    if error is not None:
+        await session.commit()  # keep the audit row even though the call failed
+        raise HTTPException(status_code=error.status_code, detail=str(error))
+    return {"ok": True, "result": result}
