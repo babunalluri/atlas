@@ -334,6 +334,117 @@ class WorkflowStep(Base, TenantScoped, TimestampMixin):
     )
 
 
+class WingStatus(enum.StrEnum):
+    draft = "draft"
+    active = "active"
+    inactive = "inactive"
+
+
+class Department(Base, TenantScoped, TimestampMixin):
+    """A business department that wings can belong to."""
+
+    __tablename__ = "departments"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_department_tenant_name"),
+        UniqueConstraint("tenant_id", "id", name="uq_department_tenant_id"),
+    )
+
+
+class Wing(Base, TenantScoped, TimestampMixin):
+    """A role in the business (e.g. Collections Officer) that sits above teams.
+
+    A wing groups the teams and workflows that do its work. Assigning a user to
+    an active wing grants them every published team and workflow in it.
+    """
+
+    __tablename__ = "wings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    designation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    intro: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    category: Mapped[str | None] = mapped_column(String(100))
+    avatar_url: Mapped[str | None] = mapped_column(String(1000))
+    status: Mapped[WingStatus] = mapped_column(
+        Enum(WingStatus), default=WingStatus.draft, nullable=False
+    )
+    kpis: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        Index("uq_wing_tenant_slug", "tenant_id", "slug", unique=True),
+        UniqueConstraint("tenant_id", "id", name="uq_wing_tenant_id"),
+    )
+
+
+class WingMember(Base, TenantScoped, TimestampMixin):
+    """One team or workflow that a wing runs (Command calls these tasks)."""
+
+    __tablename__ = "wing_members"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    wing_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    team_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    workflow_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "wing_id"],
+            ["wings.tenant_id", "wings.id"],
+            ondelete="CASCADE",
+            name="fk_wing_member_tenant_wing",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "team_config_id"],
+            ["team_configs.tenant_id", "team_configs.id"],
+            ondelete="CASCADE",
+            name="fk_wing_member_tenant_team",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "workflow_config_id"],
+            ["workflow_configs.tenant_id", "workflow_configs.id"],
+            ondelete="CASCADE",
+            name="fk_wing_member_tenant_workflow",
+        ),
+        CheckConstraint(
+            "(target_type = 'team' AND team_config_id IS NOT NULL "
+            "AND workflow_config_id IS NULL) OR "
+            "(target_type = 'workflow' AND workflow_config_id IS NOT NULL "
+            "AND team_config_id IS NULL)",
+            name="ck_wing_member_target",
+        ),
+        UniqueConstraint("wing_id", "team_config_id", name="uq_wing_member_team"),
+        UniqueConstraint("wing_id", "workflow_config_id", name="uq_wing_member_workflow"),
+        Index("ix_wing_members_tenant_team", "tenant_id", "team_config_id"),
+        Index("ix_wing_members_tenant_workflow", "tenant_id", "workflow_config_id"),
+    )
+
+
+class WingAssignment(Base, TenantScoped, TimestampMixin):
+    """Grants one tenant user a wing (and so its teams and workflows)."""
+
+    __tablename__ = "wing_assignments"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    wing_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    assigned_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "wing_id"],
+            ["wings.tenant_id", "wings.id"],
+            ondelete="CASCADE",
+            name="fk_wing_assignment_tenant_wing",
+        ),
+        UniqueConstraint(
+            "tenant_id", "wing_id", "user_id", name="uq_wing_assignment_tenant_wing_user"
+        ),
+    )
+
+
 class AgentToolBinding(Base, TenantScoped, TimestampMixin):
     __tablename__ = "agent_tool_bindings"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

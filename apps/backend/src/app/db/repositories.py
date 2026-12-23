@@ -40,6 +40,10 @@ from app.db.models import (
     UserNotification,
     UserVaultEntry,
     VerificationChallenge,
+    Wing,
+    WingAssignment,
+    WingMember,
+    WingStatus,
     WorkflowAssignment,
     WorkflowConfig,
     WorkflowStep,
@@ -59,6 +63,32 @@ def _validate_cel_condition_expression(expression: str) -> None:
         raise ValueError("Invalid CEL condition expression")
     if not validate_cel_expression(expression):
         raise ValueError("Invalid CEL condition expression")
+
+
+def wing_granted_targets(tenant_id: uuid.UUID, user_id: str, column: Any) -> Select[Any]:
+    """Team or workflow config ids a user reaches through an active wing.
+
+    ``column`` is ``WingMember.team_config_id`` or
+    ``WingMember.workflow_config_id``.
+    """
+    return (
+        select(column)
+        .join(
+            Wing,
+            (Wing.id == WingMember.wing_id) & (Wing.tenant_id == WingMember.tenant_id),
+        )
+        .join(
+            WingAssignment,
+            (WingAssignment.wing_id == Wing.id)
+            & (WingAssignment.tenant_id == Wing.tenant_id),
+        )
+        .where(
+            WingMember.tenant_id == tenant_id,
+            Wing.status == WingStatus.active,
+            WingAssignment.user_id == user_id,
+            column.is_not(None),
+        )
+    )
 
 
 class TenantRepository:
@@ -955,33 +985,39 @@ class TeamRepository(TenantRepository):
         )
 
     async def list_available_for_user(self, user_id: str) -> Sequence[TeamConfig]:
+        """Published teams assigned directly or through an active wing."""
+        direct = select(TeamAssignment.team_config_id).where(
+            TeamAssignment.tenant_id == self.context.tenant_id,
+            TeamAssignment.user_id == user_id,
+        )
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.team_config_id
+        )
         rows = await self.session.scalars(
             select(TeamConfig)
-            .join(
-                TeamAssignment,
-                TeamAssignment.team_config_id == TeamConfig.id,
-            )
             .where(
                 TeamConfig.tenant_id == self.context.tenant_id,
                 TeamConfig.published_version_id.is_not(None),
-                TeamAssignment.tenant_id == self.context.tenant_id,
-                TeamAssignment.user_id == user_id,
+                or_(TeamConfig.id.in_(direct), TeamConfig.id.in_(via_wing)),
             )
             .order_by(TeamConfig.name)
         )
         return rows.all()
 
     async def is_assigned(self, config_id: uuid.UUID, user_id: str) -> bool:
-        return (
-            await self.session.scalar(
-                select(TeamAssignment.id).where(
-                    TeamAssignment.tenant_id == self.context.tenant_id,
-                    TeamAssignment.team_config_id == config_id,
-                    TeamAssignment.user_id == user_id,
-                )
+        direct = await self.session.scalar(
+            select(TeamAssignment.id).where(
+                TeamAssignment.tenant_id == self.context.tenant_id,
+                TeamAssignment.team_config_id == config_id,
+                TeamAssignment.user_id == user_id,
             )
-            is not None
         )
+        if direct is not None:
+            return True
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.team_config_id
+        ).where(WingMember.team_config_id == config_id)
+        return await self.session.scalar(via_wing.limit(1)) is not None
 
     async def assigned_team_ids(self, user_id: str) -> list[uuid.UUID]:
         rows = await self.session.scalars(
@@ -1308,17 +1344,20 @@ class MembershipRepository(TenantRepository):
 
 class WorkflowRepository(TenantRepository):
     async def list_available_for_user(self, user_id: str) -> Sequence[WorkflowConfig]:
+        """Published workflows assigned directly or through an active wing."""
+        direct = select(WorkflowAssignment.workflow_config_id).where(
+            WorkflowAssignment.tenant_id == self.context.tenant_id,
+            WorkflowAssignment.user_id == user_id,
+        )
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.workflow_config_id
+        )
         rows = await self.session.scalars(
             select(WorkflowConfig)
-            .join(
-                WorkflowAssignment,
-                WorkflowAssignment.workflow_config_id == WorkflowConfig.id,
-            )
             .where(
                 WorkflowConfig.tenant_id == self.context.tenant_id,
                 WorkflowConfig.published_version_id.is_not(None),
-                WorkflowAssignment.tenant_id == self.context.tenant_id,
-                WorkflowAssignment.user_id == user_id,
+                or_(WorkflowConfig.id.in_(direct), WorkflowConfig.id.in_(via_wing)),
             )
             .order_by(WorkflowConfig.name)
         )
@@ -1336,16 +1375,19 @@ class WorkflowRepository(TenantRepository):
         return list(rows.all())
 
     async def is_assigned(self, config_id: uuid.UUID, user_id: str) -> bool:
-        return (
-            await self.session.scalar(
-                select(WorkflowAssignment.id).where(
-                    WorkflowAssignment.tenant_id == self.context.tenant_id,
-                    WorkflowAssignment.workflow_config_id == config_id,
-                    WorkflowAssignment.user_id == user_id,
-                )
+        direct = await self.session.scalar(
+            select(WorkflowAssignment.id).where(
+                WorkflowAssignment.tenant_id == self.context.tenant_id,
+                WorkflowAssignment.workflow_config_id == config_id,
+                WorkflowAssignment.user_id == user_id,
             )
-            is not None
         )
+        if direct is not None:
+            return True
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.workflow_config_id
+        ).where(WingMember.workflow_config_id == config_id)
+        return await self.session.scalar(via_wing.limit(1)) is not None
 
     async def replace_assignments(
         self, config_id: uuid.UUID, user_ids: Sequence[str]

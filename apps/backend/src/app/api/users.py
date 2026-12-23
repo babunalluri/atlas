@@ -23,6 +23,7 @@ from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_ten
 from app.db.models import Membership, Role
 from app.db.repositories import MembershipRepository, TeamRepository, WorkflowRepository
 from app.db.session import tenant_session
+from app.db.wings import WingRepository
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
@@ -61,6 +62,9 @@ async def _user_out(
         update={
             "workflow_ids": await workflows.assigned_workflow_ids(user_id),
             "team_ids": await teams.assigned_team_ids(user_id),
+            "wing_ids": await WingRepository(
+                teams.session, teams.context
+            ).assigned_wing_ids(user_id),
         }
     )
 
@@ -265,6 +269,10 @@ async def create_user(
             await workflows.replace_user_assignments(membership.user_id, body.workflow_ids)
         if body.team_ids:
             await teams.replace_user_assignments(membership.user_id, body.team_ids)
+        if body.wing_ids:
+            await WingRepository(session, context).set_user_wings(
+                membership.user_id, body.wing_ids
+            )
     except Exception as exc:
         if rollback_identity:
             settings = get_settings()
@@ -437,6 +445,10 @@ async def update_user(
             await workflows.replace_user_assignments(membership.user_id, body.workflow_ids)
         if body.team_ids is not None:
             await teams.replace_user_assignments(membership.user_id, body.team_ids)
+        if body.wing_ids is not None:
+            await WingRepository(session, context).set_user_wings(
+                membership.user_id, body.wing_ids
+            )
         await session.refresh(membership)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

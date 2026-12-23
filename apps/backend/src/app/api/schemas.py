@@ -602,6 +602,7 @@ class TenantUserCreateIn(BaseModel):
     timezone: str = Field(default="UTC", max_length=100)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     team_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
 
     @field_validator("timezone")
     @classmethod
@@ -701,6 +702,7 @@ class TenantUserUpdateIn(BaseModel):
     timezone: str | None = Field(default=None, max_length=100)
     workflow_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     team_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    wing_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     password_confirm: SecretStr | None = Field(default=None, max_length=256)
 
@@ -772,6 +774,7 @@ class TenantUserOut(BaseModel):
     sign_in_url: str | None = None
     workflow_ids: list[uuid.UUID] = Field(default_factory=list)
     team_ids: list[uuid.UUID] = Field(default_factory=list)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

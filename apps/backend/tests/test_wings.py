@@ -1,0 +1,314 @@
+"""Wings sit above teams: an active wing grants its teams and workflows."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.db.models import Base, Role, Tenant, WingStatus
+from app.db.repositories import (
+    AgentRepository,
+    MembershipRepository,
+    TeamRepository,
+    WorkflowRepository,
+)
+from app.db.wings import WingRepository, WingTarget
+from app.main import app
+from app.tenancy.context import TenantContext
+
+
+async def _published_team(session, tenant, slug: str):
+    session.info["tenant_id"] = tenant.tenant_id
+    agents = AgentRepository(session, tenant)
+    agent = await agents.create_config(slug=f"{slug}-agent", name=f"{slug} agent")
+    agent_version = await agents.create_draft(
+        config_id=agent.id,
+        instructions="help",
+        model_id="openai:gpt-4.1-mini",
+        temperature=0.1,
+    )
+    await agents.publish(agent_version.id)
+    teams = TeamRepository(session, tenant)
+    config = await teams.create_config(slug=slug, name=slug.title())
+    version = await teams.create_draft(
+        config_id=config.id,
+        instructions="Coordinate",
+        mode="coordinate",
+        model_id="openai:gpt-4.1-mini",
+        temperature=0.1,
+        member_config_ids=[agent.id],
+    )
+    await teams.publish(version.id)
+    return config, agent
+
+
+async def _published_workflow(session, tenant, slug: str, agent_id):
+    repo = WorkflowRepository(session, tenant)
+    config = await repo.create_config(slug=slug, name=slug.title())
+    version = await repo.create_draft(
+        config_id=config.id,
+        mode="sequential",
+        steps=[{"name": "Run", "target_type": "agent", "target_config_id": agent_id}],
+    )
+    await repo.publish(version.id)
+    return config
+
+
+async def _member(session, tenant, user_id: str) -> None:
+    await MembershipRepository(session, tenant).create(
+        user_id=user_id,
+        display_name=user_id,
+        email=f"{user_id}@example.test",
+        role=Role.end_user,
+    )
+
+
+@pytest.mark.asyncio
+async def test_active_wing_grants_its_teams_and_workflows(session, tenant_a):
+    team, agent = await _published_team(session, tenant_a, "collections-team")
+    flow = await _published_workflow(session, tenant_a, "reminder-flow", agent.id)
+    await _member(session, tenant_a, "officer-1")
+
+    wings = WingRepository(session, tenant_a)
+    wing = await wings.create(slug="collections-officer", name="Collections Officer")
+    await wings.set_members(
+        wing.id,
+        [WingTarget("team", team.id), WingTarget("workflow", flow.id)],
+    )
+    await wings.set_assignments(wing.id, ["officer-1"])
+
+    teams = TeamRepository(session, tenant_a)
+    workflows = WorkflowRepository(session, tenant_a)
+
+    # Draft wings grant nothing.
+    assert not await teams.is_assigned(team.id, "officer-1")
+    assert await workflows.list_available_for_user("officer-1") == []
+
+    await wings.update(wing.id, status=WingStatus.active)
+    assert await teams.is_assigned(team.id, "officer-1")
+    assert await workflows.is_assigned(flow.id, "officer-1")
+    assert [row.id for row in await teams.list_available_for_user("officer-1")] == [team.id]
+    assert [row.id for row in await workflows.list_available_for_user("officer-1")] == [
+        flow.id
+    ]
+    assert not await teams.is_assigned(team.id, "someone-else")
+
+    # Inactive wings stop granting access.
+    await wings.update(wing.id, status=WingStatus.inactive)
+    assert not await teams.is_assigned(team.id, "officer-1")
+
+
+@pytest.mark.asyncio
+async def test_direct_and_wing_access_do_not_duplicate(session, tenant_a):
+    team, _ = await _published_team(session, tenant_a, "support-team")
+    await _member(session, tenant_a, "agent-1")
+    teams = TeamRepository(session, tenant_a)
+    await teams.replace_user_assignments("agent-1", [team.id])
+
+    wings = WingRepository(session, tenant_a)
+    wing = await wings.create(
+        slug="support-desk", name="Support", status=WingStatus.active
+    )
+    await wings.set_members(wing.id, [WingTarget("team", team.id)])
+    await wings.set_assignments(wing.id, ["agent-1"])
+
+    assert [row.id for row in await teams.list_available_for_user("agent-1")] == [team.id]
+
+    # Deleting the wing leaves the direct assignment in place.
+    assert await wings.delete(wing.id)
+    assert await teams.is_assigned(team.id, "agent-1")
+
+
+@pytest.mark.asyncio
+async def test_wing_access_is_tenant_scoped(session, tenant_a, tenant_b):
+    team, _ = await _published_team(session, tenant_a, "scoped-team")
+    await _member(session, tenant_a, "shared-user")
+    wings = WingRepository(session, tenant_a)
+    wing = await wings.create(slug="scoped", name="Scoped", status=WingStatus.active)
+    await wings.set_members(wing.id, [WingTarget("team", team.id)])
+    await wings.set_assignments(wing.id, ["shared-user"])
+
+    session.info["tenant_id"] = tenant_b.tenant_id
+    other_teams = TeamRepository(session, tenant_b)
+    other_wings = WingRepository(session, tenant_b)
+    assert not await other_teams.is_assigned(team.id, "shared-user")
+    assert await other_wings.get(wing.id) is None
+    other_wing = await other_wings.create(slug="theirs", name="Theirs")
+    with pytest.raises(LookupError):
+        await other_wings.set_members(other_wing.id, [WingTarget("team", team.id)])
+
+
+@pytest.mark.asyncio
+async def test_wing_assignments_require_workspace_members(session, tenant_a):
+    wings = WingRepository(session, tenant_a)
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wing = await wings.create(slug="needs-members", name="Needs members")
+    with pytest.raises(LookupError, match="ghost"):
+        await wings.set_assignments(wing.id, ["ghost"])
+
+
+@pytest.mark.asyncio
+async def test_duplicate_copies_members_but_not_users(session, tenant_a):
+    team, _ = await _published_team(session, tenant_a, "dup-team")
+    await _member(session, tenant_a, "dup-user")
+    wings = WingRepository(session, tenant_a)
+    wing = await wings.create(
+        slug="dup",
+        name="Dup",
+        status=WingStatus.active,
+        kpis=[{"name": "CSAT", "description": "Customer satisfaction", "criteria": "0-10"}],
+    )
+    await wings.set_members(wing.id, [WingTarget("team", team.id)])
+    await wings.set_assignments(wing.id, ["dup-user"])
+
+    copy = await wings.duplicate(wing.id)
+    assert copy is not None
+    assert copy.slug == "dup-copy"
+    assert copy.status == WingStatus.draft
+    assert copy.kpis == wing.kpis
+    assert [m.config_id for m in await wings.list_members(copy.id)] == [team.id]
+    assert await wings.assigned_user_ids(copy.id) == []
+
+
+@pytest.mark.asyncio
+async def test_kpis_need_name_and_description(session, tenant_a):
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wings = WingRepository(session, tenant_a)
+    with pytest.raises(ValueError, match="KPI"):
+        await wings.create(slug="bad-kpi", name="Bad", kpis=[{"name": "x"}])
+
+
+@pytest.mark.asyncio
+async def test_departments_are_deduplicated_case_insensitively(session, tenant_a):
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wings = WingRepository(session, tenant_a)
+    first = await wings.ensure_department("Collections")
+    again = await wings.ensure_department("  collections ")
+    assert first.id == again.id
+    wing = await wings.create(slug="w", name="W", department_id=first.id)
+    assert wing.department_id == first.id
+    with pytest.raises(LookupError):
+        await wings.create(slug="w2", name="W2", department_id=uuid.uuid4())
+
+
+# ---- HTTP ----------------------------------------------------------------
+
+
+@pytest.fixture
+async def http_db(monkeypatch):
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    eng = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(eng, expire_on_commit=False, class_=AsyncSession)
+    tenant = Tenant(
+        id=uuid.UUID("11111111-1111-1111-1111-111111111111"),
+        auth_org_id="org_demo_acme",
+        slug="acme",
+        name="Acme Corp",
+        branding={},
+    )
+    async with factory() as session:
+        session.add(tenant)
+        await session.commit()
+    for target in (
+        "app.db.session.SessionFactory",
+        "app.auth.dependencies.SessionFactory",
+        "app.agent_runtime.agent_os.SessionFactory",
+    ):
+        monkeypatch.setattr(target, factory)
+    yield {"factory": factory, "tenant_id": tenant.id}
+    await eng.dispose()
+
+
+def _headers(tenant_id, user_id: str, role: Role) -> dict[str, str]:
+    return {
+        "x-dev-tenant-id": str(tenant_id),
+        "x-dev-user-id": user_id,
+        "x-dev-role": role.value,
+    }
+
+
+@pytest.mark.asyncio
+async def test_wing_http_flow_and_end_user_portal(http_db):
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        team, _ = await _published_team(session, admin_ctx, "front-desk")
+        draft_team = await TeamRepository(session, admin_ctx).create_config(
+            slug="draft-team", name="Draft team"
+        )
+        await _member(session, admin_ctx, "end-1")
+        await session.commit()
+
+    admin = _headers(tenant_id, "admin-1", Role.tenant_admin)
+    end_user = _headers(tenant_id, "end-1", Role.end_user)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/admin/wings", headers=end_user)).status_code == 403
+
+        dept = await client.post(
+            "/admin/departments", json={"name": "Front office"}, headers=admin
+        )
+        assert dept.status_code == 201
+
+        created = await client.post(
+            "/admin/wings",
+            json={
+                "slug": "receptionist",
+                "name": "Receptionist",
+                "designation": "Greets and routes customers",
+                "department_id": dept.json()["id"],
+                "status": "active",
+            },
+            headers=admin,
+        )
+        assert created.status_code == 201, created.text
+        wing_id = created.json()["id"]
+        assert created.json()["department"]["name"] == "Front office"
+
+        dupe = await client.post(
+            "/admin/wings", json={"slug": "receptionist", "name": "Again"}, headers=admin
+        )
+        assert dupe.status_code == 409
+
+        members = await client.put(
+            f"/admin/wings/{wing_id}/members",
+            json={
+                "members": [
+                    {"target_type": "team", "config_id": str(team.id)},
+                    {"target_type": "team", "config_id": str(draft_team.id)},
+                ]
+            },
+            headers=admin,
+        )
+        assert members.status_code == 200
+        assert [m["slug"] for m in members.json()["members"]] == ["front-desk", "draft-team"]
+
+        users = await client.put(
+            f"/admin/wings/{wing_id}/users", json={"user_ids": ["end-1"]}, headers=admin
+        )
+        assert users.json()["user_ids"] == ["end-1"]
+
+        listed = await client.get("/admin/wings?status=active", headers=admin)
+        assert listed.json()["counts"]["active"] == 1
+        assert listed.json()["items"][0]["member_count"] == 2
+
+        portal = await client.get("/api/wings/available", headers=end_user)
+        assert portal.status_code == 200
+        body = portal.json()
+        assert [w["slug"] for w in body] == ["receptionist"]
+        # Drafts are not runnable, so the portal hides them.
+        assert [m["slug"] for m in body[0]["members"]] == ["front-desk"]
+
+        teams = await client.get("/api/teams/available", headers=end_user)
+        assert [row["slug"] for row in teams.json()] == ["front-desk"]
+
+        assert (
+            await client.delete(f"/admin/wings/{wing_id}", headers=admin)
+        ).status_code == 204
+        assert (await client.get("/api/teams/available", headers=end_user)).json() == []

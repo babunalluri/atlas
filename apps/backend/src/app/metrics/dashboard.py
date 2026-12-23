@@ -13,6 +13,8 @@ from app.db.models import (
     ApprovalBinding,
     ApprovalStatus,
     TeamConfig,
+    Wing,
+    WingStatus,
     WorkflowConfig,
 )
 from app.metrics.service import MetricsService
@@ -32,6 +34,7 @@ class WorkspaceDashboardService:
             "fetched_at": datetime.now(UTC).isoformat(),
             "widgets": self._widgets(metrics, catalog),
             "quick_links": [
+                {"label": "Wings", "href": "/admin/wings"},
                 {"label": "Teams", "href": "/admin/teams"},
                 {"label": "Agents", "href": "/admin/agents"},
                 {"label": "Activities", "href": "/admin/traces"},
@@ -70,7 +73,28 @@ class WorkspaceDashboardService:
             )
             or 0
         )
+        wings = int(
+            await self.session.scalar(
+                select(func.count()).select_from(Wing).where(
+                    Wing.tenant_id == self.context.tenant_id
+                )
+            )
+            or 0
+        )
+        active_wings = int(
+            await self.session.scalar(
+                select(func.count())
+                .select_from(Wing)
+                .where(
+                    Wing.tenant_id == self.context.tenant_id,
+                    Wing.status == WingStatus.active,
+                )
+            )
+            or 0
+        )
         return {
+            "wings": wings,
+            "active_wings": active_wings,
             "agents": await self._count(AgentConfig),
             "teams": len(teams),
             "workflows": await self._count(WorkflowConfig),
@@ -121,6 +145,13 @@ class WorkspaceDashboardService:
                 "value": str(kpis.get("unique_sessions", 0)),
                 "hint": "Unique sessions in range",
                 "group": "ops",
+            },
+            {
+                "id": "wings",
+                "label": "Active wings",
+                "value": f"{catalog['active_wings']} / {catalog['wings']}",
+                "hint": "Business roles live for users",
+                "group": "catalog",
             },
             {
                 "id": "pending_approvals",
