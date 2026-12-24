@@ -769,3 +769,27 @@ async def test_direct_tool_calls_carry_the_tools_storage_access(http_db, monkeyp
         "actor": f"tool:{tool_id}/admin-1",
     }
     assert TOOL_ACCESS_KEY not in request.settings and request.settings.get("region") == "in"
+
+
+async def test_caps_are_counted_under_a_lock(http_db, monkeypatch):  # noqa: F811
+    """Two requests at once must not both count under a cap and both add (Postgres
+    holds a transaction lock across the count and the insert)."""
+    from app.storages import engine as engine_mod
+    from app.storages import service as service_mod
+
+    taken: list[str] = []
+    real = engine_mod.hold_cap_lock
+
+    async def spy(session, key):
+        taken.append(key)
+        return await real(session, key)
+
+    monkeypatch.setattr(service_mod, "hold_cap_lock", spy)
+    monkeypatch.setattr(engine_mod, "hold_cap_lock", spy)
+    tenant_id = http_db["tenant_id"]
+    async with http_db["factory"]() as session:
+        storage = await _storage(session, tenant_id, "locked")
+        await _run(session, storage, "CREATE notes SET a = 1")
+        # SQLite runs one writer at a time: nothing to take there.
+        assert await real(session, "x") is False
+    assert taken == [f"storages:{tenant_id}", f"storage-tables:{storage.id}"]

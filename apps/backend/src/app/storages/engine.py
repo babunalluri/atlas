@@ -67,6 +67,20 @@ from app.storages.schema import (
 
 MB = 1024 * 1024
 MAX_TABLES = 200
+
+
+async def hold_cap_lock(session: Any, key: str) -> bool:
+    """Until the transaction ends, others asking for ``key`` wait (Postgres).
+
+    A cap is counted, then a row added; two requests at once would both count under the
+    cap and both add. Holding this lock across the count and the insert lets one finish
+    first. Returns whether a lock was taken (other databases run one writer anyway).
+    """
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return False
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    return True
 MAX_INSERT = 1000
 MAX_BULK = 10_000
 SHOWN_WRITES = 100
@@ -246,6 +260,7 @@ class Engine:
 
     async def _new_table(self, name: str, mode: str | None) -> StorageTable:
         check_table_name(name)
+        await hold_cap_lock(self.session, f"storage-tables:{self.storage.id}")
         count = await self.session.scalar(
             select(func.count())
             .select_from(StorageTable)

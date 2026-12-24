@@ -19,7 +19,7 @@ from app.db.models import (
     TeamConfig,
     TeamVersion,
 )
-from app.storages.engine import MB, Engine
+from app.storages.engine import MB, Engine, hold_cap_lock
 from app.storages.language import QueryError
 from app.storages.schema import STORAGE_NAME
 from app.tenancy.context import TenantContext
@@ -116,6 +116,7 @@ class StorageRepository:
         quota_mb: int,
     ) -> Storage:
         name = check_name(name)
+        await hold_cap_lock(self.session, f"storages:{self.tenant_id}")
         total = await self.session.scalar(
             select(func.count()).select_from(Storage).where(Storage.tenant_id == self.tenant_id)
         )
