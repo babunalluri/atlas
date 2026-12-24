@@ -44,6 +44,7 @@ import { KeptAboutSection, WingAccessTable } from "@/components/users/UserAccess
 import { cn } from "@/lib/utils";
 import { UserVaultSection } from "@/components/vault/UserVaultSection";
 import { DeleteUserDialog } from "@/components/users/DeleteUserDialog";
+import { ServiceAccountEditor } from "@/components/users/ServiceAccountEditor";
 import { passwordError } from "@/components/users/SetPasswordForm";
 
 function inviteStorageKey(membershipId: string): string {
@@ -62,6 +63,7 @@ export function UserEditor({
   wingAccess = null,
   kept = null,
   meId = null,
+  initialAccountType = "human",
 }: {
   initial?: TenantUser;
   workflows: WorkflowSummary[];
@@ -77,6 +79,8 @@ export function UserEditor({
   kept?: KeptAbout | null;
   /** The signed-in admin's user id (nobody changes their own role or removes themselves). */
   meId?: string | null;
+  /** Create: start on "Service account" (from ?type=service). */
+  initialAccountType?: "human" | "service";
 }) {
   const router = useRouter();
   const { getAccessToken } = useAgentOsToken();
@@ -118,7 +122,7 @@ export function UserEditor({
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [link, setLink] = useState<SignInLink | null>(null);
-  const [accountType, setAccountType] = useState<"human" | "service">("human");
+  const [accountType, setAccountType] = useState<"human" | "service">(initialAccountType);
   const [initialAccess, setInitialAccess] = useState<"invite" | "password">("invite");
   const isSelf = mode === "edit" && Boolean(initial) && initial?.userId === meId;
   const [copied, setCopied] = useState(false);
@@ -489,19 +493,21 @@ export function UserEditor({
               {busy === "delete" ? "Removing…" : "Remove"}
             </Button>
           ) : null}
-          <Button
-            variant="accent"
-            size="sm"
-            icon={mode === "create" ? <PlusIcon /> : <SaveIcon />}
-            onClick={() => void save()}
-            disabled={busy !== null || (mode === "create" && accountType === "service")}
-          >
-            {busy === "save"
-              ? tCommon("saving")
-              : mode === "create"
-                ? "Create"
-                : tCommon("save")}
-          </Button>
+          {mode === "create" && accountType === "service" ? null : (
+            <Button
+              variant="accent"
+              size="sm"
+              icon={mode === "create" ? <PlusIcon /> : <SaveIcon />}
+              onClick={() => void save()}
+              disabled={busy !== null}
+            >
+              {busy === "save"
+                ? tCommon("saving")
+                : mode === "create"
+                  ? "Create"
+                  : tCommon("save")}
+            </Button>
+          )}
         </EditorActions>
       </header>
 
@@ -551,25 +557,14 @@ export function UserEditor({
             {
               value: "service",
               label: "Service account",
-              hint: "No sign-in. Acts only through its key, which keeps working after people leave.",
+              hint: "No sign-in. Acts only through API keys, which keep working after people leave.",
             },
           ]}
         />
       ) : null}
 
       {mode === "create" && accountType === "service" ? (
-        <section className="rounded-xl border border-line bg-raised/40 p-3 text-sm">
-          <p>
-            Service accounts are made with their key, which is shown once. Disabling the account
-            stops its key.
-          </p>
-          <Link
-            href="/admin/service-accounts/new"
-            className={cn(buttonClassName({ variant: "accent", size: "sm" }), "mt-2")}
-          >
-            Create a service account
-          </Link>
-        </section>
+        <ServiceAccountEditor mode="create" departments={departments} wings={wings} />
       ) : null}
 
       {mode === "create" && accountType === "service" ? null : (

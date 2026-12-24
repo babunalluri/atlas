@@ -991,61 +991,134 @@ class CredentialOut(BaseModel):
     created_at: datetime
 
 
-SERVICE_ACCOUNT_SCOPES = {
-    "agent_os:admin",
-    "teams:run",
-    "workflows:run",
-    "wings:read",
-    "wings:run",
-    "wings:tools",
-    "sessions:read",
-    "sessions:delete",
-    "traces:read",
-    "mcp:access",
-    "mcp:read",
-    "mcp:run",
-    "mcp:sessions:read",
-    "service_accounts:read",
-    "service_accounts:write",
-    "service_accounts:delete",
-}
+ServiceAccountRole = Literal["end_user", "builder", "tenant_admin"]
+KeyRole = Literal["end_user", "builder", "support_l1", "support_l2", "tenant_admin"]
 
 
 class ServiceAccountCreateIn(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    scopes: list[str] = Field(min_length=1, max_length=32)
-    expires_at: datetime | None = None
+    name: str = Field(min_length=1, max_length=120)
+    role: ServiceAccountRole = "end_user"
+    department_id: uuid.UUID | None = None
+    purpose: str = Field(default="", max_length=500)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
 
-    @model_validator(mode="after")
-    def validate_security_policy(self) -> "ServiceAccountCreateIn":
-        invalid = set(self.scopes) - SERVICE_ACCOUNT_SCOPES
-        if invalid:
-            raise ValueError(f"Unsupported scopes: {', '.join(sorted(invalid))}")
-        if len(self.scopes) != len(set(self.scopes)):
-            raise ValueError("Scopes must be unique")
-        if self.expires_at is not None:
-            value = self.expires_at
-            if value.tzinfo is None:
-                raise ValueError("expires_at must include a timezone")
-            if value <= datetime.now(value.tzinfo):
-                raise ValueError("expires_at must be in the future")
-        return self
+    @field_validator("name", "purpose")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class ServiceAccountUpdateIn(BaseModel):
+    """Only the fields sent change; ``department_id: null`` clears the department."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    role: ServiceAccountRole | None = None
+    department_id: uuid.UUID | None = None
+    purpose: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+    wing_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
 
 
 class ServiceAccountOut(BaseModel):
     id: uuid.UUID
     name: str
-    token_prefix: str
-    scopes: list[str]
-    created_by: str
+    handle: str
+    role: str
+    department_id: uuid.UUID | None
+    department_name: str | None
+    purpose: str
+    is_active: bool
+    keys: int
+    active_keys: int
     last_used_at: datetime | None
-    expires_at: datetime | None
-    revoked_at: datetime | None
+    wing_ids: list[uuid.UUID]
+    created_by: str
     created_at: datetime
 
 
-class ServiceAccountCreatedOut(ServiceAccountOut):
-    token: str
+class ApiKeyCreateIn(BaseModel):
+    kind: Literal["personal", "service_account"] = "personal"
+    service_account_id: uuid.UUID | None = None
+    description: str = Field(min_length=1, max_length=255)
+    role: KeyRole = "end_user"
+    read_only: bool = False
+    mcp: bool = False
+    # Empty: the key never expires.
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Description is required")
+        return value
+
+    @model_validator(mode="after")
+    def account_for_service_keys(self) -> "ApiKeyCreateIn":
+        if self.kind == "service_account" and self.service_account_id is None:
+            raise ValueError("Choose the service account this key acts as")
+        if self.kind == "personal":
+            self.service_account_id = None
+        return self
+
+
+class ApiKeyUpdateIn(BaseModel):
+    """Only the fields sent change; ``expires_at: null`` makes the key never expire."""
+
+    description: str | None = Field(default=None, min_length=1, max_length=255)
+    role: KeyRole | None = None
+    read_only: bool | None = None
+    mcp: bool | None = None
+    expires_at: datetime | None = None
+    is_active: bool | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def future_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("expires_at must include a timezone")
+        if value <= datetime.now(value.tzinfo):
+            raise ValueError("The expiry must be in the future")
+        return value
+
+
+class ApiKeyExtendIn(BaseModel):
+    days: int = Field(default=30, ge=1, le=3650)
+
+
+class ApiKeyOut(BaseModel):
+    id: uuid.UUID
+    description: str
+    key_prefix: str
+    subject_type: str
+    subject_id: str
+    acts_as: str
+    acts_as_detail: str
+    subject_found: bool
+    role: str
+    allowed_roles: list[str]
+    read_only: bool
+    mcp: bool
+    expires_at: datetime | None
+    status: Literal["active", "inactive", "expired"]
+    last_used_at: datetime | None
+    created_by: str
+    created_at: datetime
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    key: str
+
+
+class ApiKeySubjectOut(BaseModel):
+    kind: Literal["personal", "service_account"]
+    id: str
+    name: str
+    allowed_roles: list[str]
+    is_active: bool = True
 
 
 class TenantOut(BaseModel):

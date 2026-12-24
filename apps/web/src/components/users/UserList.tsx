@@ -23,7 +23,6 @@ import {
   getUsersSummary,
   resendTenantUserInvite,
   sendTenantUserPasswordReset,
-  type ServiceAccountSummary,
   type SignInLink,
   updateTenantUser,
   type UsersSummary,
@@ -34,11 +33,12 @@ import {
   roleBadge,
   type TenantUser,
 } from "@/lib/api/types";
+import type { ServiceAccount } from "@/lib/api/api-keys";
 import type { Department } from "@/lib/api/wings";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { cn, formatRelative } from "@/lib/utils";
 
-type Kind = "all" | "people" | "service";
+export type Kind = "all" | "people" | "service";
 type StatusFilter = "all" | "active" | "pending" | "disabled";
 type SortKey = "name" | "email" | "created";
 
@@ -60,16 +60,11 @@ type Row =
       name: string;
       email: string;
       created: string;
-      account: ServiceAccountSummary;
+      account: ServiceAccount;
     };
 
-function serviceStatus(
-  account: ServiceAccountSummary,
-): "active" | "revoked" | "expired" {
-  if (account.revokedAt) return "revoked";
-  if (account.expiresAt && new Date(account.expiresAt).getTime() <= Date.now())
-    return "expired";
-  return "active";
+function serviceStatus(account: ServiceAccount): "active" | "disabled" {
+  return account.isActive ? "active" : "disabled";
 }
 
 const STATUS_TONE = {
@@ -86,12 +81,15 @@ export function UserList({
   departments = [],
   serviceAccounts = [],
   meId = null,
+  initialKind = "all",
 }: {
   initialUsers: TenantUser[];
   initialSummary?: UsersSummary | null;
   departments?: Department[];
-  serviceAccounts?: ServiceAccountSummary[];
+  serviceAccounts?: ServiceAccount[];
   meId?: string | null;
+  /** Start on one type: people or service accounts. */
+  initialKind?: Kind;
 }) {
   const { getAccessToken } = useAgentOsToken();
   const [users, setUsers] = useState(initialUsers);
@@ -107,7 +105,7 @@ export function UserList({
   } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<Kind>("all");
+  const [kind, setKind] = useState<Kind>(initialKind);
   const [status, setStatus] = useState<StatusFilter>("all");
   const [department, setDepartment] = useState("all");
   const [role, setRole] = useState("all");
@@ -132,7 +130,7 @@ export function UserList({
       kind: "service",
       id: account.id,
       name: account.name,
-      email: "",
+      email: account.handle,
       created: account.createdAt,
       account,
     }));
@@ -154,12 +152,12 @@ export function UserList({
           return false;
         if (role !== "all" && user.role !== role) return false;
       } else {
-        if (department !== "all" || role !== "all") return false;
+        const account = row.account;
         if (status === "pending") return false;
-        if (status === "active" && serviceStatus(row.account) !== "active")
+        if (status !== "all" && serviceStatus(account) !== status) return false;
+        if (department !== "all" && (account.departmentId ?? "none") !== department)
           return false;
-        if (status === "disabled" && serviceStatus(row.account) === "active")
-          return false;
+        if (role !== "all" && account.role !== role) return false;
       }
       if (!needle) return true;
       return `${row.name} ${row.email}`.toLowerCase().includes(needle);
@@ -284,7 +282,7 @@ export function UserList({
           <p className="mt-0.5 max-w-2xl text-sm text-slate-muted">
             People in this workspace, their role, department and the wings they
             hold. Service accounts have no sign-in; they act only through their
-            key.
+            API keys.
           </p>
         </div>
         <Link
@@ -679,8 +677,9 @@ function PersonRow({
   );
 }
 
-function ServiceRow({ account }: { account: ServiceAccountSummary }) {
+function ServiceRow({ account }: { account: ServiceAccount }) {
   const state = serviceStatus(account);
+  const badge = roleBadge(account.role);
   return (
     <li className="border-b border-line/60 last:border-0">
       <div className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-mist/70">
@@ -689,25 +688,24 @@ function ServiceRow({ account }: { account: ServiceAccountSummary }) {
           className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.3fr_1.2fr_0.6fr_0.8fr_0.6fr_0.6fr]"
         >
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium">{account.name}</p>
+            <p className="truncate text-sm font-medium">
+              {account.name}
+              <span className="ml-1.5 text-xs text-slate-muted">Service account</span>
+            </p>
             <p className="truncate text-xs text-slate-muted">
-              {account.scopes.length}{" "}
-              {account.scopes.length === 1 ? "scope" : "scopes"}
+              {account.activeKeys} active {account.activeKeys === 1 ? "key" : "keys"}
+              {account.purpose ? ` · ${account.purpose}` : ""}
             </p>
           </div>
-          <p className="mono-cell truncate text-slate-muted">
-            {account.tokenPrefix}
-          </p>
+          <p className="mono-cell truncate text-slate-muted">{account.handle}</p>
           <div>
-            <Badge>Service</Badge>
+            <Badge tone={badge.tone}>{badge.label}</Badge>
           </div>
-          <p className="text-sm text-slate-muted">—</p>
+          <p className="truncate text-sm text-slate-muted">{account.departmentName ?? "—"}</p>
           <div>
             <Badge tone={STATUS_TONE[state]}>{state}</Badge>
           </div>
-          <p className="mono-cell text-slate-muted">
-            {formatRelative(account.createdAt)}
-          </p>
+          <p className="mono-cell text-slate-muted">{formatRelative(account.createdAt)}</p>
         </Link>
         <span className="w-[132px] shrink-0" />
       </div>

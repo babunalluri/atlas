@@ -288,6 +288,7 @@
       "publicApi": "API pública",
       "publicApiHint": "Tokens y enlaces para compartir",
       "serviceAccounts": "Cuentas de servicio",
+      "apiKeys": "Claves de API",
       "serviceAccountsHint": "Credenciales de máquina",
       "mcpServer": "Servidor MCP",
       "mcpServerHint": "Endpoint de Model Context Protocol",

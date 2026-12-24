@@ -18,6 +18,13 @@ export function resolvePath(pathname: string, search: string): string | null {
     const rest = parts.length ? `/${parts.join("/")}` : "";
     return `/${preferredLocale()}${rest}${query}`;
   }
+  // Service accounts are listed and made on the Users page; each keeps its own page.
+  if (parts[1] === "admin" && parts[2] === "service-accounts" && parts.length === 3) {
+    return `/${parts[0]}/admin/users?type=service`;
+  }
+  if (parts[1] === "admin" && parts[2] === "service-accounts" && parts[3] === "new") {
+    return `/${parts[0]}/admin/users/new?type=service`;
+  }
   if (parts[1] === "admin" && parts[2] && MOVED_ADMIN_SECTIONS[parts[2]]) {
     // Old links carried a session id, not an activity id: open the list.
     const target = [parts[0], "admin", MOVED_ADMIN_SECTIONS[parts[2]]];

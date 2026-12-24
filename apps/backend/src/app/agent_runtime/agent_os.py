@@ -42,6 +42,7 @@ from app.api import activities as activities_api
 from app.api import admin_vault as admin_vault_api
 from app.api import agents as agents_api
 from app.api import alerts as alerts_api
+from app.api import api_keys as api_keys_api
 from app.api import approvals as approvals_api
 from app.api import billing as billing_api
 from app.api import billing_webhooks as billing_webhooks_api
@@ -559,8 +560,10 @@ async def _start_runtime_trace(
     from sqlalchemy import text
 
     if channel is None:
-        service_account = getattr(context, "principal_type", "user") == "service_account"
-        channel = "api" if service_account else "chat"
+        by_key = getattr(context, "api_key_id", None) is not None or (
+            getattr(context, "principal_type", "user") == "service_account"
+        )
+        channel = "api" if by_key else "chat"
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -680,6 +683,7 @@ def create_app() -> FastAPI:
     base_app.include_router(schedules_api.me_router)
     base_app.include_router(sessions_api.router)
     base_app.include_router(service_accounts_api.router)
+    base_app.include_router(api_keys_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

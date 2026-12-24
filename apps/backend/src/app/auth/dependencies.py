@@ -7,7 +7,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
-from app.auth.service_accounts import PAT_PREFIX, authenticate_service_account
+from app.auth.api_keys import PAT_PREFIX, authenticate_api_key
 from app.core.settings import Settings, get_settings
 from app.db.models import Role, Tenant
 from app.db.session import SessionFactory
@@ -163,7 +163,7 @@ async def resolve_auth_identity(
     if bearer_token.startswith(PAT_PREFIX):
         raise HTTPException(
             status_code=403,
-            detail="Service accounts cannot create workspaces",
+            detail="API keys cannot create workspaces",
         )
     try:
         payload = await _decode(bearer_token, settings)
@@ -192,9 +192,9 @@ async def require_tenant(
     )
     payload: dict[str, Any]
     if bearer_token and bearer_token.startswith(PAT_PREFIX):
-        context = await authenticate_service_account(bearer_token)
+        context = await authenticate_api_key(bearer_token)
         if context is None:
-            raise HTTPException(status_code=401, detail="Invalid service account token")
+            raise HTTPException(status_code=401, detail="Invalid API key")
         payload = {
             "sub": context.user_id,
             "org_id": context.auth_org_id,

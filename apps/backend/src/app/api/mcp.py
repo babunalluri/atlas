@@ -358,9 +358,8 @@ async def mcp_gateway(
     context: Context,
     session: TenantSession,
 ) -> dict[str, Any] | Response:
-    # Middleware has already enforced mcp:access for service accounts.
-    if context.principal_type != "service_account":
-        _require_scope(context, "mcp:access")
+    # Admins, or a key given MCP access.
+    _require_scope(context, "mcp:access")
     settings = await _get_settings(session, context)
     if settings is None or not settings.enabled:
         raise HTTPException(status_code=403, detail="MCP is disabled for this tenant")

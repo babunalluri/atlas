@@ -346,7 +346,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
           item("/admin/billing", "billing", icons.billing),
           item("/admin/credentials", "credentials", icons.credentials),
           item("/admin/public-api", "publicApi", icons.publicApi),
-          item("/admin/service-accounts", "serviceAccounts", icons.access),
+          item("/admin/api-keys", "apiKeys", icons.access),
           item("/admin/mcp", "mcpServer", icons.mcp),
         ],
       },

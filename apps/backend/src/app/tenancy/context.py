@@ -17,6 +17,10 @@ class TenantContext:
     verified_email: str | None = None
     # The signed-in session (``sid``) behind a browser access token.
     session_id: str | None = None
+    # Set when the request came with an API key (personal or a service account's).
+    api_key_id: uuid.UUID | None = None
+    # A read-only key: GET requests only.
+    read_only: bool = False
 
     def can_administer(self) -> bool:
         return self.role in {Role.platform_admin, Role.tenant_admin} or self.has_scope(
@@ -24,9 +28,9 @@ class TenantContext:
         )
 
     def can_build(self) -> bool:
-        """Builds the AI workspace: admins, and builders (people with the builder role)."""
+        """Builds the AI workspace: admins, and builders (people or service accounts)."""
         return self.can_administer() or (
-            self.principal_type == "user" and self.role == Role.builder
+            self.principal_type in {"user", "service_account"} and self.role == Role.builder
         )
 
     def can_approve(self) -> bool:

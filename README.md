@@ -322,7 +322,37 @@ Users (`/admin/users`, admins only) lists the people in a workspace and the serv
   - a wing access table with search, an assigned/available filter, category, unassign all, and what each wing gives (teams, flows and tools);
   - **What is kept about them**, which shows counts only (memory facts, impressions, Agno memories, connected apps, personal secrets, schedules, last learned).
 - A wing's **People** tab shows two lists, **Available users** and **Users with access**. Each has search, select all and bulk add or revoke. Builders don't see this tab.
-- Service accounts are listed here but still created on their own page.
+- Service accounts are listed and created here too (see API keys below).
+
+## API keys
+
+API keys (`/admin/api-keys`, admins only) give programs access to the API.
+
+- **Who a key acts as.** A **personal** key acts as the admin who made it, and stops when they leave the workspace. A **service account** key acts as that account and outlives people.
+- **Service accounts** are made from **Users → Create user → Service account**: name (shown as `svc-<name>`), department, purpose, a role (Member, Builder or Admin) and wings.
+  - They have no sign-in and are listed on the Users page.
+  - Each has its own page with its details, wing access and keys.
+  - Turning an account off stops all its keys at once. Deleting it deletes its keys and its wing, team and flow access; its activities stay.
+- **Permissions.** A key's role can't be more than its owner holds, and platform admin is never offered.
+  - The cap is checked again on every request: lower or disable the person or account and their keys drop with them.
+  - Otherwise a key goes through the same role and assignment checks as its owner. Service accounts reach only the wings assigned to them; before, any service account with a wing scope reached every active wing.
+- **Options:**
+  - **Read only**: GET requests only.
+  - **MCP access**: the only scopes a key carries.
+  - **Expires in** a number of days; leave it empty for a key that never expires.
+- **Keys can't manage keys.** A request made with a key can't create, change or delete keys or service accounts, and a service account has no `/api/me` space.
+- **Storage.** The key is shown once; Atlas stores only its SHA-256 hash and a prefix (`agno_pat_…` plus 8 characters). It is tied to its workspace and checked under row-level security.
+- **The page:**
+  - counters (total, active, expiring within 7 days, expired);
+  - search by description, prefix or who a key acts as, and a status filter;
+  - row actions: Edit (description, permissions, read only, MCP, expiry date, status), Extend (days added to the current expiry, or to today if it has expired), Turn off/on, and Delete.
+- **API Builder** makes a curl command for the Wing API: list or get wings, run a wing's team or flow, describe or call a wing's tool. It reads the key from `$ATLAS_API_KEY` and never puts the key in the command.
+- Removing a person from the workspace deletes their personal keys; the user page counts them under "What is kept about them". Every change is audited.
+- **Migration 0023** moves each live service account token to a key with the same hash, so old tokens keep working:
+  - admin scopes become Admin, any other scopes become Member;
+  - MCP scopes are kept;
+  - wing scopes become access to every wing, which is what those tokens could reach before.
+  Revoked tokens are not moved, and their accounts are turned off.
 
 ## Isolation model
 

@@ -499,19 +499,30 @@ async def test_dashboard_tools_must_be_wing_members(session, tenant_a):
     assert (member.target_type, member.slug, member.published) == ("tool", "loose-calc", True)
 
 
-def test_wing_api_service_account_scopes():
-    from app.auth.middleware import _service_account_scope
+def test_api_key_policy():
+    import uuid as _uuid
 
-    assert _service_account_scope("GET", "/v1/wings") == "wings:read"
-    assert _service_account_scope("GET", "/v1/wings/ops/tools/calc") == "wings:read"
-    assert _service_account_scope("POST", "/v1/wings/ops/teams/t/runs") == "wings:run"
-    assert _service_account_scope("POST", "/v1/wings/ops/workflows/w/runs") == "wings:run"
-    assert _service_account_scope("POST", "/v1/wings/ops/tools/calc/call") == "wings:tools"
-    assert _service_account_scope("DELETE", "/v1/wings/ops") is None
+    from app.auth.middleware import api_key_refusal
+
+    key = _uuid.uuid4()
+    base = dict(tenant_id=_uuid.uuid4(), user_id="sa:robot", role=Role.end_user, auth_org_id="o")
+    robot = TenantContext(**base, principal_type="service_account", api_key_id=key)
+    reader = TenantContext(**base, principal_type="service_account", api_key_id=key, read_only=True)
+    person = TenantContext(**base, principal_type="user")
+    assert api_key_refusal(robot, "POST", "/v1/wings/ops/teams/t/runs") is None
+    assert api_key_refusal(reader, "GET", "/v1/wings") is None
+    assert api_key_refusal(reader, "POST", "/v1/wings/ops/tools/calc/call") == (
+        "This API key is read only"
+    )
+    assert api_key_refusal(robot, "POST", "/admin/api-keys") is not None
+    assert api_key_refusal(robot, "PATCH", "/admin/service-accounts/x") is not None
+    assert api_key_refusal(robot, "GET", "/api/me/vault") is not None
+    # Browser sessions are not keys: none of this applies.
+    assert api_key_refusal(person, "POST", "/admin/api-keys") is None
 
 
 @pytest.mark.asyncio
-async def test_service_accounts_reach_active_wings_only(session, tenant_a):
+async def test_service_accounts_reach_assigned_active_wings_only(session, tenant_a):
     from fastapi import HTTPException
 
     from app.api.wing_api import resolve_wing
@@ -519,20 +530,25 @@ async def test_service_accounts_reach_active_wings_only(session, tenant_a):
     session.info["tenant_id"] = tenant_a.tenant_id
     wings = WingRepository(session, tenant_a)
     live = await wings.create(slug="live", name="Live", status=WingStatus.active)
-    await wings.create(slug="drafty", name="Drafty")
+    other = await wings.create(slug="other", name="Other", status=WingStatus.active)
+    drafty = await wings.create(slug="drafty", name="Drafty")
+    await wings.set_user_wings("sa:robot", [live.id, drafty.id])
     robot = TenantContext(
         tenant_a.tenant_id,
         "sa:robot",
         Role.end_user,
         tenant_a.auth_org_id,
-        scopes=("wings:run",),
         principal_type="service_account",
     )
     assert (await resolve_wing(session, robot, "live")).id == live.id
     assert (await resolve_wing(session, robot, str(live.id))).id == live.id
-    with pytest.raises(HTTPException) as missing:
-        await resolve_wing(session, robot, "drafty")
-    assert missing.value.status_code == 404
+    for ref in ("drafty", "other", str(other.id)):
+        with pytest.raises(HTTPException) as missing:
+            await resolve_wing(session, robot, ref)
+        assert missing.value.status_code == 404
+    # Saving the wing's people keeps service accounts' access.
+    await wings.set_assignments(live.id, [])
+    assert "sa:robot" in await wings.assigned_user_ids(live.id)
 
 
 @pytest.mark.asyncio

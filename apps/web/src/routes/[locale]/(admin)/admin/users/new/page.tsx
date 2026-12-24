@@ -7,7 +7,7 @@ import type { PageProps } from "@/lib/router";
 async function render(token: string, {
   searchParams,
 }: {
-  searchParams: { name?: string };
+  searchParams: { name?: string; type?: string };
 }) {
   const [workflows, teams, users, wings, departments] = await Promise.all([
     listWorkflows(token),
@@ -26,6 +26,7 @@ async function render(token: string, {
       wings={wings}
       departments={departments}
       defaultDisplayName={params.name?.trim() ?? ""}
+      initialAccountType={params.type === "service" ? "service" : "human"}
       takenEmails={users
         .map((user) => user.email)
         .filter((email): email is string => Boolean(email))}

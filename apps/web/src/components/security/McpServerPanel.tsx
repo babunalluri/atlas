@@ -102,8 +102,8 @@ export function McpServerPanel({
           </ul>
           <p className="mt-4 text-xs text-slate-muted">
             Tenant administrators can use the server with their signed-in token.
-            Other users need equivalent JWT scopes. Service accounts must carry
-            each required scope explicitly.
+            Anyone else needs an API key with MCP access (set on the API Keys
+            page), which gives all four scopes above.
           </p>
         </section>
 

@@ -22,4 +22,12 @@ describe("resolvePath", () => {
     expect(resolvePath("/en/admin/traces/abc", "")).toBe("/en/admin/activities");
     expect(resolvePath("/en/admin/sessions/a/b", "")).toBe("/en/admin/activities");
   });
+
+  it("sends service account lists to Users, but keeps each account's page", () => {
+    expect(resolvePath("/en/admin/service-accounts", "")).toBe("/en/admin/users?type=service");
+    expect(resolvePath("/en/admin/service-accounts/new", "")).toBe(
+      "/en/admin/users/new?type=service",
+    );
+    expect(resolvePath("/en/admin/service-accounts/abc", "")).toBeNull();
+  });
 });

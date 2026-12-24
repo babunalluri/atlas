@@ -288,6 +288,7 @@
       "publicApi": "公共 API",
       "publicApiHint": "令牌和分享链接",
       "serviceAccounts": "服务账户",
+      "apiKeys": "API 密钥",
       "serviceAccountsHint": "机器凭证",
       "mcpServer": "MCP 服务器",
       "mcpServerHint": "Model Context Protocol 端点",

@@ -1643,6 +1643,7 @@ export type KeptAbout = {
   connectedApps: number;
   personalSecrets: number;
   personalSchedules: number;
+  apiKeys: number;
   lastLearnedAt: string | null;
 };
 
@@ -1659,6 +1660,7 @@ export async function getKeptAboutUser(
     connected_apps: number;
     personal_secrets: number;
     personal_schedules: number;
+    api_keys?: number;
     last_learned_at: string | null;
   }>(`/admin/users/${membershipId}/kept`, { accessToken });
   return {
@@ -1670,6 +1672,7 @@ export async function getKeptAboutUser(
     connectedApps: row.connected_apps,
     personalSecrets: row.personal_secrets,
     personalSchedules: row.personal_schedules,
+    apiKeys: row.api_keys ?? 0,
     lastLearnedAt: row.last_learned_at,
   };
 }
@@ -2778,95 +2781,6 @@ export async function deleteCredential(
   credentialId: string,
 ): Promise<void> {
   await apiFetch<void>(`/admin/credentials/${credentialId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export interface ServiceAccountSummary {
-  id: string;
-  name: string;
-  tokenPrefix: string;
-  scopes: string[];
-  createdBy: string;
-  lastUsedAt: string | null;
-  expiresAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-interface BackendServiceAccount {
-  id: string;
-  name: string;
-  token_prefix: string;
-  scopes: string[];
-  created_by: string;
-  last_used_at: string | null;
-  expires_at: string | null;
-  revoked_at: string | null;
-  created_at: string;
-}
-
-function mapServiceAccount(row: BackendServiceAccount): ServiceAccountSummary {
-  return {
-    id: row.id,
-    name: row.name,
-    tokenPrefix: row.token_prefix,
-    scopes: row.scopes,
-    createdBy: row.created_by,
-    lastUsedAt: row.last_used_at,
-    expiresAt: row.expires_at,
-    revokedAt: row.revoked_at,
-    createdAt: row.created_at,
-  };
-}
-
-export async function listServiceAccounts(
-  accessToken: string,
-): Promise<ServiceAccountSummary[]> {
-  const rows = await apiFetch<BackendServiceAccount[]>(
-    "/admin/service-accounts",
-    { accessToken },
-  );
-  return rows.map(mapServiceAccount);
-}
-
-export async function getServiceAccount(
-  accessToken: string,
-  accountId: string,
-): Promise<ServiceAccountSummary> {
-  return mapServiceAccount(
-    await apiFetch<BackendServiceAccount>(
-      `/admin/service-accounts/${accountId}`,
-      { accessToken },
-    ),
-  );
-}
-
-export async function createServiceAccount(
-  accessToken: string,
-  input: { name: string; scopes: string[]; expiresAt: string | null },
-): Promise<ServiceAccountSummary & { token: string }> {
-  const row = await apiFetch<BackendServiceAccount & { token: string }>(
-    "/admin/service-accounts",
-    {
-      accessToken,
-      method: "POST",
-      body: {
-        name: input.name,
-        scopes: input.scopes,
-        expires_at: input.expiresAt,
-      },
-    },
-  );
-  return { ...mapServiceAccount(row), token: row.token };
-}
-
-export async function revokeServiceAccount(
-  accessToken: string,
-  accountId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/service-accounts/${accountId}`, {
     accessToken,
     method: "DELETE",
   });

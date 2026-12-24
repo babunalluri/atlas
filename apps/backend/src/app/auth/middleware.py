@@ -7,38 +7,27 @@ from starlette.types import ASGIApp
 
 from app.auth.dependencies import clear_tenant_context, require_tenant
 from app.core.settings import get_settings
+from app.tenancy.context import TenantContext
+
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Keys can't mint more keys or accounts: a leaked key must not outlive its own revocation.
+KEY_MANAGEMENT_PREFIXES = ("/admin/api-keys", "/admin/service-accounts")
 
 
-def _service_account_scope(method: str, path: str) -> str | None:
-    # Agents are not top-level external targets — only teams and workflows.
-    if path.startswith("/v1/agents/") and path.endswith("/runs"):
+def api_key_refusal(context: TenantContext, method: str, path: str) -> str | None:
+    """Why a request made with an API key is refused, or None to go on.
+
+    Beyond this, a key goes through the same role checks as the person or service
+    account it acts as.
+    """
+    if context.api_key_id is None:
         return None
-    if path == "/v1/wings" or path.startswith("/v1/wings/"):
-        if method == "POST" and path.endswith("/runs"):
-            return "wings:run"
-        if method == "POST" and path.endswith("/call"):
-            return "wings:tools"
-        return "wings:read" if method == "GET" else None
-    if path.startswith("/v1/teams/") and path.endswith("/runs"):
-        return "teams:run"
-    if path.startswith("/v1/workflows/") and path.endswith("/runs"):
-        return "workflows:run"
-    if path == "/api/v1/public/runs" or path.startswith("/api/v1/public/"):
-        return "teams:run"
-    if path.startswith("/api/sessions"):
-        return "sessions:delete" if method == "DELETE" else "sessions:read"
-    if path.startswith("/admin/service-accounts"):
-        return {
-            "GET": "service_accounts:read",
-            "POST": "service_accounts:write",
-            "DELETE": "service_accounts:delete",
-        }.get(method)
-    if path.startswith("/api/admin/traces"):
-        return "traces:read"
-    if path.startswith(("/admin/", "/api/admin/", "/api/approvals", "/api/knowledge")):
-        return "agent_os:admin"
-    if path.startswith("/mcp"):
-        return "mcp:access"
+    if context.read_only and method.upper() not in READ_METHODS:
+        return "This API key is read only"
+    if path.startswith(KEY_MANAGEMENT_PREFIXES) and method.upper() not in READ_METHODS:
+        return "API keys can't manage API keys or service accounts"
+    if context.principal_type == "service_account" and path.startswith("/api/me"):
+        return "Service accounts have no personal settings"
     return None
 
 
@@ -87,14 +76,10 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 settings=settings,
             )
             request.state.tenant = context
-            if context.principal_type == "service_account":
-                required_scope = _service_account_scope(request.method, path)
-                if required_scope is None or not context.has_scope(required_scope):
-                    clear_tenant_context(request)
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "Service account scope is insufficient"},
-                    )
+            refusal = api_key_refusal(context, request.method, path)
+            if refusal is not None:
+                clear_tenant_context(request)
+                return JSONResponse(status_code=403, content={"detail": refusal})
             # Generic AgentOS storage/control-plane routes do not carry this
             # product's tenant_id columns. Keep them private and expose only
             # explicitly tenant-filtered product APIs below /api and /admin.
@@ -154,6 +139,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/approvals",
                 "/admin/traces",
                 "/admin/service-accounts",
+                "/admin/api-keys",
                 "/admin/platform",
                 "/api/admin/",
                 "/api/approvals",

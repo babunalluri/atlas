@@ -11,7 +11,8 @@ function deleteUserConfirmMessage(user: {
   return (
     `Remove ${who} from this workspace? They lose access here, and what was kept only ` +
     "for them here is deleted: personal memory, impressions, connected apps, personal " +
-    "secrets and personal schedules. Their activities stay. This cannot be undone."
+    "secrets, personal schedules and personal API keys. Their activities stay. This " +
+    "cannot be undone."
   );
 }
 

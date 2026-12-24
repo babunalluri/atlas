@@ -21,16 +21,7 @@ async def test_mcp_rejects_missing_auth(client):
 
 
 @pytest.mark.asyncio
-async def test_service_account_without_mcp_access_cannot_reach_route(monkeypatch):
-    reached = False
-    app = FastAPI()
-
-    @app.post("/mcp")
-    async def route():
-        nonlocal reached
-        reached = True
-        return {}
-
+async def test_key_without_mcp_access_is_refused():
     context = TenantContext(
         tenant_id=uuid.uuid4(),
         user_id="sa:test",
@@ -38,19 +29,15 @@ async def test_service_account_without_mcp_access_cannot_reach_route(monkeypatch
         auth_org_id="org",
         scopes=("mcp:run",),
         principal_type="service_account",
+        api_key_id=uuid.uuid4(),
     )
-
-    async def fake_require(*args, **kwargs):
-        return context
-
-    monkeypatch.setattr("app.auth.middleware.require_tenant", fake_require)
-    app.add_middleware(TenantAuthMiddleware)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as http:
-        response = await http.post("/mcp", headers={"Authorization": "Bearer token"})
-    assert response.status_code == 403
-    assert reached is False
+    with pytest.raises(HTTPException) as refused:
+        await mcp_gateway(
+            JsonRpcRequest(jsonrpc="2.0", id=1, method="initialize"),
+            context,
+            None,  # type: ignore[arg-type]
+        )
+    assert refused.value.status_code == 403
 
 
 @pytest.mark.asyncio

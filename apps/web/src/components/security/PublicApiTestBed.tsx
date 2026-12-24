@@ -82,7 +82,7 @@ export function PublicApiTestBed({
 
   async function run() {
     if (!secret.trim()) {
-      setError("Paste a service account token first.");
+      setError("Paste an API key first.");
       return;
     }
     if (!workflowId || !teamId) {
@@ -208,7 +208,7 @@ export function PublicApiTestBed({
             autoComplete="off"
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
-            placeholder="Paste token from Service accounts"
+            placeholder="Paste a key from API keys"
           />
         </div>
         <div>

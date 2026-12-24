@@ -1549,11 +1549,25 @@ class ChannelBinding(Base, TenantScoped, TimestampMixin):
 
 
 class ServiceAccount(Base, TenantScoped, TimestampMixin):
+    """A non-person account (an integration, a job). It has no sign-in and acts only
+    through its API keys, which keep working when people leave. Turning it off stops
+    every one of its keys."""
+
     __tablename__ = "service_accounts"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    token_prefix: Mapped[str] = mapped_column(String(24), nullable=False)
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[Role] = mapped_column(
+        Enum(Role), nullable=False, default=Role.end_user, server_default="end_user"
+    )
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    purpose: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Before API keys, an account was one token. Those tokens moved to api_keys
+    # (migration 0023); the columns stay only so old rows keep loading.
+    token_prefix: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     scopes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -1562,6 +1576,36 @@ class ServiceAccount(Base, TenantScoped, TimestampMixin):
     __table_args__ = (
         Index("ix_service_accounts_tenant_active", "tenant_id", "revoked_at"),
         UniqueConstraint("tenant_id", "id", name="uq_service_account_tenant_id"),
+    )
+
+
+class ApiKey(Base, TenantScoped, TimestampMixin):
+    """A key for the API. It acts as one person (personal) or one service account, with
+    a role no higher than what that subject holds right now. Only its hash is kept."""
+
+    __tablename__ = "api_keys"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    key_prefix: Mapped[str] = mapped_column(String(32), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # "user" (personal: subject_id is the person's user id) or "service_account".
+    subject_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[Role] = mapped_column(
+        Enum(Role), nullable=False, default=Role.end_user, server_default="end_user"
+    )
+    read_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Only MCP scopes: MCP is reached by scope, not by role.
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        Index("ix_api_keys_tenant_subject", "tenant_id", "subject_type", "subject_id"),
+        CheckConstraint(
+            "subject_type IN ('user', 'service_account')", name="ck_api_keys_subject_type"
+        ),
     )
 
 

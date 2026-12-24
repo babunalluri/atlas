@@ -456,7 +456,11 @@ class WingRepository(TenantRepository):
     async def set_assignments(self, wing_id: uuid.UUID, user_ids: Sequence[str]) -> list[str]:
         if await self.get(wing_id) is None:
             raise LookupError("Wing not found")
-        normalized = sorted({value.strip() for value in user_ids if value.strip()})
+        # People only: service accounts ("sa:<id>") get their wings from their own page,
+        # and saving the wing's people leaves those alone.
+        normalized = sorted(
+            {value.strip() for value in user_ids if value.strip() and not value.startswith("sa:")}
+        )
         if normalized:
             known = set(
                 (
@@ -475,6 +479,7 @@ class WingRepository(TenantRepository):
             delete(WingAssignment).where(
                 WingAssignment.tenant_id == self.context.tenant_id,
                 WingAssignment.wing_id == wing_id,
+                WingAssignment.user_id.not_like("sa:%"),
             )
         )
         self.session.add_all(

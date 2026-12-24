@@ -512,6 +512,7 @@ class KeptAboutOut(BaseModel):
     connected_apps: int
     personal_secrets: int
     personal_schedules: int
+    api_keys: int = 0
     last_learned_at: datetime | None
 
 

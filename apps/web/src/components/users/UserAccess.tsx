@@ -233,6 +233,7 @@ export function KeptAboutSection({ kept }: { kept: KeptAbout | null }) {
     ["Connected apps", plural(kept.connectedApps, "account")],
     ["Personal secrets", plural(kept.personalSecrets, "item")],
     ["Personal schedules", plural(kept.personalSchedules, "schedule")],
+    ["Personal API keys", plural(kept.apiKeys, "key")],
   ];
   return (
     <section

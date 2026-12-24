@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
+    ApiKey,
     Department,
     Impression,
     ImpressionFact,
@@ -69,7 +70,7 @@ async def summary(session: AsyncSession, context: TenantContext) -> dict[str, in
     service_accounts = await session.scalar(
         select(func.count())
         .select_from(ServiceAccount)
-        .where(ServiceAccount.tenant_id == tenant, ServiceAccount.revoked_at.is_(None))
+        .where(ServiceAccount.tenant_id == tenant, ServiceAccount.is_active.is_(True))
     )
     return {
         "total": len(rows),
@@ -203,6 +204,15 @@ async def kept_about(session: AsyncSession, context: TenantContext, user_id: str
         .select_from(Schedule)
         .where(Schedule.tenant_id == tenant, Schedule.owner_user_id == user_id)
     )
+    api_keys = await session.scalar(
+        select(func.count())
+        .select_from(ApiKey)
+        .where(
+            ApiKey.tenant_id == tenant,
+            ApiKey.subject_type == "user",
+            ApiKey.subject_id == user_id,
+        )
+    )
     last_learned = await session.scalar(
         select(func.max(MemoryFact.created_at)).where(
             MemoryFact.tenant_id == tenant,
@@ -219,6 +229,7 @@ async def kept_about(session: AsyncSession, context: TenantContext, user_id: str
         "connected_apps": int(connections or 0),
         "personal_secrets": int(secrets or 0),
         "personal_schedules": int(schedules or 0),
+        "api_keys": int(api_keys or 0),
         "last_learned_at": last_learned,
     }
 
@@ -274,6 +285,15 @@ async def forget_member(
         "flow_access",
         delete(WorkflowAssignment).where(
             WorkflowAssignment.tenant_id == tenant, WorkflowAssignment.user_id == user_id
+        ),
+    )
+    # Their personal API keys die with them.
+    await wipe(
+        "api_keys",
+        delete(ApiKey).where(
+            ApiKey.tenant_id == tenant,
+            ApiKey.subject_type == "user",
+            ApiKey.subject_id == user_id,
         ),
     )
     # Personal memory, including facts still waiting to be shared. Shared facts stay.

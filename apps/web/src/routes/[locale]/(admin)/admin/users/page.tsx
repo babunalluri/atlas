@@ -2,13 +2,14 @@ import { UserList } from "@/components/users/UserList";
 import {
   getUsersSummary,
   getWorkspaceInfo,
-  listServiceAccounts,
   listTenantUsers,
 } from "@/lib/api/admin";
+import { listServiceAccounts } from "@/lib/api/api-keys";
+import type { PageProps } from "@/lib/router";
 import { AdminView } from "@/components/layout/AdminView";
 import { listDepartments } from "@/lib/api/wings";
 
-async function render(token: string) {
+async function render(token: string, type: string | null) {
   const [users, summary, departments, serviceAccounts, workspace] = await Promise.all([
     listTenantUsers(token),
     getUsersSummary(token).catch(() => null),
@@ -23,10 +24,12 @@ async function render(token: string) {
       departments={departments}
       serviceAccounts={serviceAccounts}
       meId={workspace?.user_id ?? null}
+      initialKind={type === "service" ? "service" : type === "people" ? "people" : "all"}
     />
   );
 }
 
-export default function UsersPage() {
-  return <AdminView load={(token) => render(token)} />;
+export default function UsersPage({ searchParams }: PageProps) {
+  const type = searchParams.get("type");
+  return <AdminView load={(token) => render(token, type)} />;
 }

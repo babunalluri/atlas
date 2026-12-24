@@ -288,6 +288,7 @@
       "publicApi": "واجهة API العامة",
       "publicApiHint": "الرموز وروابط المشاركة",
       "serviceAccounts": "حسابات الخدمة",
+      "apiKeys": "مفاتيح API",
       "serviceAccountsHint": "بيانات اعتماد الآلة",
       "mcpServer": "خادم MCP",
       "mcpServerHint": "نقطة نهاية Model Context Protocol",

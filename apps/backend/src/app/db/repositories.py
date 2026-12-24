@@ -28,7 +28,6 @@ from app.db.models import (
     Membership,
     PlatformPythonPackage,
     Role,
-    ServiceAccount,
     TeamAssignment,
     TeamConfig,
     TeamMember,
@@ -2655,79 +2654,6 @@ class UserNotificationRepository(TenantRepository):
             }
             for row, recipient_count, sent_at in rows
         ]
-
-
-class ServiceAccountRepository(TenantRepository):
-    async def list_accounts(self) -> Sequence[ServiceAccount]:
-        rows = await self.session.scalars(
-            self.scoped(
-                select(ServiceAccount).order_by(ServiceAccount.created_at.desc()),
-                ServiceAccount,
-            )
-        )
-        return rows.all()
-
-    async def get(self, account_id: uuid.UUID) -> ServiceAccount | None:
-        return await self.session.scalar(
-            self.scoped(
-                select(ServiceAccount).where(ServiceAccount.id == account_id),
-                ServiceAccount,
-            )
-        )
-
-    async def create(
-        self,
-        *,
-        name: str,
-        token_prefix: str,
-        token_hash: str,
-        scopes: list[str],
-        expires_at: datetime | None,
-    ) -> ServiceAccount:
-        account = ServiceAccount(
-            id=new_id(),
-            tenant_id=self.context.tenant_id,
-            name=name,
-            token_prefix=token_prefix,
-            token_hash=token_hash,
-            scopes=scopes,
-            created_by=self.context.user_id,
-            expires_at=expires_at,
-        )
-        self.session.add(account)
-        await self.session.flush()
-        await self.audit(
-            action="service_account.create",
-            resource_type="service_account",
-            resource_id=str(account.id),
-            details={
-                "name": name,
-                "scopes": scopes,
-                "expires_at": expires_at.isoformat() if expires_at else None,
-            },
-        )
-        return account
-
-    async def revoke(self, account_id: uuid.UUID) -> ServiceAccount | None:
-        account = await self.session.scalar(
-            self.scoped(
-                select(ServiceAccount).where(
-                    ServiceAccount.id == account_id,
-                    ServiceAccount.revoked_at.is_(None),
-                ),
-                ServiceAccount,
-            )
-        )
-        if account is None:
-            return None
-        account.revoked_at = datetime.now(UTC)
-        await self.session.flush()
-        await self.audit(
-            action="service_account.revoke",
-            resource_type="service_account",
-            resource_id=str(account.id),
-        )
-        return account
 
 
 class ToolDefinitionRepository(TenantRepository):

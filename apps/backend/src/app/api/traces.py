@@ -18,9 +18,7 @@ TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 async def require_trace_reader(
     context: Annotated[TenantContext, Depends(require_tenant)],
 ) -> TenantContext:
-    if context.can_administer() or (
-        context.principal_type == "service_account" and context.has_scope("traces:read")
-    ):
+    if context.can_administer():
         return context
     raise HTTPException(status_code=403, detail="Trace access requires tenant administrator role")
 
