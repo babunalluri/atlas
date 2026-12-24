@@ -160,7 +160,7 @@ async def _check_storages(session: AsyncSession, context: TenantContext, setting
 @router.get("/catalog", response_model=AgentCatalogPageOut)
 async def list_agent_catalog(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     q: str | None = None,
     status: str = "all",
     category: str | None = None,
@@ -239,7 +239,7 @@ async def list_agent_catalog(
 @router.get("/categories", response_model=list[str])
 async def list_agent_categories(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[str]:
     return await AgentRepository(session, context).categories()
 
@@ -247,7 +247,7 @@ async def list_agent_categories(
 @router.get("", response_model=list[AgentConfigOut])
 async def list_agents(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[AgentConfigOut]:
     repo = AgentRepository(session, context)
     configs = await repo.list_configs()
@@ -258,7 +258,7 @@ async def list_agents(
 async def create_agent(
     body: AgentCreateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     if await repo.get_config_by_slug(body.slug) is not None:
@@ -297,7 +297,7 @@ async def create_agent(
 async def get_agent(
     agent_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     config = await repo.get_config(agent_id)
@@ -310,7 +310,7 @@ async def get_agent(
 async def clone_agent(
     agent_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     source = await repo.get_config(agent_id)
@@ -355,7 +355,7 @@ async def update_agent(
     agent_id: uuid.UUID,
     body: AgentUpdateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     config = await repo.update_config(
@@ -407,7 +407,7 @@ async def update_agent(
 async def publish_agent(
     agent_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     draft = await repo.get_latest_draft(agent_id)
@@ -423,7 +423,7 @@ async def publish_agent(
 async def list_agent_versions(
     agent_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[AgentVersionSummaryOut]:
     repo = AgentRepository(session, context)
     config = await repo.get_config(agent_id)
@@ -447,7 +447,7 @@ async def get_agent_version(
     agent_id: uuid.UUID,
     version_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentVersionOut:
     repo = AgentRepository(session, context)
     config = await repo.get_config(agent_id)
@@ -465,7 +465,7 @@ async def restore_agent_version(
     version_id: uuid.UUID,
     body: AgentRestoreIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     try:
@@ -483,7 +483,7 @@ async def restore_agent_version(
 async def delete_agent(
     agent_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> None:
     repo = AgentRepository(session, context)
     try:
@@ -526,7 +526,7 @@ async def test_agent(
     agent_id: uuid.UUID,
     body: AgentTestIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentTestOut:
     """Run the agent once on ``input`` and return its reply, tool calls and usage."""
     from app.agents import test_run
@@ -592,7 +592,7 @@ class GeneratedAgentOut(BaseModel):
 async def generate_agent(
     body: GenerateAgentIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> GeneratedAgentOut:
     """Fill in a new agent's form from a description. Nothing is saved."""
     from app.agents import assist

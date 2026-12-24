@@ -55,7 +55,7 @@ from app.tools.direct_call import DirectCallError, describe_tool_functions
 logger = get_logger(__name__)
 router = APIRouter(prefix="/v1/wings", tags=["wing-api"])
 Context = Annotated[TenantContext, Depends(require_tenant)]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 class WingRunIn(BaseModel):

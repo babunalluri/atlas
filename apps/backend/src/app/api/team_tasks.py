@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 router = APIRouter(prefix="/admin/teams", tags=["admin-teams"])
 templates_router = APIRouter(prefix="/admin/team-templates", tags=["admin-teams"])

@@ -28,7 +28,7 @@ MeContext = Annotated[
     TenantContext,
     Depends(require_roles(*MEMBER_ROLES)),
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 def _trace_error(trace: TraceRecord) -> str | None:

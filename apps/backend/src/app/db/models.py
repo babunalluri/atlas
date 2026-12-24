@@ -74,6 +74,11 @@ class ApprovalStatus(enum.StrEnum):
 
 
 class TimestampMixin:
+    # The database sets both timestamps. Read them back in the same INSERT or UPDATE
+    # (RETURNING), so a row returned after an update never holds an expired updated_at:
+    # loading that lazily would fail (MissingGreenlet) under the async session.
+    __mapper_args__ = {"eager_defaults": True}
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

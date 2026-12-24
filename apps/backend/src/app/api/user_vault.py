@@ -71,7 +71,7 @@ def _validate_name(name: str) -> str:
 @router.get("", response_model=list[VaultEntryOut])
 async def list_vault(
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[VaultEntryOut]:
     rows = await UserVaultRepository(session, context).list_for_user(context.user_id)
     return [
@@ -85,7 +85,7 @@ async def upsert_vault_entry(
     name: str,
     body: VaultUpsertIn,
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> VaultEntryOut:
     key = _validate_name(name)
@@ -108,7 +108,7 @@ async def upsert_vault_entry(
 async def delete_vault_entry(
     name: str,
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> Response:
     key = _validate_name(name)
     deleted = await UserVaultRepository(session, context).delete_for_user(

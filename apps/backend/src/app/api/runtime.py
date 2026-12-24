@@ -39,6 +39,8 @@ def _event_payload(event: Any) -> dict[str, Any]:
 async def run_agent(
     payload: RunRequest,
     context: Annotated[TenantContext, Depends(require_tenant)],
+    # Request scope: the agent built from this session may still use it while the
+    # response streams, so it closes (and commits) only after the stream ends.
     session: Annotated[AsyncSession, Depends(tenant_session)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 class AgentCreate(BaseModel):

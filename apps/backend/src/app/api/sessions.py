@@ -84,7 +84,7 @@ class MemoryOptimizeIn(BaseModel):
 @router.get("/sessions")
 async def list_sessions(
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     target_type: Literal["agent", "team", "workflow"] | None = None,
     target_id: uuid.UUID | None = None,
     all_users: bool = Query(False),
@@ -108,7 +108,7 @@ async def list_sessions(
 async def get_session(
     external_session_id: str,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> dict[str, Any]:
     row = await SessionRepository(session, context).get_accessible(external_session_id)
     if row is None:
@@ -137,7 +137,7 @@ async def give_feedback(
     external_session_id: str,
     body: FeedbackIn,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> dict[str, Any]:
     """Thumbs up or down on a reply, by the person who had the conversation."""
     from sqlalchemy import select
@@ -225,7 +225,7 @@ def _requester_ticket(ticket: Any, events: list[Any]) -> dict[str, Any]:
 async def list_session_tickets(
     external_session_id: str,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[dict[str, Any]]:
     """Support tickets on this conversation, for the person who had it."""
     from sqlalchemy import select
@@ -270,7 +270,7 @@ async def raise_session_ticket(
     external_session_id: str,
     body: SessionTicketIn,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> dict[str, Any]:
     """Ask support for help with this conversation (owner only)."""
     from app.support import tickets as desk
@@ -291,7 +291,7 @@ async def raise_session_ticket(
 async def delete_session(
     external_session_id: str,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> Response:
     repo = SessionRepository(session, context)
     row = await repo.get_accessible(external_session_id)

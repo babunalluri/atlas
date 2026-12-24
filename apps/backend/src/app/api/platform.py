@@ -49,7 +49,7 @@ async def platform_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-PlatformSession = Annotated[AsyncSession, Depends(platform_session)]
+PlatformSession = Annotated[AsyncSession, Depends(platform_session, scope="function")]
 
 
 class TenantCreate(BaseModel):

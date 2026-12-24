@@ -87,6 +87,8 @@ async def agui_run(
     slug: str,
     request: Request,
     context: Annotated[TenantContext, Depends(require_tenant)],
+    # Request scope: the agent built from this session may still use it while the
+    # response streams, so it closes (and commits) only after the stream ends.
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> StreamingResponse:
     try:
@@ -146,7 +148,7 @@ async def a2a_agent_card(
     slug: str,
     request: Request,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> JSONResponse:
     if kind == "agent":
         config = await AgentRepository(session, context).get_config_by_slug(slug)
@@ -187,7 +189,7 @@ async def a2a_message(
     slug: str,
     request: Request,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> JSONResponse:
     body = await request.json()
     message_text = ""

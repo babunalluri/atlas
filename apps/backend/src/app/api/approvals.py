@@ -58,7 +58,7 @@ async def list_approvals(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[ApprovalOut]:
     repo = ApprovalRepository(session, context)
     rows = await repo.list_pending()
@@ -77,7 +77,7 @@ async def resolve_approval(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> ApprovalOut:
     repo = ApprovalRepository(session, context)
     row = await repo.get(approval_id)

@@ -43,7 +43,7 @@ AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
 MeContext = Annotated[TenantContext, Depends(require_roles(*MEMBER_ROLES))]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 NOT_FOUND = "Notification not found"
 
 

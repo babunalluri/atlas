@@ -53,7 +53,7 @@ AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
 MemberContext = Annotated[TenantContext, Depends(require_roles(*MEMBER_ROLES))]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 NOT_FOUND = "Schedule not found"
 # Any: mypy can't see the shared columns through a union of the two model classes.

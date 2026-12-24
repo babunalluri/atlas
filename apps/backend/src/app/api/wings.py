@@ -42,7 +42,7 @@ AdminContext = Annotated[
 ]
 # Builders build wings; choosing which people may use a wing stays with admins.
 BuildContext = Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
 

@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/teams", tags=["team-access"])
 @router.get("/available")
 async def list_available_teams(
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[dict[str, object]]:
     """List published teams the current user may run."""
     membership = await MembershipRepository(session, context).get_by_user_id(

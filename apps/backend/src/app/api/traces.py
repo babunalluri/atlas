@@ -12,7 +12,7 @@ from app.observability.repository import TraceRepository
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/api/admin/traces", tags=["traces"])
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 async def require_trace_reader(

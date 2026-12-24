@@ -156,7 +156,7 @@ async def workflow_config_out(
 @router.get("/catalog", response_model=WorkflowCatalogPageOut)
 async def list_workflow_catalog(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     q: str | None = None,
     status: str = "all",
     page: int = 1,
@@ -202,7 +202,7 @@ async def list_workflow_catalog(
 @router.get("", response_model=list[WorkflowConfigOut])
 async def list_workflows(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[WorkflowConfigOut]:
     repo = WorkflowRepository(session, context)
     return [await workflow_config_out(repo, config) for config in await repo.list_configs()]
@@ -217,7 +217,7 @@ async def get_workflow_assignments(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowAssignmentsOut:
     repo = WorkflowRepository(session, context)
     if await repo.get_config(workflow_id) is None:
@@ -238,7 +238,7 @@ async def replace_workflow_assignments(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowAssignmentsOut:
     repo = WorkflowRepository(session, context)
     try:
@@ -252,7 +252,7 @@ async def replace_workflow_assignments(
 async def create_workflow(
     body: WorkflowCreateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     config = await repo.create_config(
@@ -274,7 +274,7 @@ async def create_workflow(
 async def get_workflow(
     workflow_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -287,7 +287,7 @@ async def get_workflow(
 async def clone_workflow(
     workflow_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     source = await repo.get_config(workflow_id)
@@ -333,7 +333,7 @@ async def update_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowUpdateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     config = await repo.update_config(
@@ -365,7 +365,7 @@ async def update_workflow(
 async def publish_workflow(
     workflow_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     draft = await repo.get_latest_draft(workflow_id)
@@ -384,7 +384,7 @@ async def publish_workflow(
 async def list_workflow_versions(
     workflow_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[WorkflowVersionSummaryOut]:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -412,7 +412,7 @@ async def get_workflow_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowVersionOut:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -432,7 +432,7 @@ async def restore_workflow_version(
     version_id: uuid.UUID,
     body: WorkflowRestoreIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     try:
@@ -450,7 +450,7 @@ async def restore_workflow_version(
 async def delete_workflow(
     workflow_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> None:
     repo = WorkflowRepository(session, context)
     try:

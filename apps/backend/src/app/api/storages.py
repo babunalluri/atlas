@@ -44,7 +44,7 @@ router = APIRouter(prefix="/admin/storages", tags=["admin-storages"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 SchemaMode = Literal["schemaless", "schemafull"]
 
 

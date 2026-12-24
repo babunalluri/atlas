@@ -47,7 +47,7 @@ AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
 MemberContext = Annotated[TenantContext, Depends(require_tenant)]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 TargetType = Literal["agent", "team"]
 
 

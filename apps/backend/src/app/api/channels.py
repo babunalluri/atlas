@@ -101,7 +101,7 @@ def _external_config(provider: str, value: dict[str, Any]) -> dict[str, Any]:
 @router.get("", response_model=list[ChannelBindingOut])
 async def list_bindings(
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[ChannelBindingOut]:
     rows = await ChannelBindingRepository(session, context).list()
     slug = await _slug(session, context)
@@ -112,7 +112,7 @@ async def list_bindings(
 async def create_binding(
     body: ChannelBindingIn,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> ChannelBindingOut:
     await _validate_target(
         session,
@@ -139,7 +139,7 @@ async def update_binding(
     binding_id: uuid.UUID,
     body: ChannelBindingUpdateIn,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> ChannelBindingOut:
     repo = ChannelBindingRepository(session, context)
     existing = await repo.get(binding_id)
@@ -177,7 +177,7 @@ async def update_binding(
 async def delete_binding(
     binding_id: uuid.UUID,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> Response:
     deleted = await ChannelBindingRepository(session, context).delete(binding_id)
     if not deleted:
@@ -189,7 +189,7 @@ async def delete_binding(
 async def binding_people(
     binding_id: uuid.UUID,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[ChannelPersonOut]:
     """The Slack people who wrote to this binding, and who each one runs as today."""
     binding = await ChannelBindingRepository(session, context).get(binding_id)
@@ -243,7 +243,7 @@ async def binding_people(
 async def connect_telegram_webhook(
     binding_id: uuid.UUID,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> dict[str, Any]:
     """Point the Telegram bot at this binding, with a secret only Atlas and Telegram know."""
     binding = await ChannelBindingRepository(session, context).get(binding_id)

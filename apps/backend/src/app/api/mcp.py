@@ -38,7 +38,7 @@ from app.tenancy.context import TenantContext
 
 router = APIRouter(tags=["mcp"])
 Context = Annotated[TenantContext, Depends(require_tenant)]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 PROTOCOL_VERSION = "2025-03-26"
 

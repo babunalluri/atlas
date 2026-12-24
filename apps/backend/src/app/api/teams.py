@@ -124,7 +124,7 @@ async def _check_knowledge(
 @router.get("/catalog", response_model=TeamCatalogPageOut)
 async def list_team_catalog(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     q: str | None = None,
     status: str = "all",
     page: int = 1,
@@ -174,7 +174,7 @@ async def list_team_catalog(
 @router.get("", response_model=list[TeamConfigOut])
 async def list_teams(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[TeamConfigOut]:
     repo = TeamRepository(session, context)
     return [await team_config_out(repo, config) for config in await repo.list_configs()]
@@ -184,7 +184,7 @@ async def list_teams(
 async def create_team(
     body: TeamCreateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     await _check_knowledge(session, context, body.settings)
@@ -209,7 +209,7 @@ async def create_team(
 async def get_team(
     team_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     config = await repo.get_config(team_id)
@@ -222,7 +222,7 @@ async def get_team(
 async def clone_team(
     team_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     source = await repo.get_config(team_id)
@@ -282,7 +282,7 @@ async def update_team(
     team_id: uuid.UUID,
     body: TeamUpdateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     try:
@@ -359,7 +359,7 @@ async def update_team(
 async def publish_team(
     team_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     draft = await repo.get_latest_draft(team_id)
@@ -378,7 +378,7 @@ async def publish_team(
 async def list_team_versions(
     team_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[TeamVersionSummaryOut]:
     repo = TeamRepository(session, context)
     config = await repo.get_config(team_id)
@@ -406,7 +406,7 @@ async def get_team_version(
     team_id: uuid.UUID,
     version_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamVersionOut:
     repo = TeamRepository(session, context)
     config = await repo.get_config(team_id)
@@ -425,7 +425,7 @@ async def restore_team_version(
     version_id: uuid.UUID,
     body: TeamRestoreIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     try:
@@ -443,7 +443,7 @@ async def restore_team_version(
 async def delete_team(
     team_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> None:
     repo = TeamRepository(session, context)
     try:

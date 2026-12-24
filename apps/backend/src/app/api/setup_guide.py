@@ -40,7 +40,7 @@ from app.tenancy.context import TenantContext
 router = APIRouter(prefix="/admin/setup", tags=["setup-guide"])
 
 BuildContext = Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 SHOWN = 8
 StepKey = Literal["wings", "flows", "agents", "tools", "llms", "people", "integrations"]
 

@@ -169,7 +169,7 @@ async def get_tenant_branding(slug: str) -> TenantOut:
 async def get_published_agent(
     slug: str,
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
     config = await repo.get_config_by_slug(slug)

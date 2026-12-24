@@ -40,7 +40,7 @@ def _out(row: TenantCredential) -> CredentialOut:
 @router.get("", response_model=list[CredentialOut])
 async def list_credentials(
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[CredentialOut]:
     rows = await CredentialRepository(session, context).list()
     return [_out(row) for row in rows]
@@ -50,7 +50,7 @@ async def list_credentials(
 async def create_credential(
     body: CredentialCreateIn,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> CredentialOut:
     cipher = _cipher(settings)
@@ -71,7 +71,7 @@ async def create_credential(
 async def delete_credential(
     credential_id: uuid.UUID,
     context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> None:
     try:
         deleted = await CredentialRepository(session, context).delete(credential_id)

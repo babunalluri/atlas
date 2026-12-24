@@ -54,7 +54,7 @@ router = APIRouter(prefix="/admin/knowledge", tags=["admin-knowledge"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 NAME_RULE = re.compile(r"^[A-Za-z0-9_-]{3,100}$")
 MAX_FILES_PER_REQUEST = 20

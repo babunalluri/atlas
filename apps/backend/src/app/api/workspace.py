@@ -38,7 +38,7 @@ class WorkspaceInfoOut(BaseModel):
 @router.get("", response_model=WorkspaceInfoOut)
 async def get_workspace(
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkspaceInfoOut:
     tenant = await session.scalar(select(Tenant).where(Tenant.id == context.tenant_id))
     if tenant is None:

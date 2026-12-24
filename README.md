@@ -622,3 +622,10 @@ and are unaffected by this server setting.
 ## Security boundaries
 
 This scaffold includes tenant filters, RLS policies, SSRF controls, bounded uploads, approval RBAC, and trace redaction. Before production, add malware scanning, distributed rate/concurrency enforcement, object retention jobs, key rotation, backup/restore exercises, and independent penetration testing. Raw chain-of-thought is intentionally neither stored nor exposed.
+
+### Saving before responding
+
+- **Request sessions commit before the response is sent.** Every `yield` database dependency is declared with `Depends(..., scope="function")`, so it closes and commits when the endpoint returns. FastAPI's default closes it only after the response is sent, and then a failed commit would reach the client as a 200 or 201.
+- **One exception: AG-UI runs.** They stream their response, and the agent built from the session may still use it while streaming. They keep the default scope.
+- **A test enforces this.** `tests/test_commit_before_response.py` fails when a new route uses a `yield` session without `scope="function"`.
+- **Timestamps come back with the write.** The database sets `created_at` and `updated_at`. They are read back in the same INSERT or UPDATE (`eager_defaults`), so an endpoint can return a row it just updated.

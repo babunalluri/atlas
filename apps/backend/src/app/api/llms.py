@@ -40,7 +40,7 @@ router = APIRouter(prefix="/admin/llms", tags=["admin-llms"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 MAX_COST = 100_000
 
 

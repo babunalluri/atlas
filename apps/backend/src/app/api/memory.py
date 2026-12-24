@@ -51,7 +51,7 @@ AdminContext = Annotated[
 ]
 BuildContext = Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))]
 MemberContext = Annotated[TenantContext, Depends(require_tenant)]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 # ---- shapes ---------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/admin/metrics", tags=["admin-metrics"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 @router.get("")

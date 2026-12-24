@@ -33,7 +33,7 @@ router = APIRouter(prefix="/admin/alerts", tags=["admin-alerts"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 class ThresholdIn(BaseModel):

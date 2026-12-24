@@ -39,7 +39,7 @@ AdminContext = Annotated[
 ]
 AnyUserContext = Annotated[TenantContext, Depends(require_tenant)]
 ACCOUNTS_OFF = "Sign-in accounts are unavailable while AUTH_DISABLED is on"
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 async def _user_out(
