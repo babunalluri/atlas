@@ -52,13 +52,9 @@ export function LearningsPanel() {
       setError("Content must be valid JSON.");
       return;
     }
-    if (
-      ["user_profile", "user_memory", "entity_memory", "session_context"].includes(
-        learningType,
-      ) &&
-      !userId.trim()
-    ) {
-      setError("Identity-keyed learnings need a user id.");
+    // Every learning belongs to a person in this workspace.
+    if (!userId.trim()) {
+      setError("A learning needs a user id.");
       return;
     }
     setBusy(true);
