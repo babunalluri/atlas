@@ -393,3 +393,22 @@ def test_return_paths_stay_inside_the_app():
     assert session_api.safe_return_path("/en/admin?x=1") == "/en/admin?x=1"
     for hostile in ("https://evil.test", "//evil.test", "/\\evil.test", "", None, "en"):
         assert session_api.safe_return_path(hostile) == "/"
+
+
+@pytest.mark.asyncio
+async def test_unreadable_membership_stops_the_request(own_auth, monkeypatch):
+    """A demoted or turned-off member must not get the token's role back when the
+    membership can't be read: the request stops instead."""
+    await _make_user(own_auth)
+    async with _client() as client:
+        access = (await _login(client)).json()["access_token"]
+        assert (await client.get("/admin/workspace", headers=_bearer(access))).status_code == 200
+
+        async def broken(*_args, **_kwargs):
+            raise RuntimeError("database went away")
+
+        monkeypatch.setattr(
+            "app.db.repositories.MembershipRepository.get_by_user_id", broken
+        )
+        response = await client.get("/admin/workspace", headers=_bearer(access))
+    assert response.status_code == 503

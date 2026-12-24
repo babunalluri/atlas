@@ -8,10 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
 from app.auth.api_keys import PAT_PREFIX, authenticate_api_key
+from app.core.logging import get_logger
 from app.core.settings import Settings, get_settings
 from app.db.models import Role, Tenant
 from app.db.session import SessionFactory
 from app.tenancy.context import TenantContext, reset_tenant_context, set_tenant_context
+
+logger = get_logger(__name__)
 
 
 class AuthClaims(BaseModel):
@@ -289,35 +292,42 @@ async def require_tenant(
                 resolved_tenant_id = tenant.id
                 resolved_auth_org_id = tenant.auth_org_id
                 email = _email_from_payload(payload)
-                try:
-                    from app.db.repositories import MembershipRepository
-                    from app.db.session import apply_tenant_guc
+                from app.db.repositories import MembershipRepository
+                from app.db.session import apply_tenant_guc
 
+                claim_context = TenantContext(
+                    resolved_tenant_id,
+                    claims.sub,
+                    role,
+                    resolved_auth_org_id,
+                    scopes=tuple(claims.scopes),
+                )
+                membership_repo = MembershipRepository(session, claim_context)
+                # The membership decides the role and whether access is off: if it can't be
+                # read, the request stops here rather than trusting the token's role.
+                try:
                     await apply_tenant_guc(session, resolved_tenant_id)
-                    claim_context = TenantContext(
-                        resolved_tenant_id,
-                        claims.sub,
-                        role,
-                        resolved_auth_org_id,
-                        scopes=tuple(claims.scopes),
-                    )
-                    membership_repo = MembershipRepository(session, claim_context)
                     membership = await membership_repo.get_by_user_id(claims.sub)
-                    if membership is not None:
-                        membership_role = membership.role
-                        membership_disabled = not membership.is_active
-                    elif email:
+                except Exception as exc:
+                    await session.rollback()
+                    logger.exception("membership_lookup_failed")
+                    raise HTTPException(
+                        status_code=503, detail="Could not check your access; try again"
+                    ) from exc
+                if membership is not None:
+                    membership_role = membership.role
+                    membership_disabled = not membership.is_active
+                elif email:
+                    try:
                         claimed = await membership_repo.claim_pending_by_email(
                             email=email, user_id=claims.sub
                         )
                         if claimed is not None:
                             await session.commit()
                             membership_role = claimed.role
-                except ValueError:
-                    await session.rollback()
-                except Exception:
-                    # Claim is best-effort; never block authenticated requests.
-                    await session.rollback()
+                    except Exception:
+                        # Taking up an invitation is best-effort; it is tried again next time.
+                        await session.rollback()
         if not home_org_provisioned:
             raise HTTPException(
                 status_code=403,
