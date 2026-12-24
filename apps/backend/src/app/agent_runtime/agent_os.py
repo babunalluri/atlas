@@ -356,6 +356,25 @@ def _try_build_agent_os(base_app: FastAPI) -> Any | None:
     return agent_os
 
 
+def _is_agno_route(route: Any) -> bool:
+    endpoint = getattr(route, "endpoint", None)
+    return getattr(endpoint, "__module__", "").startswith("agno.")
+
+
+def drop_agno_routes(app: FastAPI) -> None:
+    """Serve only Atlas's own routes.
+
+    AgentOS adds its own HTTP and WebSocket routes (/sessions, /memories,
+    /user_memory_stats, /components, /workflows/ws, ...). They read and write
+    Agno's tables, which hold every organization's rows with no tenant column,
+    and they trust the caller's user_id. Atlas never calls them: every product
+    route lives under /admin, /api, /auth, /public, /v1, /interfaces, /mcp and
+    /internal, scoped to the caller's organization.
+    """
+    app.router.routes[:] = [r for r in app.router.routes if not _is_agno_route(r)]
+    app.openapi_schema = None
+
+
 async def _sse_from_agent(
     agent: Any,
     message: str,
@@ -1604,6 +1623,7 @@ def create_app() -> FastAPI:
     agent_os = _try_build_agent_os(base_app)
     if agent_os is not None:
         app = agent_os.get_app()
+        drop_agno_routes(app)
         # Keep a handle for tests / operational tooling.
         app.state.agent_os = agent_os
         return app

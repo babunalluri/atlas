@@ -83,9 +83,8 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
             if refusal is not None:
                 clear_tenant_context(request)
                 return JSONResponse(status_code=403, content={"detail": refusal})
-            # Generic AgentOS storage/control-plane routes do not carry this
-            # product's tenant_id columns. Keep them private and expose only
-            # explicitly tenant-filtered product APIs below /api and /admin.
+            # Agno's own routes are not served at all (drop_agno_routes in
+            # agent_os.py). This list stays as a second line of defence.
             private_agentos_prefixes = (
                 "/sessions",
                 "/memories",
