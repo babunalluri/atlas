@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent_runtime.persistence import get_agno_db, runtime_user_id
 from app.api.actor_labels import label_for, resolve_actor_labels
 from app.auth.dependencies import require_tenant
+from app.billing.enforcement import require_credits_for_run
 from app.db.repositories import SessionRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
@@ -360,10 +361,29 @@ async def update_memory(
     return _serialize(saved)
 
 
+async def _memory_model(
+    session: AsyncSession, context: TenantContext, requested: str | None
+) -> Any:
+    from types import SimpleNamespace
+
+    from app.agent_runtime.factory import AgentFactoryService
+    from app.llms.service import assist_model_id, check_model_choice
+
+    model_id = await assist_model_id(session, context, requested)
+    try:
+        await check_model_choice(session, context, model_id)
+        return await AgentFactoryService(session, context)._build_model(  # noqa: SLF001
+            SimpleNamespace(model_id=model_id, temperature=0.2)  # type: ignore[arg-type]
+        )
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(status_code=400, detail="Model is not available") from exc
+
+
 @router.post("/memories/optimize")
 async def optimize_memories(
     body: MemoryOptimizeIn,
     context: Annotated[TenantContext, Depends(require_tenant)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> dict[str, Any]:
     from agno.memory import MemoryManager
     from agno.memory.strategies.types import MemoryOptimizationStrategyType
@@ -376,15 +396,10 @@ async def optimize_memories(
     if not before:
         raise HTTPException(status_code=404, detail="No memories found for user")
 
-    manager_kwargs: dict[str, Any] = {"db": db}
-    if body.model:
-        from agno.models.utils import get_model
-
-        try:
-            manager_kwargs["model"] = get_model(body.model)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    manager = MemoryManager(**manager_kwargs)
+    # A model call like any other run: the workspace's own models (or the allowlist), its
+    # own key before the platform's, and only while it has credits.
+    await require_credits_for_run(session, context)
+    manager = MemoryManager(db=db, model=await _memory_model(session, context, body.model))
     optimized = await to_thread.run_sync(
         lambda: manager.optimize_memories(
             user_id=scoped_user,
