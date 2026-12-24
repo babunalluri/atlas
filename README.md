@@ -607,9 +607,9 @@ native `AgentOS(mcp_server=True)` surface. The native surface uses the
 process-wide AgentOS registry and generic storage operations, which cannot be
 proven tenant-safe in this shared-runtime deployment without a substantial
 fork. Atlas exposes only tenant-filtered discovery, published resource runs,
-and accessible session metadata. Run cancellation is not exposed because the
-current runtime has no tenant-safe cancellation primitive; paused runs continue
-through the existing approval API. Normal API rate and concurrency limits
+and accessible session metadata. `atlas_cancel_run` (needs `mcp:run`) cancels
+only a run in a session the caller owns; paused runs continue through the
+existing approval API. Normal API rate and concurrency limits
 apply. MCP client definitions under **Tools** are separate inbound connections
 and are unaffected by this server setting.
 
@@ -622,6 +622,51 @@ and are unaffected by this server setting.
 ## Security boundaries
 
 This scaffold includes tenant filters, RLS policies, SSRF controls, bounded uploads, approval RBAC, and trace redaction. Before production, add malware scanning, distributed rate/concurrency enforcement, object retention jobs, key rotation, backup/restore exercises, and independent penetration testing. Raw chain-of-thought is intentionally neither stored nor exposed.
+
+### Security review fixes (December 2026)
+
+A whole-branch security review found the problems below; each is fixed and has a regression test.
+
+- **Who may act**
+  - A service account is never treated as a platform admin.
+  - Agno's own AgentOS routes are not mounted; every run goes through Atlas's tenant-checked API.
+  - A run, its cancellation and its approvals belong to the user who started it.
+  - Teams and flows are public only when their **Public access** switch is on.
+  - If a membership can't be read, the request stops with 503 instead of going on without it.
+- **Accounts and sign-in**
+  - Wrong passwords lock an account first only for the address they come from. The whole account locks only at ten times that limit.
+  - A refresh token reused in its grace window can't start a second session chain.
+  - Forgot-password does its lookup and mail after the response, so timing doesn't show whether an account exists.
+  - An org admin can find, update, sync or set a password only for accounts of their own organization.
+  - Embed ID-token sign-in needs the org's OIDC set up and turned on, and a token issued in the last 10 minutes.
+  - Flows can be assigned only to the workspace's own people.
+  - Wrong verification codes are counted, so a code can't be guessed.
+  - No one can change sign-in details for themselves through the admin screens, or for anyone during Support Mode. Everyone can still change their own password.
+  - An integration connect link opens only in the browser that asked for it.
+- **Public channels**
+  - An email's From line alone doesn't prove who sent it. Only a message whose `Authentication-Results` (from a server listed in `EMAIL_TRUSTED_AUTHSERV_IDS`) shows `dmarc=pass` for the sender's domain is treated as that person; anything else is answered as an anonymous guest.
+  - Guest ids that start with `mail_`, `slack_`, `telegram_` or `whatsapp_` are refused from browsers; only the server's own channels use them.
+  - One browser address (`PUBLIC_CHAT_IP_CONCURRENCY`) or one channel (`PUBLIC_CHANNEL_RATE_LIMIT_PER_MINUTE`, at most half the org's slots) can't take all of an org's runs. Behind a proxy, set `FORWARDED_ALLOW_IPS` so the real client address is used.
+  - Anonymous callers get the kind of failure (not found, not allowed, not available), never its internal reason.
+- **Outbound calls**
+  - Web tools reach only the public internet. Tools that act wait for approval.
+  - IPv6 forms that carry a private IPv4 address (NAT64, 6to4, Teredo, IPv4-mapped and -compatible) are refused.
+  - MCP servers and workspace model servers can't redirect a call elsewhere.
+  - `httpbin.org` is no longer allowed by default. CORS takes exact origins only, never `*` or a path.
+  - Sandbox containers drop all Linux capabilities. The default sandbox token works only in development.
+- **Browser**
+  - Wing dashboards run in `sandbox="allow-scripts"` with a CSP that blocks every network call, form and frame. They reach Atlas only through the bridge.
+  - Pictures in chat answers are shown as links, so a reply can't make the browser load a URL by itself.
+  - Sign-in return paths with a backslash, tab or other control character are refused. The same rule applies to notification links.
+  - Production builds publish no source maps. Dev sign-in works only on the dev server. nginx sends `frame-ancestors`, `object-src`, `base-uri` and `form-action` rules. The Caddy example sends HSTS.
+  - The embed route can be framed by any site on purpose: nothing happens there until the host's token is checked against the org's allowed origins.
+- **Data**
+  - Each organization's learnings stay its own.
+  - Personal vault values stay out of Agno's tables and can't change where a tool sends its call.
+  - Tidying memories uses the workspace's own models and needs credits.
+  - Storage and table caps hold under concurrent requests (a Postgres advisory lock).
+  - A Razorpay payment adds credits only once.
+- **Still to do:** pin Python dependencies with hashes (`pip --require-hashes`).
 
 ### Saving before responding
 
