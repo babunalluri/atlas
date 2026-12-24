@@ -246,6 +246,8 @@ async def replace_workflow_assignments(
         user_ids = await repo.replace_assignments(workflow_id, body.user_ids)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return WorkflowAssignmentsOut(workflow_id=workflow_id, user_ids=user_ids)
 
 

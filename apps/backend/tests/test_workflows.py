@@ -5,6 +5,7 @@ from app.agent_runtime.factory import (
     WorkflowFactoryService,
     WorkflowRuntimeRequest,
 )
+from app.db.models import Membership, Role
 from app.db.repositories import AgentRepository, WorkflowRepository
 
 
@@ -185,6 +186,21 @@ async def test_workflow_assignments_are_user_and_tenant_scoped(
     await repo.publish(version.id)
 
     assert await repo.list_available_for_user("customer-one") == []
+    # Only the workspace's own people can be assigned.
+    with pytest.raises(ValueError, match="not a member"):
+        await repo.replace_assignments(config.id, ["stranger"])
+    for user_id in ("customer-one", "customer-two"):
+        session.add(
+            Membership(
+                tenant_id=tenant_a.tenant_id,
+                user_id=user_id,
+                display_name=user_id,
+                email=f"{user_id}@acme.test",
+                role=Role.end_user,
+                is_active=True,
+            )
+        )
+    await session.flush()
     assert await repo.replace_assignments(
         config.id, ["customer-two", "customer-one", "customer-one"]
     ) == ["customer-one", "customer-two"]

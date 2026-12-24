@@ -1540,6 +1540,21 @@ class WorkflowRepository(TenantRepository):
         if await self.get_config(config_id) is None:
             raise LookupError("Workflow configuration not found")
         normalized = sorted({value.strip() for value in user_ids if value.strip()})
+        if normalized:
+            # Only this workspace's people (a pending invite counts: it binds on sign-in).
+            known = set(
+                (
+                    await self.session.scalars(
+                        select(Membership.user_id).where(
+                            Membership.tenant_id == self.context.tenant_id,
+                            Membership.user_id.in_(normalized),
+                        )
+                    )
+                ).all()
+            )
+            missing = [user_id for user_id in normalized if user_id not in known]
+            if missing:
+                raise ValueError(f"User {missing[0]} is not a member of this workspace")
         await self.session.execute(
             delete(WorkflowAssignment).where(
                 WorkflowAssignment.tenant_id == self.context.tenant_id,
