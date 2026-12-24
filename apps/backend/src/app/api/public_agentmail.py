@@ -22,11 +22,13 @@ from sqlalchemy.exc import IntegrityError
 from app import agentmail
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
+from app.core.settings import get_settings
 from app.db import session as db_session
 from app.db.models import AgentMailEvent, AgentMailInbox, Tenant
 from app.db.repositories import TeamRepository, WorkflowRepository
 from app.db.session import apply_tenant_guc
 from app.email.addressing import strip_quoted_reply
+from app.email.authentication import sender_authenticated, trusted_authserv_ids
 from app.email.resend import ResendError, verify_svix_signature
 from app.variables import decrypt
 
@@ -210,6 +212,11 @@ async def answer(
                     sender=sender,
                     message=prompt[:20_000],
                     session_id=_session_id(sender, inbox_id, thread_id),
+                    authenticated=sender_authenticated(
+                        message.get("headers"),
+                        sender,
+                        trusted_authserv_ids(get_settings().email_trusted_authserv_ids),
+                    ),
                 )
                 await client.reply(inbox_id, message_id, reply_text)
             finally:

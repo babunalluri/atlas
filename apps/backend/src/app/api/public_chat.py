@@ -37,8 +37,8 @@ from app.db.repositories import (
     WorkflowRepository,
 )
 from app.db.session import SessionFactory
-from app.tenancy.context import TenantContext, set_tenant_context
 from app.public_access import is_public
+from app.tenancy.context import TenantContext, set_tenant_context
 
 logger = get_logger(__name__)
 
@@ -47,8 +47,15 @@ router = APIRouter(prefix="/public", tags=["public-chat"])
 _GUEST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 
 
+# Guests the server names for its own channels (email and chat apps): "<channel>_<hash>".
+# A browser may not pick one of these, or it would run as that channel's sender.
+SERVER_GUEST_PREFIXES = ("mail_", "slack_", "telegram_", "whatsapp_")
+
+
 def _guest_user_id(raw: str | None, *, fallback_host: str) -> str:
     candidate = (raw or "").strip()
+    if candidate.lower().startswith(SERVER_GUEST_PREFIXES):
+        raise HTTPException(status_code=400, detail="Invalid guest id")
     if candidate and _GUEST_ID_RE.match(candidate):
         return f"guest:{candidate}"
     host = re.sub(r"[^a-zA-Z0-9_.-]", "_", fallback_host)[:48] or "anon"

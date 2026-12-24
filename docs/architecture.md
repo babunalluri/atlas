@@ -64,6 +64,9 @@ disabled; Atlas owns schedules, approvals, sessions, and channel interfaces.
 - Atlas runs the published team/workflow (non-streaming), then replies via the tenant `resend` credential (platform `RESEND_API_KEY` fallback).
 - Share / Embed shows the copyable email address when `EMAIL_INBOUND_DOMAIN` is set.
 - HITL pauses send an auto-reply pointing staff to `/admin/approvals`.
+- The From line is not an identity. A sender becomes a verified customer (`verified_email`) only when
+  the first `Authentication-Results` header from a server in `EMAIL_TRUSTED_AUTHSERV_IDS` reports
+  `dmarc=pass` for the sender's domain; otherwise the run is an anonymous guest. The same holds for AgentMail.
 
 ## Messaging channel bindings
 

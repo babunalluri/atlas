@@ -374,6 +374,17 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("EMAIL_INBOUND_DOMAIN", "BACKEND_EMAIL_INBOUND_DOMAIN"),
         description="Resend receiving domain for team/workflow addresses.",
     )
+    email_trusted_authserv_ids: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "EMAIL_TRUSTED_AUTHSERV_IDS", "BACKEND_EMAIL_TRUSTED_AUTHSERV_IDS"
+        ),
+        description=(
+            "Comma-separated authserv-ids of the receiving mail servers whose "
+            "Authentication-Results headers are trusted. An inbound sender counts as "
+            "verified only on DMARC pass from one of these; empty: never."
+        ),
+    )
     resend_webhook_secret: SecretStr = Field(
         default=SecretStr(""),
         validation_alias=AliasChoices(

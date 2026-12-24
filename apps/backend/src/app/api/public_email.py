@@ -36,6 +36,7 @@ from app.email.addressing import (
     parse_inbound_address,
     strip_quoted_reply,
 )
+from app.email.authentication import sender_authenticated, trusted_authserv_ids
 from app.email.resend import (
     ResendError,
     fetch_received_email,
@@ -206,9 +207,11 @@ async def answer_email(
     sender: str,
     message: str,
     session_id: str,
+    authenticated: bool = False,
 ) -> tuple[str, bool]:
     """Run a published team or flow on an incoming email; the reply text, and whether the
-    run paused for approval. The sender becomes (or is matched to) an email end user."""
+    run paused for approval. A sender whose mail passed authentication becomes (or is
+    matched to) a verified email end user; any other sender runs as an anonymous guest."""
     from app.agent_runtime.agent_os import _start_runtime_trace
     from app.identity.service import IdentityService
     from app.identity.tools import attach_identity_tools
@@ -221,12 +224,14 @@ async def answer_email(
             detail="Published team not found" if kind == "team" else "Published workflow not found",
         )
     guest_user_id = context.user_id
-    end_user = await IdentityService(session, context).ensure_email_identity(sender)
-    await EndUserSessionBindRepository(session, context).upsert(
-        external_session_id=session_id,
-        guest_user_id=guest_user_id,
-        end_user_id=end_user.id,
-    )
+    end_user = None
+    if authenticated:
+        end_user = await IdentityService(session, context).ensure_email_identity(sender)
+        await EndUserSessionBindRepository(session, context).upsert(
+            external_session_id=session_id,
+            guest_user_id=guest_user_id,
+            end_user_id=end_user.id,
+        )
     context = TenantContext(
         tenant_id=context.tenant_id,
         user_id=context.user_id,
@@ -234,8 +239,8 @@ async def answer_email(
         auth_org_id=context.auth_org_id,
         scopes=context.scopes,
         principal_type=context.principal_type,
-        verified_end_user_id=end_user.id,
-        verified_email=end_user.email,
+        verified_end_user_id=end_user.id if end_user else None,
+        verified_email=end_user.email if end_user else None,
     )
     set_tenant_context(context)
 
@@ -266,8 +271,9 @@ async def answer_email(
     version_id = config.published_version_id
 
     attach_identity_tools(runtime, session, context)
-    metadata["verified_end_user_id"] = str(end_user.id)
-    metadata["verified_email"] = end_user.email
+    if end_user is not None:
+        metadata["verified_end_user_id"] = str(end_user.id)
+        metadata["verified_email"] = end_user.email
     await session.commit()
 
     durable_user_id = runtime_user_id(context)
@@ -389,13 +395,15 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
             subject = str(data.get("subject") or "").strip()
             message_id = str(data.get("message_id") or "").strip() or None
             text_body = _extract_text(data)
-            if not text_body.strip():
+            headers: Any = data.get("headers")
+            if not text_body.strip() or not headers:
                 received = await fetch_received_email(api_key, email_id)
+                headers = headers or received.get("headers")
                 if not subject:
                     subject = str(received.get("subject") or "").strip()
                 if not message_id:
                     message_id = str(received.get("message_id") or "").strip() or None
-                text_body = _extract_text(received)
+                text_body = text_body if text_body.strip() else _extract_text(received)
 
             message = strip_quoted_reply(text_body)
             if not message:
@@ -427,6 +435,9 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
                 sender=sender,
                 message=message,
                 session_id=session_id,
+                authenticated=sender_authenticated(
+                    headers, sender, trusted_authserv_ids(settings.email_trusted_authserv_ids)
+                ),
             )
 
             await send_resend_email(

@@ -295,6 +295,8 @@ async def test_signed_mail_reaches_the_team_once_and_is_answered_in_thread(
         assert call["kind"] == "team" and call["config"].id == team.id
         assert call["sender"] == "ada@example.com"
         assert call["message"] == "Subject: Opening hours\n\nWhen are you open?"
+        # The From line alone doesn't make Ada a verified customer.
+        assert call["authenticated"] is False
         reply = agentmail_api.calls[-1]
         assert reply.method == "POST"
         assert reply.url.raw_path == f"/v0/inboxes/{INBOX}/messages/%3Cin-1@mail%3E/reply".encode()
@@ -407,3 +409,35 @@ async def test_agents_read_the_inbox_and_send_only_with_approval(email_db, agent
         session.info["tenant_id"] = ACME
         off = await AgentFactoryService(session, context, allowed_hosts=set())._build_tool(binding)
         assert off == []
+
+
+@pytest.mark.asyncio
+async def test_mail_from_an_authenticated_sender_is_verified(
+    email_db,  # noqa: F811
+    agentmail_api,
+    monkeypatch,
+):
+    del agentmail_api
+    monkeypatch.setenv("EMAIL_TRUSTED_AUTHSERV_IDS", "mx.agentmail.to")
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
+    team = await _published_team(email_db["factory"], email_db["tenant_a"], "support")
+    answered: list[dict[str, Any]] = []
+
+    async def fake_answer(session, context, **kwargs):
+        del session, context
+        answered.append(kwargs)
+        return "ok", False
+
+    monkeypatch.setattr("app.api.public_email.answer_email", fake_answer)
+    passed = "mx.agentmail.to; dmarc=pass header.from=example.com"
+    async with _client() as http:
+        made = await _create(
+            http, webhook_secret=SECRET, target_kind="team", target_id=str(team.id)
+        )
+        inbox_pk = made.json()["id"]
+        await _post(http, inbox_pk, _event("a1", headers={"Authentication-Results": passed}))
+        forged = passed.replace("mx.agentmail.to", "mx.attacker.test")
+        await _post(http, inbox_pk, _event("a2", headers={"Authentication-Results": forged}))
+    assert [call["authenticated"] for call in answered] == [True, False]

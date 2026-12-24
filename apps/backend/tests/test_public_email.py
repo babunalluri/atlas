@@ -34,6 +34,20 @@ def _clear_rate_limiter():
     limiter.clear()
 
 
+RECEIVED: dict[str, Any] = {}
+
+
+@pytest.fixture(autouse=True)
+def _no_resend_fetch(monkeypatch):
+    """Tests never reach Resend: the received email comes from ``RECEIVED``."""
+    RECEIVED.clear()
+
+    async def fake_fetch(_api_key: str, _email_id: str) -> dict[str, Any]:
+        return dict(RECEIVED)
+
+    monkeypatch.setattr("app.api.public_email.fetch_received_email", fake_fetch)
+
+
 def test_parse_inbound_address_team_and_workflow():
     parsed = parse_inbound_address(
         "team-babus-org.testteam@inbound.example.com",
@@ -379,3 +393,177 @@ async def test_webhook_cross_tenant_address_does_not_use_other_tenant(
         )
     # Globex exists but has no published support team.
     assert response.status_code == 404
+
+
+# --- The From line alone is not an identity ------------------------------------------
+
+from app.email.authentication import sender_authenticated, trusted_authserv_ids  # noqa: E402
+
+TRUSTED = trusted_authserv_ids("mx.inbound.example.com, other.example")
+PASSED = "mx.inbound.example.com; spf=pass smtp.mailfrom=bank.com; dmarc=pass header.from=bank.com"
+
+
+@pytest.mark.parametrize(
+    ("headers", "sender", "expected"),
+    [
+        ({"Authentication-Results": PASSED}, "ceo@bank.com", True),
+        ([{"name": "authentication-results", "value": PASSED}], "ceo@bank.com", True),
+        ({"authentication-results": [PASSED]}, "CEO@Bank.com", True),
+        # No header, nothing trusted, or the sender's own header: not authenticated.
+        ({}, "ceo@bank.com", False),
+        (None, "ceo@bank.com", False),
+        (
+            {"Authentication-Results": PASSED.replace("mx.inbound.example.com", "evil.test")},
+            "ceo@bank.com",
+            False,
+        ),
+        # DMARC must pass, for the sender's own domain.
+        ({"Authentication-Results": PASSED.replace("c=pass", "c=fail")}, "ceo@bank.com", False),
+        ({"Authentication-Results": PASSED.replace("c=pass", "c=none")}, "ceo@bank.com", False),
+        ({"Authentication-Results": "mx.inbound.example.com; dkim=pass"}, "ceo@bank.com", False),
+        ({"Authentication-Results": PASSED}, "ceo@other.com", False),
+        ({"Authentication-Results": PASSED}, "ceo@sub.bank.com", False),
+        # The first trusted header decides; a pass written lower down by the sender doesn't.
+        (
+            {
+                "Authentication-Results": [
+                    PASSED.replace("dmarc=pass", "dmarc=fail"),
+                    PASSED,
+                ]
+            },
+            "ceo@bank.com",
+            False,
+        ),
+    ],
+)
+def test_sender_authenticated(headers, sender, expected):
+    assert sender_authenticated(headers, sender, TRUSTED) is expected
+
+
+def test_sender_never_authenticated_without_trusted_servers():
+    headers = {"Authentication-Results": PASSED}
+    assert sender_authenticated(headers, "ceo@bank.com", frozenset()) is False
+
+
+async def _deliver(email_db, monkeypatch, *, data_extra: dict[str, Any], received: dict[str, Any]):
+    """Deliver one email to the published support team; return the run's context."""
+    factory = email_db["factory"]
+    await _published_team(factory, email_db["tenant_a"], "support")
+    RECEIVED.update(received)
+    secret = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode()
+    body = json.dumps(
+        {
+            "type": "email.received",
+            "data": {
+                "email_id": f"email_{uuid.uuid4().hex}",
+                "from": "ceo@bank.com",
+                "to": ["team-acme.support@inbound.example.com"],
+                "subject": "Wire",
+                "text": "What is my balance?",
+                **data_extra,
+            },
+        }
+    ).encode()
+    fake_runtime = MagicMock()
+    fake_runtime._saas_metadata = {"team_id": str(uuid.uuid4())}
+
+    class _TeamFactory:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        async def create(self, *_args: Any, **_kwargs: Any) -> Any:
+            return fake_runtime
+
+    seen: dict[str, Any] = {}
+
+    async def fake_collect(*_args: Any, **kwargs: Any) -> tuple[str, bool]:
+        seen["context"] = kwargs["context"]
+        return "ok", False
+
+    async def fake_send(_api_key: str, **_kwargs: Any) -> dict[str, Any]:
+        return {"id": "re_1"}
+
+    async def fake_trace(**_kwargs: Any) -> uuid.UUID:
+        return uuid.uuid4()
+
+    monkeypatch.setattr("app.api.public_email.TeamFactoryService", _TeamFactory)
+    monkeypatch.setattr("app.api.public_email.AgentFactoryService", MagicMock)
+    monkeypatch.setattr("app.api.public_email._collect_run_text", fake_collect)
+    monkeypatch.setattr("app.api.public_email.send_resend_email", fake_send)
+    monkeypatch.setattr("app.agent_runtime.agent_os._start_runtime_trace", fake_trace)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/public/webhooks/resend",
+            content=body,
+            headers={"content-type": "application/json", **_svix_headers(body, secret)},
+        )
+    assert response.status_code == 200, response.text
+    return seen["context"]
+
+
+async def _end_users(factory) -> list[Any]:
+    from sqlalchemy import select
+
+    from app.db.models import EndUser, EndUserSessionBind
+
+    async with factory() as session:
+        users = list((await session.scalars(select(EndUser))).all())
+        binds = list((await session.scalars(select(EndUserSessionBind))).all())
+    return [users, binds]
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_sender_is_not_an_identity(email_db, monkeypatch):
+    monkeypatch.setenv("EMAIL_TRUSTED_AUTHSERV_IDS", "mx.inbound.example.com")
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
+    forged = {"headers": {"Authentication-Results": PASSED.replace("mx.inbound", "evil")}}
+    context = await _deliver(email_db, monkeypatch, data_extra=forged, received={})
+    assert context.verified_end_user_id is None
+    assert context.verified_email is None
+    users, binds = await _end_users(email_db["factory"])
+    assert users == [] and binds == []
+
+
+@pytest.mark.asyncio
+async def test_sender_unverified_when_no_server_is_trusted(email_db, monkeypatch):
+    context = await _deliver(
+        email_db,
+        monkeypatch,
+        data_extra={},
+        received={"headers": {"Authentication-Results": PASSED}},
+    )
+    assert context.verified_email is None
+
+
+@pytest.mark.asyncio
+async def test_authenticated_sender_is_verified(email_db, monkeypatch):
+    monkeypatch.setenv("EMAIL_TRUSTED_AUTHSERV_IDS", "mx.inbound.example.com")
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
+    # Resend's webhook carries no headers: they come from the received email.
+    context = await _deliver(
+        email_db,
+        monkeypatch,
+        data_extra={},
+        received={"headers": {"Authentication-Results": PASSED}},
+    )
+    assert context.verified_email == "ceo@bank.com"
+    users, binds = await _end_users(email_db["factory"])
+    assert [u.email for u in users] == ["ceo@bank.com"]
+    assert users[0].email_verified_at is not None
+    assert len(binds) == 1 and binds[0].end_user_id == users[0].id
+
+
+@pytest.mark.parametrize("guest", ["mail_" + "a" * 32, "slack_" + "b" * 32, "WhatsApp_123456789"])
+def test_browser_cannot_take_a_channel_guest_id(guest):
+    from fastapi import HTTPException
+
+    from app.api.public_chat import _guest_user_id
+
+    with pytest.raises(HTTPException) as caught:
+        _guest_user_id(guest, fallback_host="1.2.3.4")
+    assert caught.value.status_code == 400
+    assert _guest_user_id("a" * 32, fallback_host="1.2.3.4") == "guest:" + "a" * 32
