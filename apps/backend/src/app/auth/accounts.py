@@ -223,10 +223,14 @@ async def start_session(
     user_agent: str | None,
     ip: str | None,
     settings: Settings | None = None,
+    lifetime: timedelta | None = None,
 ) -> IssuedSession:
+    """A new signed-in session. ``lifetime`` caps it below the usual maximum (embedding)."""
     settings = settings or get_settings()
     started = now()
     expires = started + timedelta(days=settings.auth_session_max_days)
+    if lifetime is not None:
+        expires = min(expires, started + lifetime)
     session = AuthSession(
         id=uuid.uuid4(),
         user_id=user.id,

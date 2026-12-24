@@ -97,6 +97,15 @@ class Tenant(Base, TimestampMixin):
     branding: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # User Signup: people from these email domains may join through Google or Microsoft
+    # sign-in, with this role. Off by default; only platform admins change it.
+    signup_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    signup_domains: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    signup_role: Mapped[Role] = mapped_column(
+        Enum(Role), default=Role.end_user, nullable=False
+    )
+    # Features a platform admin turned off for this organization (see app.organizations.features).
+    features: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
 class TenantMcpSettings(Base, TenantScoped, TimestampMixin):
@@ -1045,6 +1054,88 @@ class PlatformVariable(Base, TimestampMixin):
         ),
         UniqueConstraint("name", name="uq_platform_variables_name"),
     )
+
+
+class OrgOidcSettings(Base, TenantScoped, TimestampMixin):
+    """An organization's own OpenID Connect sign-in (one per organization)."""
+
+    __tablename__ = "org_oidc_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    issuer: Mapped[str] = mapped_column(String(500), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Write-only. None means a public client (PKCE only).
+    encrypted_client_secret: Mapped[str | None] = mapped_column(Text)
+    key_version: Mapped[str | None] = mapped_column(String(32))
+    scopes: Mapped[str] = mapped_column(String(500), default="openid email profile", nullable=False)
+    # Optional overrides of what discovery says: authorization, token, jwks, userinfo, end_session.
+    endpoints: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    subject_claim: Mapped[str] = mapped_column(String(16), default="email", nullable=False)
+    extra_params: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    keep_tokens: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_claim: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    first_name_claim: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    last_name_claim: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    allow_signup: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    signup_domains: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    signup_role: Mapped[Role] = mapped_column(Enum(Role), default=Role.end_user, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_org_oidc_settings_tenant"),)
+
+
+class OrgSamlSettings(Base, TenantScoped, TimestampMixin):
+    """An organization's SAML identity provider (one per organization)."""
+
+    __tablename__ = "org_saml_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    idp_entity_id: Mapped[str] = mapped_column(String(500), nullable=False)
+    idp_sso_url: Mapped[str] = mapped_column(String(1000), nullable=False)
+    idp_slo_url: Mapped[str] = mapped_column(String(1000), default="", nullable=False)
+    idp_cert_pem: Mapped[str] = mapped_column(Text, nullable=False)
+    name_id_format: Mapped[str] = mapped_column(String(32), default="emailAddress", nullable=False)
+    want_assertions_signed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    want_response_signed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Accept responses the IdP sends unasked (IdP-initiated). Off: they allow login CSRF.
+    allow_idp_initiated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_attribute: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    first_name_attribute: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    last_name_attribute: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    allow_signup: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    signup_domains: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    signup_role: Mapped[Role] = mapped_column(Enum(Role), default=Role.end_user, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_org_saml_settings_tenant"),)
+
+
+class SamlSeenAssertion(Base):
+    """SAML assertions already used, kept until they expire, so none is accepted twice."""
+
+    __tablename__ = "saml_seen_assertions"
+    assertion_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OrgEmbedSettings(Base, TenantScoped, TimestampMixin):
+    """Embedding the workspace in another app: which pages may frame it, and sign-in."""
+
+    __tablename__ = "org_embed_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    allowed_origins: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    token_signin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verify_url: Mapped[str] = mapped_column(String(1000), default="", nullable=False)
+    verify_method: Mapped[str] = mapped_column(String(8), default="GET", nullable=False)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    lowercase_user_id: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    user_id_field: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    user_id_template: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    # Extra request headers for the verify call, as encrypted JSON (write-only).
+    encrypted_headers: Mapped[str | None] = mapped_column(Text)
+    key_version: Mapped[str | None] = mapped_column(String(32))
+    id_token_signin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_org_embed_settings_tenant"),)
 
 
 class UserNotification(Base, TenantScoped, TimestampMixin):
@@ -2360,14 +2451,14 @@ class AuthUser(Base, TimestampMixin):
 
 
 class AuthExternalIdentity(Base):
-    """A Google or Microsoft account linked to an Atlas user."""
+    """A Google, Microsoft or organization SSO (OIDC, SAML) account linked to an Atlas user."""
 
     __tablename__ = "auth_external_identities"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
     subject: Mapped[str] = mapped_column(String(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(

@@ -877,13 +877,19 @@ class TenantPythonProvider(BaseProvider):
             image=settings.sandbox_python_image,
             tenant_key=str(context.tenant_id or "default"),
         )
+        from app.organizations.features import tenant_feature_on
         from app.storages.tools import TOOL_ACCESS_KEY, tool_access
 
-        # self.storage: the tool's own storage access, decided here and never by the guest.
-        storage = tool_access(
-            parsed.settings,
-            tenant_id=context.tenant_id,
-            actor=f"tool:{context.tool_id or context.prefix}/{context.user_id or ''}",
+        # self.storage: the tool's own storage access, decided here and never by the guest
+        # (none at all when the organization has Storages switched off).
+        storage = (
+            tool_access(
+                parsed.settings,
+                tenant_id=context.tenant_id,
+                actor=f"tool:{context.tool_id or context.prefix}/{context.user_id or ''}",
+            )
+            if await tenant_feature_on(context.tenant_id, "storages")
+            else None
         )
         from app.variables import values_named_in
 

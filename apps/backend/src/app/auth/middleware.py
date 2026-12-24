@@ -177,6 +177,16 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                     status_code=403,
                     content={"detail": "Tenant administrator role required"},
                 )
+            # A feature a platform admin turned off for this organization.
+            from app.organizations.features import OFF_MESSAGE, refused_feature, tenant_features
+
+            switched_off = refused_feature(await tenant_features(context.tenant_id), path)
+            if switched_off is not None:
+                clear_tenant_context(request)
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": OFF_MESSAGE.format(label=switched_off.label)},
+                )
             # Do not clear ContextVar before streaming bodies finish; request tasks are isolated.
             return await call_next(request)
         except HTTPException as exc:

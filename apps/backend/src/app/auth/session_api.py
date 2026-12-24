@@ -47,7 +47,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.auth import accounts, sso
+from app.auth import accounts, signup, sso
 from app.auth.tokens import public_jwks
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -363,6 +363,11 @@ async def oidc_callback(
                 await accounts.link_identity(
                     db, user, account.provider, account.subject, account.email
                 )
+        if user is None:
+            # User Signup: someone new from a domain an organization lets join.
+            user = await signup.sign_up(db, account)
+            if user is not None:
+                logger.info("auth_signup", user_id=str(user.id), method=config.name)
         if user is None or not user.is_active:
             await db.commit()
             logger.info("auth_sso_no_account", provider=config.name)

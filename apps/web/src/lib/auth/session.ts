@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import type { AtlasClientSession, AuthSessionStatus } from "@/lib/auth/auth-session";
 import { apiUrl, devAuth, devIdentity } from "@/lib/env";
 
-type ApiSession = {
+export type ApiSession = {
   access_token: string;
   expires_at: number;
   user: {
@@ -95,8 +95,80 @@ async function post(path: string, body?: unknown): Promise<Response> {
   });
 }
 
+/**
+ * Embedded in a host app: the page never uses this browser's own refresh cookie. It signs
+ * in with a token the host hands over and, when the access token runs out, asks the host
+ * for a fresh one (`renew`).
+ */
+let embedRenew: (() => Promise<ApiSession | null>) | null = null;
+
+export function isEmbeddedSession(): boolean {
+  return embedRenew !== null;
+}
+
+export function startEmbeddedSession(
+  payload: ApiSession,
+  renew: () => Promise<ApiSession | null>,
+): AtlasClientSession {
+  embedRenew = renew;
+  inflight = null;
+  return adopt(payload);
+}
+
+/** Sign in for the embedded workspace with a token from the host. */
+export async function embedSignIn(
+  org: string,
+  token: string,
+  kind: "token" | "id_token" = "token",
+): Promise<ApiSession> {
+  const response = await fetch(`${apiUrl()}/auth/embed/${encodeURIComponent(org)}/sign-in`, {
+    method: "POST",
+    headers: { ...AUTH_HEADERS, "Content-Type": "application/json" },
+    body: JSON.stringify({ token, kind }),
+  });
+  if (response.status === 403) throw new SignInError("invalid_credentials");
+  if (response.status === 429) throw new SignInError("rate_limited");
+  if (!response.ok) throw new SignInError("unavailable");
+  return (await response.json()) as ApiSession;
+}
+
+export type EmbedConfig = {
+  org: string;
+  name: string;
+  allowed_origins: string[];
+  token_signin: boolean;
+  id_token_signin: boolean;
+};
+
+export async function fetchEmbedConfig(org: string): Promise<EmbedConfig | null> {
+  try {
+    const response = await fetch(`${apiUrl()}/auth/embed/${encodeURIComponent(org)}/config`);
+    return response.ok ? ((await response.json()) as EmbedConfig) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renewEmbedded(): Promise<AtlasClientSession | null> {
+  const renew = embedRenew;
+  if (!renew) return null;
+  try {
+    const payload = await renew();
+    return payload ? adopt(payload) : signedOut();
+  } catch {
+    return signedOut();
+  }
+}
+
 /** Trade the refresh cookie for a new access token. */
 export async function refreshSession(): Promise<AtlasClientSession | null> {
+  if (embedRenew) {
+    if (inflight) return inflight;
+    inflight = renewEmbedded().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }
   if (devAuth()) {
     const data = devSession();
     setState({ status: "authenticated", data, expiresAtMs: Date.now() + 3_600_000 });
@@ -106,6 +178,8 @@ export async function refreshSession(): Promise<AtlasClientSession | null> {
   inflight = (async () => {
     try {
       const response = await post("refresh");
+      // Embedded meanwhile: the browser's own session must not replace the host's sign-in.
+      if (embedRenew) return state.data;
       if (response.status === 401) return signedOut();
       if (!response.ok) {
         // API unreachable: keep what we have so a blip does not sign people out.
@@ -263,6 +337,12 @@ export async function signOutOtherDevices(): Promise<void> {
 }
 
 export async function signOut(): Promise<void> {
+  if (embedRenew) {
+    // Embedded: this browser's own Atlas session (if any) is none of our business.
+    embedRenew = null;
+    signedOut();
+    return;
+  }
   try {
     await post("logout");
   } catch {
@@ -307,6 +387,7 @@ export function expireAccessToken(): void {
 
 /** Tests only. */
 export function resetSessionForTests(): void {
+  embedRenew = null;
   if (renewTimer) clearTimeout(renewTimer);
   renewTimer = null;
   inflight = null;

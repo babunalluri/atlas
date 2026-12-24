@@ -14,6 +14,8 @@ import {
   signInWithPassword,
   signInWithProvider,
 } from "@/lib/auth/session";
+import { ssoOptions } from "@/lib/api/organizations";
+import { apiUrl } from "@/lib/env";
 import { navigate } from "@/lib/router";
 import {
   localePrefixedPath,
@@ -46,7 +48,7 @@ export async function destinationAfterSignIn(
 }
 
 /** `?error=` values the API uses when Google or Microsoft sign-in fails. */
-export type SignInFailure = "oauth" | "no_account";
+export type SignInFailure = "oauth" | "no_account" | "sso";
 
 export function SignInDialog({
   callbackUrl,
@@ -67,12 +69,14 @@ export function SignInDialog({
   const [error, setError] = useState<string | null>(() =>
     initialError === "no_account"
       ? t("ssoNoAccount")
-      : initialError === "oauth"
+      : initialError === "oauth" || initialError === "sso"
         ? t("ssoFailed")
         : null,
   );
   const [providers, setProviders] = useState<string[]>([]);
-  const [mode, setMode] = useState<"signIn" | "forgot" | "sent">("signIn");
+  const [mode, setMode] = useState<"signIn" | "forgot" | "sent" | "sso">("signIn");
+  const [org, setOrg] = useState("");
+  const [orgSso, setOrgSso] = useState<{ oidc: boolean; saml: boolean } | null>(null);
   const [resetEmail, setResetEmail] = useState("");
 
   useEffect(() => {
@@ -135,11 +139,96 @@ export function SignInDialog({
     setMode("signIn");
   }
 
+  function ssoTarget(): string {
+    return callbackUrl ? localePrefixedPath(locale, callbackUrl) : `/${locale}`;
+  }
+
+  async function findSso() {
+    if (busy || !org.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const found = await ssoOptions(org);
+      if (!found.oidc && !found.saml) setError(t("ssoNotOffered"));
+      else if (found.oidc && !found.saml) startOrgSso("oidc");
+      else if (found.saml && !found.oidc) startOrgSso("saml");
+      else setOrgSso(found);
+    } catch {
+      setError(t("signInUnavailable"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOrgSso(kind: "oidc" | "saml") {
+    const slug = encodeURIComponent(org.trim().toLowerCase());
+    const query = new URLSearchParams({ return_to: ssoTarget() }).toString();
+    const path = kind === "oidc" ? `/auth/org/${slug}/oidc/start` : `/auth/saml/${slug}/login`;
+    window.location.assign(`${apiUrl()}${path}?${query}`);
+  }
+
   function continueWith(provider: string) {
     const target = callbackUrl
       ? localePrefixedPath(locale, callbackUrl)
       : `/${locale}`;
     signInWithProvider(provider, target);
+  }
+
+  if (mode === "sso") {
+    return (
+      <AdminFormDialog
+        title={t("singleSignOn")}
+        titleId="atlas-sign-in-title"
+        onClose={onClose}
+        showCloseButton
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void findSso();
+          }}
+        >
+          <div>
+            <Label htmlFor="atlas-sso-org">{t("ssoOrgLabel")}</Label>
+            <Input
+              id="atlas-sso-org"
+              autoFocus
+              value={org}
+              placeholder="acme"
+              onChange={(event) => {
+                setOrg(event.target.value);
+                setOrgSso(null);
+              }}
+            />
+            <p className="mt-1 text-xs text-slate-muted">{t("ssoOrgHint")}</p>
+          </div>
+          {orgSso ? (
+            <div className="space-y-2">
+              <Button type="button" variant="secondary" className="w-full" onClick={() => startOrgSso("oidc")}>
+                {t("ssoWithOidc")}
+              </Button>
+              <Button type="button" variant="secondary" className="w-full" onClick={() => startOrgSso("saml")}>
+                {t("ssoWithSaml")}
+              </Button>
+            </div>
+          ) : null}
+          {error ? <p className="text-sm text-rose">{error}</p> : null}
+          {orgSso ? null : (
+            <Button type="submit" variant="accent" className="w-full" disabled={busy || !org.trim()}>
+              {t("ssoContinue")}
+            </Button>
+          )}
+          <button
+            type="button"
+            className="w-full text-center text-sm text-teal hover:text-teal-bright"
+            onClick={backToSignIn}
+          >
+            {t("backToSignIn")}
+          </button>
+        </form>
+      </AdminFormDialog>
+    );
   }
 
   if (mode !== "signIn") {
@@ -272,7 +361,17 @@ export function SignInDialog({
             </button>
           </div>
         </div>
-        <div className="flex justify-end">
+        <div className="flex justify-between">
+          <button
+            type="button"
+            className="text-sm text-teal hover:text-teal-bright"
+            onClick={() => {
+              setError(null);
+              setMode("sso");
+            }}
+          >
+            {t("singleSignOn")}
+          </button>
           <button
             type="button"
             className="text-sm text-teal hover:text-teal-bright"

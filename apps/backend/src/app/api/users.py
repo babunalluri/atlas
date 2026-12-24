@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated, Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
@@ -22,6 +22,7 @@ from app.auth.identity_admin import (
     is_pending_user_id,
 )
 from app.core.after_commit import run_after_commit
+from app.core.logging import get_logger
 from app.core.settings import get_settings
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_tenants
 from app.db.models import AuditEvent, Membership, Role
@@ -32,6 +33,7 @@ from app.tenancy.context import TenantContext
 from app.users import service as people
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
+logger = get_logger(__name__)
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
@@ -248,6 +250,172 @@ class UsersSummaryOut(BaseModel):
     recent: int
     departments: int
     service_accounts: int
+
+
+BULK_MAX_ROWS = 200
+BULK_ROLES: dict[str, Role] = {
+    "admin": Role.tenant_admin,
+    "tenant_admin": Role.tenant_admin,
+    "builder": Role.builder,
+    "user": Role.end_user,
+    "end_user": Role.end_user,
+    "support_l1": Role.support_l1,
+    "support_l2": Role.support_l2,
+}
+
+
+class BulkUserRow(BaseModel):
+    """One CSV row: email, name, department and designation, a role, wings."""
+
+    email: str = Field(max_length=320)
+    display_name: str = Field(default="", max_length=255)
+    department: str = Field(default="", max_length=120)
+    designation: str = Field(default="", max_length=120)
+    role: str = Field(default="end_user", max_length=40)
+    wings: list[str] = Field(default_factory=list, max_length=50)
+    send_email: bool = True
+
+
+class BulkUsersIn(BaseModel):
+    rows: list[BulkUserRow] = Field(min_length=1, max_length=BULK_MAX_ROWS)
+
+
+class BulkUserResult(BaseModel):
+    row: int
+    email: str
+    ok: bool
+    detail: str
+    sign_in_url: str | None = None
+
+
+class BulkUsersOut(BaseModel):
+    created: int
+    failed: int
+    results: list[BulkUserResult]
+
+
+async def _bulk_one(
+    session: AsyncSession,
+    context: TenantContext,
+    client: IdentityAdminClient,
+    row: BulkUserRow,
+    wing_refs: dict[str, uuid.UUID],
+) -> tuple[str, str | None]:
+    """Create one person; raises ValueError with a short reason when the row is wrong."""
+    email = row.email.strip().lower()
+    if "@" not in email or email.startswith("@") or email.endswith("@"):
+        raise ValueError("Not a valid email")
+    role = BULK_ROLES.get(row.role.strip().lower() or "end_user")
+    if role is None:
+        raise ValueError("Unknown role (use admin, builder, user, support_l1 or support_l2)")
+    wing_ids: list[uuid.UUID] = []
+    for ref in row.wings:
+        key = ref.strip().lower()
+        if not key:
+            continue
+        if key not in wing_refs:
+            raise ValueError(f"No wing named {ref.strip()}")
+        wing_ids.append(wing_refs[key])
+    if await email_taken_across_tenants(session, email):
+        raise ValueError(EMAIL_ALREADY_IN_USE)
+    name = row.display_name.strip() or email.split("@", 1)[0]
+    try:
+        provisioned = await client.create_org_user(
+            email=email,
+            display_name=name,
+            role=role,
+            organization_id=context.auth_org_id,
+            password=None,
+            email_verified=False,
+        )
+    except IdentityProvisionError as exc:
+        raise ValueError(humanize_identity_error(str(exc))) from exc
+    try:
+        async with session.begin_nested():
+            department_id = None
+            if row.department.strip():
+                wings = WingRepository(session, context)
+                department_id = (await wings.ensure_department(row.department)).id
+            membership = await MembershipRepository(session, context).create(
+                user_id=provisioned.user_id,
+                display_name=name,
+                email=email,
+                phone=None,
+                role=role,
+                is_active=True,
+                timezone="UTC",
+                department_id=department_id,
+                designation=row.designation.strip(),
+            )
+            if wing_ids:
+                await WingRepository(session, context).set_user_wings(
+                    membership.user_id, wing_ids
+                )
+    except Exception:
+        await client.delete_user(provisioned.user_id)
+        raise
+    if not row.send_email:
+        return "Created; no email sent", None
+    try:
+        link = await client.create_sign_in_link(
+            provisioned.user_id, created_by=context.user_id, purpose="invite"
+        )
+    except IdentityProvisionError:
+        return "Created; the invitation could not be made, send it from their page", None
+    return ("Invitation emailed" if link.emailed else "Share the invite link"), link.url
+
+
+@router.post("/bulk", response_model=BulkUsersOut)
+async def bulk_create_users(
+    body: BulkUsersIn,
+    context: AdminContext,
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
+) -> BulkUsersOut:
+    """Add up to 200 people at once. Each row stands alone: a bad row is reported and
+    the others still go in. Nobody gets a password; they set one from the invitation."""
+    client = IdentityAdminClient(get_settings())
+    if not client.configured():
+        raise HTTPException(status_code=503, detail=ACCOUNTS_OFF)
+    wing_refs: dict[str, uuid.UUID] = {}
+    for wing in await WingRepository(session, context).list_wings():
+        wing_refs[str(wing.id)] = wing.id
+        wing_refs[wing.slug.lower()] = wing.id
+        wing_refs.setdefault(wing.name.strip().lower(), wing.id)
+    results: list[BulkUserResult] = []
+    seen: set[str] = set()
+    for index, row in enumerate(body.rows, start=1):
+        email = row.email.strip().lower()
+        if email in seen:
+            results.append(BulkUserResult(row=index, email=email, ok=False, detail="Repeated"))
+            continue
+        seen.add(email)
+        try:
+            detail, url = await _bulk_one(session, context, client, row, wing_refs)
+        except (ValueError, LookupError) as exc:
+            results.append(BulkUserResult(row=index, email=email, ok=False, detail=str(exc)))
+            continue
+        except Exception:
+            logger.exception("bulk_user_failed", row=index)
+            results.append(
+                BulkUserResult(row=index, email=email, ok=False, detail="Could not add this person")
+            )
+            continue
+        results.append(
+            BulkUserResult(row=index, email=email, ok=True, detail=detail, sign_in_url=url)
+        )
+    created = sum(1 for item in results if item.ok)
+    session.add(
+        AuditEvent(
+            id=uuid.uuid4(),
+            tenant_id=context.tenant_id,
+            actor_id=context.user_id,
+            action="user.bulk_create",
+            resource_type="membership",
+            resource_id="bulk",
+            details={"rows": len(body.rows), "created": created},
+        )
+    )
+    return BulkUsersOut(created=created, failed=len(results) - created, results=results)
 
 
 @router.get("/summary", response_model=UsersSummaryOut)

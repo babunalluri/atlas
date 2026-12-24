@@ -82,7 +82,7 @@ function SignInQueryOpener({
     consumed.current = key;
     const error = searchParams.get("error");
     openSignIn({
-      error: error === "oauth" || error === "no_account" ? error : null,
+      error: error === "oauth" || error === "no_account" || error === "sso" ? error : null,
       callbackUrl:
         searchParams.get("callbackUrl") ??
         searchParams.get("redirect_url") ??

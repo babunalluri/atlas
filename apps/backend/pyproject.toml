@@ -70,6 +70,8 @@ dependencies = [
   "requests>=2.32",
   "resend>=2.0",
   "slack-sdk>=3.27",
+  # SAML SSO: XML signature checks (only the signed XML is ever read).
+  "signxml>=4.5,<5",
   "sqlalchemy[asyncio]>=2.0",
   "structlog>=24",
   "tavily-python>=0.5",

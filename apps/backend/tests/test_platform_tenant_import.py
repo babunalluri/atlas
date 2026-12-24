@@ -252,3 +252,77 @@ async def test_catalog_lists_source_teams_and_workflows(
     assert team.id in ids
     assert workflow.id in ids
     assert all(item.kind in {"team", "workflow"} for item in items)
+
+
+@pytest.mark.asyncio
+async def test_wing_import_brings_members_and_dashboards(session, tenant_a, tenant_b):
+    from app.db.models import WingStatus
+    from app.db.wings import WingDashboardRepository, WingRepository, WingTarget
+
+    agent, team, workflow, tool, _ = await _source_graph(session, tenant_a)
+    session.info["tenant_id"] = tenant_a.tenant_id
+    wings = WingRepository(session, tenant_a)
+    department = await wings.ensure_department("Support")
+    wing = await wings.create(
+        slug="support-desk",
+        name="Support Desk",
+        designation="Tier 1",
+        department_id=department.id,
+        status=WingStatus.active,
+        kpis=[{"name": "CSAT", "description": "Happy customers"}],
+    )
+    await wings.set_members(
+        wing.id,
+        [
+            WingTarget("team", team.id),
+            WingTarget("workflow", workflow.id),
+            WingTarget("tool", tool.id),
+        ],
+    )
+    await WingDashboardRepository(session, tenant_a).create(
+        wing.id,
+        name="Board",
+        html="<div>hi</div>",
+        allowed_targets=[
+            {"type": "team", "id": str(team.id)},
+            {"type": "agent", "id": str(agent.id)},
+        ],
+    )
+    catalog_kinds = {
+        item.kind
+        for item in await __import__(
+            "app.platform.tenant_import", fromlist=["list_tenant_catalog"]
+        ).list_tenant_catalog(session, tenant_a)
+    }
+    assert "wing" in catalog_kinds
+
+    bundle = await collect_import_bundle(
+        session, tenant_a, team_ids=[], workflow_ids=[], wing_ids=[wing.id]
+    )
+    assert wing.id in bundle.wings and team.id in bundle.teams and agent.id in bundle.agents
+
+    session.info["tenant_id"] = tenant_b.tenant_id
+    dest = TenantContext(
+        tenant_b.tenant_id, "platform-owner", Role.platform_admin, tenant_b.auth_org_id
+    )
+    result = await materialize_import_bundle(session, dest, bundle)
+    assert result.as_dict()["counts"]["wings"] == 1
+    copied_id = uuid.UUID(result.wings[str(wing.id)])
+    dest_wings = WingRepository(session, dest)
+    copied = await dest_wings.get(copied_id)
+    assert copied is not None and copied.status == WingStatus.draft
+    assert copied.slug == "support-desk" and copied.designation == "Tier 1"
+    assert copied.department_id is not None and copied.department_id != department.id
+    members = await dest_wings.list_members(copied_id)
+    assert {(m.target_type, str(m.config_id)) for m in members} == {
+        ("team", result.teams[str(team.id)]),
+        ("workflow", result.workflows[str(workflow.id)]),
+        ("tool", result.tools[str(tool.id)]),
+    }
+    assert await dest_wings.assigned_user_ids(copied_id) == []
+    boards = await WingDashboardRepository(session, dest).list(copied_id)
+    assert len(boards) == 1
+    assert boards[0].allowed_targets == [
+        {"type": "team", "id": result.teams[str(team.id)]},
+        {"type": "agent", "id": result.agents[str(agent.id)]},
+    ]

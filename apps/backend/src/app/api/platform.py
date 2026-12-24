@@ -186,17 +186,19 @@ class TenantImportIn(BaseModel):
     destination_tenant_id: uuid.UUID
     team_ids: list[uuid.UUID] = Field(default_factory=list)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def require_selection(self) -> "TenantImportIn":
-        if not self.team_ids and not self.workflow_ids:
-            raise ValueError("Select at least one team or workflow to import")
+        if not self.team_ids and not self.workflow_ids and not self.wing_ids:
+            raise ValueError("Select at least one wing, team or workflow to import")
         if self.source_tenant_id == self.destination_tenant_id:
             raise ValueError("Source and destination tenants must differ")
         return self
 
 
 class TenantImportOut(BaseModel):
+    wings: dict[str, str] = Field(default_factory=dict)
     agents: dict[str, str]
     teams: dict[str, str]
     workflows: dict[str, str]
@@ -506,6 +508,7 @@ async def import_tenant_resources(
                 source_context,
                 team_ids=payload.team_ids,
                 workflow_ids=payload.workflow_ids,
+                wing_ids=payload.wing_ids,
             )
         async for dest_session in _tenant_rls_session(destination.id):
             result = await materialize_import_bundle(
@@ -521,6 +524,7 @@ async def import_tenant_resources(
         "destination_tenant_id": str(destination.id),
         "team_ids": [str(item) for item in payload.team_ids],
         "workflow_ids": [str(item) for item in payload.workflow_ids],
+        "wing_ids": [str(item) for item in payload.wing_ids],
         "counts": result.as_dict()["counts"],
         "warnings": result.warnings,
     }

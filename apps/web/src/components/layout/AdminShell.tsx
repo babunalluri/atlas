@@ -370,7 +370,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
       {
         label: t("groups.platform"),
         items: [
-          item("/admin/platform/tenants", "superAdmin", icons.platform),
+          item("/admin/organizations", "organizations", icons.platform),
           item(
             "/admin/platform/sandbox-packages",
             "sandboxPackages",
@@ -655,7 +655,7 @@ export function AdminShell({
   function leaveTenantWorkspace() {
     clearPlatformTenantSelection();
     setSelectedTenantName(null);
-    router.replace("/admin/platform/tenants");
+    router.replace("/admin/organizations");
   }
 
   return (

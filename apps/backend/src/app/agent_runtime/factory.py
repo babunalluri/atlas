@@ -259,6 +259,11 @@ class AgentFactoryService:
             self._user_vault = await aload_user_vault_map(self.session, self.context)
         return self._user_vault
 
+    async def _feature_on(self, key: str) -> bool:
+        from app.organizations.features import feature_on
+
+        return await feature_on(self.context.tenant_id, key)
+
     async def _org_values_map(self) -> dict[str, str]:
         if self._org_values is None:
             from app.variables import load_tool_values
@@ -313,7 +318,7 @@ class AgentFactoryService:
             await memory_retriever(
                 self.session,
                 self.context,
-                retrieval=agent_settings.memory_retrieval,
+                retrieval=agent_settings.memory_retrieval and await self._feature_on("memory"),
                 group_id=agent_settings.memory_group_id,
             ),
         )
@@ -323,7 +328,7 @@ class AgentFactoryService:
             self.session,
             access_for(
                 self.context,
-                enabled=agent_settings.storage,
+                enabled=agent_settings.storage and await self._feature_on("storages"),
                 scope=agent_settings.storage_scope,
                 storage_ids=agent_settings.storage_ids,
                 write=agent_settings.storage_write,
@@ -607,6 +612,12 @@ class AgentFactoryService:
                 return []
             if definition is None or not definition.active:
                 raise ValueError("Active tool definition was not found for tenant")
+            if definition.kind == "integration" and not await self._feature_on("integrations"):
+                return []
+            if definition.kind in {"tenant_python", "custom_python"} and not await self._feature_on(
+                "python_tools"
+            ):
+                raise ValueError("Custom Python tools are turned off for this organization")
             provider_key = "http" if definition.kind in {"rest", "webhook"} else definition.kind
             provider = PROVIDERS.get(provider_key)
             if provider is None:
@@ -812,7 +823,8 @@ class TeamFactoryService:
             self.agent_factory.session,
             access_for(
                 self.agent_factory.context,
-                enabled=settings.storage,
+                enabled=settings.storage
+                and await self.agent_factory._feature_on("storages"),  # noqa: SLF001
                 scope=settings.storage_scope,
                 storage_ids=settings.storage_ids,
                 write=settings.storage_write,
@@ -837,7 +849,8 @@ class TeamFactoryService:
             await memory_retriever(
                 self.agent_factory.session,
                 self.agent_factory.context,
-                retrieval=settings.memory_retrieval,
+                retrieval=settings.memory_retrieval
+                and await self.agent_factory._feature_on("memory"),  # noqa: SLF001
                 group_id=settings.memory_group_id,
             ),
         )

@@ -1,7 +1,8 @@
-"""Cross-tenant import of teams/workflows for platform admins.
+"""Cross-tenant import of wings, teams and workflows for platform admins.
 
 Copies the dependency graph (agents, tools, knowledge metadata) into the
-destination as drafts. Credential secret values are never copied.
+destination as drafts. A wing brings its members and custom dashboards, and
+starts as a draft. Credential secret values are never copied.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.copy_helpers import unique_copy_slug
+from app.db.models import Department, WingStatus
 from app.db.repositories import (
     AgentRepository,
     KnowledgeRepository,
@@ -21,6 +23,7 @@ from app.db.repositories import (
     ToolDefinitionVersionRepository,
     WorkflowRepository,
 )
+from app.db.wings import WingDashboardRepository, WingRepository, WingTarget
 from app.tenancy.context import TenantContext
 
 
@@ -29,7 +32,7 @@ class ImportCatalogItem:
     id: uuid.UUID
     name: str
     slug: str
-    kind: str  # team | workflow
+    kind: str  # wing | team | workflow
     status: str  # draft | published
 
 
@@ -40,10 +43,12 @@ class ImportResult:
     workflows: dict[str, str] = field(default_factory=dict)
     tools: dict[str, str] = field(default_factory=dict)
     knowledge_bases: dict[str, str] = field(default_factory=dict)
+    wings: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "wings": self.wings,
             "agents": self.agents,
             "teams": self.teams,
             "workflows": self.workflows,
@@ -51,6 +56,7 @@ class ImportResult:
             "knowledge_bases": self.knowledge_bases,
             "warnings": self.warnings,
             "counts": {
+                "wings": len(self.wings),
                 "agents": len(self.agents),
                 "teams": len(self.teams),
                 "workflows": len(self.workflows),
@@ -118,12 +124,28 @@ class _KnowledgeSnap:
 
 
 @dataclass
+class _WingSnap:
+    wing_id: uuid.UUID
+    slug: str
+    name: str
+    designation: str
+    intro: str
+    department: str | None
+    category: str | None
+    avatar_url: str | None
+    kpis: list[dict[str, Any]]
+    members: list[tuple[str, uuid.UUID]]
+    dashboards: list[dict[str, Any]]
+
+
+@dataclass
 class ImportBundle:
     agents: dict[uuid.UUID, _AgentSnap] = field(default_factory=dict)
     teams: dict[uuid.UUID, _TeamSnap] = field(default_factory=dict)
     workflows: dict[uuid.UUID, _WorkflowSnap] = field(default_factory=dict)
     tools: dict[uuid.UUID, _ToolSnap] = field(default_factory=dict)
     knowledge_bases: dict[uuid.UUID, _KnowledgeSnap] = field(default_factory=dict)
+    wings: dict[uuid.UUID, _WingSnap] = field(default_factory=dict)
     had_credentials: bool = False
 
 
@@ -139,8 +161,18 @@ def _binding_dict(binding: Any) -> dict[str, Any]:
 async def list_tenant_catalog(
     session: AsyncSession, context: TenantContext
 ) -> list[ImportCatalogItem]:
-    """List teams and workflows available to pick for import."""
+    """List wings, teams and workflows available to pick for import."""
     items: list[ImportCatalogItem] = []
+    for wing in await WingRepository(session, context).list_wings():
+        items.append(
+            ImportCatalogItem(
+                id=wing.id,
+                name=wing.name,
+                slug=wing.slug,
+                kind="wing",
+                status=wing.status.value,
+            )
+        )
     for config in await TeamRepository(session, context).list_configs():
         items.append(
             ImportCatalogItem(
@@ -404,16 +436,72 @@ async def _collect_workflow(
     )
 
 
+async def _collect_wing(
+    session: AsyncSession, context: TenantContext, bundle: ImportBundle, wing_id: uuid.UUID
+) -> None:
+    if wing_id in bundle.wings:
+        return
+    wings = WingRepository(session, context)
+    wing = await wings.get(wing_id)
+    if wing is None:
+        raise LookupError(f"Wing not found: {wing_id}")
+    members: list[tuple[str, uuid.UUID]] = []
+    for member in await wings.list_members(wing_id):
+        if member.target_type == "team":
+            await _collect_team(session, context, bundle, member.config_id)
+        elif member.target_type == "workflow":
+            await _collect_workflow(session, context, bundle, member.config_id)
+        else:
+            await _collect_tool(session, context, bundle, member.config_id)
+        members.append((member.target_type, member.config_id))
+    dashboards: list[dict[str, Any]] = []
+    for dashboard in await WingDashboardRepository(session, context).list(wing_id):
+        targets = [dict(item) for item in dashboard.allowed_targets or []]
+        for target in targets:
+            if target.get("type") == "agent":
+                try:
+                    await _collect_agent(session, context, bundle, uuid.UUID(str(target["id"])))
+                except (LookupError, ValueError):
+                    continue
+        dashboards.append(
+            {
+                "name": dashboard.name,
+                "icon": dashboard.icon,
+                "html": dashboard.html,
+                "allowed_targets": targets,
+            }
+        )
+    department = (
+        await session.get(Department, wing.department_id) if wing.department_id else None
+    )
+    bundle.wings[wing_id] = _WingSnap(
+        wing_id=wing_id,
+        slug=wing.slug,
+        name=wing.name,
+        designation=wing.designation,
+        intro=wing.intro,
+        department=department.name if department is not None else None,
+        category=wing.category,
+        avatar_url=wing.avatar_url,
+        kpis=[dict(item) for item in wing.kpis or []],
+        members=members,
+        dashboards=dashboards,
+    )
+
+
 async def collect_import_bundle(
     session: AsyncSession,
     context: TenantContext,
     *,
     team_ids: list[uuid.UUID],
     workflow_ids: list[uuid.UUID],
+    wing_ids: list[uuid.UUID] | None = None,
 ) -> ImportBundle:
-    if not team_ids and not workflow_ids:
-        raise ValueError("Select at least one team or workflow to import")
+    if not team_ids and not workflow_ids and not wing_ids:
+        raise ValueError("Select at least one wing, team or workflow to import")
     bundle = ImportBundle()
+    for wing_id in wing_ids or []:
+        await _collect_wing(session, context, bundle, wing_id)
     for team_id in team_ids:
         await _collect_team(session, context, bundle, team_id)
     for workflow_id in workflow_ids:
@@ -604,6 +692,7 @@ async def materialize_import_bundle(
         team_map[old_id] = config.id
         result.teams[str(old_id)] = str(config.id)
 
+    workflow_map: dict[uuid.UUID, uuid.UUID] = {}
     workflows = WorkflowRepository(session, context)
     for old_id, snap in bundle.workflows.items():
 
@@ -635,7 +724,16 @@ async def materialize_import_bundle(
                 mode=snap.mode,
                 steps=steps,
             )
+        workflow_map[old_id] = config.id
         result.workflows[str(old_id)] = str(config.id)
+
+    await _materialize_wings(
+        session,
+        context,
+        bundle,
+        result,
+        {"team": team_map, "workflow": workflow_map, "tool": tool_map, "agent": agent_map},
+    )
 
     # Collapse duplicate credential strip warnings
     seen: set[str] = set()
@@ -647,3 +745,65 @@ async def materialize_import_bundle(
         unique_warnings.append(warning)
     result.warnings = unique_warnings
     return result
+
+
+async def _materialize_wings(
+    session: AsyncSession,
+    context: TenantContext,
+    bundle: ImportBundle,
+    result: ImportResult,
+    maps: dict[str, dict[uuid.UUID, uuid.UUID]],
+) -> None:
+    """Wings arrive as drafts, with their members and dashboards pointed at the copies.
+    Nobody is assigned: an admin in the destination decides who gets each wing."""
+    wings = WingRepository(session, context)
+    dashboards = WingDashboardRepository(session, context)
+    for old_id, snap in bundle.wings.items():
+        department_id = None
+        if snap.department:
+            department_id = (await wings.ensure_department(snap.department)).id
+        wing = await wings.create(
+            slug=await wings._unique_slug(snap.slug),
+            name=snap.name,
+            designation=snap.designation,
+            intro=snap.intro,
+            department_id=department_id,
+            category=snap.category,
+            avatar_url=snap.avatar_url,
+            status=WingStatus.draft,
+            kpis=snap.kpis,
+        )
+        targets = [
+            WingTarget(kind, maps[kind][config_id])
+            for kind, config_id in snap.members
+            if config_id in maps[kind]
+        ]
+        if len(targets) < len(snap.members):
+            result.warnings.append(f"Some members of wing '{snap.name}' could not be copied")
+        await wings.set_members(wing.id, targets)
+        for board in snap.dashboards:
+            allowed: list[dict[str, Any]] = []
+            for target in board["allowed_targets"]:
+                kind = str(target.get("type") or "")
+                try:
+                    mapped = maps.get(kind, {}).get(uuid.UUID(str(target.get("id"))))
+                except ValueError:
+                    mapped = None
+                if mapped is not None:
+                    allowed.append({"type": kind, "id": str(mapped)})
+            if len(allowed) < len(board["allowed_targets"]):
+                result.warnings.append(
+                    f"Dashboard '{board['name']}' of wing '{snap.name}' lost targets that "
+                    "were not copied"
+                )
+            try:
+                await dashboards.create(
+                    wing.id,
+                    name=board["name"],
+                    html=board["html"],
+                    icon=board["icon"],
+                    allowed_targets=allowed,
+                )
+            except (LookupError, ValueError) as exc:
+                result.warnings.append(f"Dashboard '{board['name']}' was not copied: {exc}")
+        result.wings[str(old_id)] = str(wing.id)

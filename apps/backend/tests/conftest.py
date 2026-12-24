@@ -64,6 +64,16 @@ def _fresh_rate_limits():
     limiter.clear()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_organization_features():
+    """Each test reads organization feature switches from its own database."""
+    from app.organizations.features import forget
+
+    forget()
+    yield
+    forget()
+
+
 @pytest.fixture
 def tenant_a() -> TenantContext:
     return TenantContext(

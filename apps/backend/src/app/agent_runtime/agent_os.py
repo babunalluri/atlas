@@ -63,6 +63,7 @@ from app.api import memory as memory_api
 from app.api import metrics as metrics_api
 from app.api import notifications as notifications_api
 from app.api import onboarding as onboarding_api
+from app.api import organizations as organizations_api
 from app.api import platform as platform_api
 from app.api import public as public_api
 from app.api import public_channels as public_channels_api
@@ -90,7 +91,7 @@ from app.api import wings as wings_api
 from app.api import workflow_access as workflow_access_api
 from app.api import workflows as workflows_api
 from app.api import workspace as workspace_api
-from app.auth import session_api
+from app.auth import org_sso_api, session_api
 from app.auth.dependencies import require_tenant
 from app.auth.middleware import TenantAuthMiddleware
 from app.core.errors import register_exception_handlers
@@ -679,6 +680,7 @@ def create_app() -> FastAPI:
     base_app.include_router(wings_api.access_router)
     base_app.include_router(wing_api.router)
     base_app.include_router(session_api.router)
+    base_app.include_router(org_sso_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
     base_app.include_router(schedules_api.me_router)
@@ -686,6 +688,7 @@ def create_app() -> FastAPI:
     base_app.include_router(service_accounts_api.router)
     base_app.include_router(api_keys_api.router)
     base_app.include_router(secrets_variables_api.router)
+    base_app.include_router(organizations_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

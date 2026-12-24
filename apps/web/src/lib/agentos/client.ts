@@ -4,7 +4,7 @@ import type {
   ChatMessage,
   ConversationSession,
 } from "@/lib/api/types";
-import { unpackAccessContext } from "@/lib/auth/access-context";
+import { packAccessContext, unpackAccessContext } from "@/lib/auth/access-context";
 import {
   getAccessToken,
   invalidateAccessTokenCache,
@@ -265,7 +265,14 @@ export async function apiFetch<T>(
   if (response.status === 401 && typeof window !== "undefined") {
     invalidateAccessTokenCache();
     try {
-      const fresh = await getAccessToken();
+      // Keep the organization a platform admin picked: a retry must act in the same one.
+      const renewed = await getAccessToken();
+      const fresh = renewed
+        ? packAccessContext(
+            unpackAccessContext(renewed).token,
+            unpackAccessContext(accessToken).platformTenantId,
+          )
+        : null;
       if (fresh && fresh !== accessToken) {
         try {
           response = await doApiFetch(path, fresh, method, body, signal);

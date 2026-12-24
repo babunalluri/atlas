@@ -389,6 +389,10 @@ async def learn_after_run(
         values = await switches(session, context.tenant_id, activity)
         if not values.get("memory_learning"):
             return
+        from app.organizations.features import feature_on
+
+        if not await feature_on(context.tenant_id, "memory"):
+            return
         try:
             await BillingService(session, context).assert_can_run(
                 tenant_id=context.tenant_id,

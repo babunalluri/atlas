@@ -16,7 +16,7 @@ import {
 } from "@/lib/auth/claims";
 
 /** Super Admin home — tenant catalog, not a tenant control plane. */
-export const PLATFORM_TENANTS_HREF = "/admin/platform/tenants";
+export const PLATFORM_TENANTS_HREF = "/admin/organizations";
 
 const ADMIN_ORG_ROLES = new Set([
   "org:admin",

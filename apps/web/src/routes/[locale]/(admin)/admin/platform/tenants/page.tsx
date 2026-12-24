@@ -1,18 +1,12 @@
-import { PlatformTenantsPanel } from "@/components/platform/PlatformTenantsPanel";
-import {
-  listPlatformAudit,
-  listPlatformTenants,
-} from "@/lib/api/admin";
-import { AdminView } from "@/components/layout/AdminView";
+import { useEffect } from "react";
 
-async function render(token: string) {
-  const [tenants, audit] = await Promise.all([
-    listPlatformTenants(token),
-    listPlatformAudit(token),
-  ]);
-  return <PlatformTenantsPanel initialTenants={tenants} initialAudit={audit} />;
-}
+import { useRouter } from "@/i18n/navigation";
 
+/** Moved: tenants are now managed under Organizations. */
 export default function PlatformTenantsPage() {
-  return <AdminView load={(token) => render(token)} />;
+  const router = useRouter();
+  useEffect(() => {
+    router.replace("/admin/organizations");
+  }, [router]);
+  return null;
 }

@@ -375,6 +375,64 @@ Secrets & Variables (`/admin/secrets-variables`, for admins and builders) are th
 - **Platform values** sit in a table shared by every org. Super admins will manage them, with exposure and tool scope, in the Platform Secrets module. Until then there is no page for them.
 - Migration 0024 adds both tables.
 
+## Organizations
+
+Organizations (`/admin/organizations`, platform admins only) is where the platform manages its customer orgs. It replaces the old Platform → Tenants page, whose address now redirects here.
+
+- **The list:**
+  - counters (total, active, inactive, members);
+  - search;
+  - per row: manage, rename, open the org's workspace, and turn the org off or on (you can't turn off your own org);
+  - the platform audit log.
+- **New organization** asks for a name and an optional first owner. The slug comes from the name, and the org gets its wallets at once.
+- **An org's page** has nine tabs:
+  - **Members:** add, turn off or remove people, and **Bulk upload** from a CSV of up to 200 rows.
+    - Columns: `username,email,department,designation,permissions,wings,send_email`; Command's `persona_ids` header also works for wings.
+    - Wings are matched by id, slug or name.
+    - Each row succeeds or fails on its own; repeated emails are reported.
+    - With `send_email`, the person gets a sign-in link.
+  - **Wings & Teams:** the org's wings, teams and flows, and an import from another org.
+    - Copies arrive as drafts, with the agents, tools, knowledge and dashboards they need.
+    - Credentials, model keys and documents stay behind, and nobody is given access.
+  - **LLMs:** the org's models, and an import from another org. Keys are never copied; a model that had one comes over with a warning to add its key.
+  - **SAML SSO:** the URLs to give the identity provider (metadata, ACS, single logout, sign-in link), then the provider's entity ID, sign-in URL, certificate and attribute names. **Test sign-in** checks the setup and signs nobody in.
+  - **OIDC SSO:** issuer (discovered from `/.well-known/openid-configuration`), client ID, client secret, scopes, which claim identifies a person (`email` or `sub`), extra parameters, and whether to keep the provider's tokens. The secret is stored encrypted and never sent back.
+  - **Embed:** see below.
+  - **Wallet:** the org's balance, and a form to grant free credits.
+  - **Features:** switch an area off and the org loses its pages, and its agents and tools stop using it, within half a minute.
+  - **User Signup:** lets people at the listed email domains join by signing in with Google or Microsoft, with the role they join as.
+    - Public mail domains are refused, and each domain belongs to one org.
+    - SAML and OIDC have their own "let new people join" settings.
+- **Signing in with an org's provider.** The sign-in dialog has **Single sign-on**: enter the org's slug and Atlas sends you to its provider. Direct links:
+  - OIDC: `/auth/org/<slug>/oidc/start`;
+  - SAML: `/auth/saml/<slug>/login`.
+- **What an org's provider can and can't do.** It only ever signs in that org's own people. It never signs in a platform admin or someone from another org, and a turned-off person or org can't get in.
+  - This is checked on every sign-in, also for people already linked to the provider.
+  - Changing the IdP (OIDC issuer or SAML entity ID) or removing it forgets every link to the old one.
+  - OIDC trusts an email only from the email claim it names, and only if the IdP doesn't say it is unverified. A `preferred_username` or `upn` that looks like an email counts only when `email_verified` is true. When the email identifies people (the default), an unverified email is refused.
+- **SAML checks:**
+  - At least one of the response or the assertion must be signed, by the certificate on file. Only a signature on the element itself counts, which blocks wrapping attacks.
+  - Audience, recipient, issuer, validity window and `InResponseTo` are all checked, and each assertion is accepted once.
+  - A sign-in Atlas starts is tied to the browser that started it, by a short-lived cookie, so a response can't be posted into someone else's browser.
+  - Sign-ins started at the IdP (unasked responses) are refused unless the org turns on **Accept sign-ins started at the identity provider**, because anyone with an account at the IdP could post one into someone else's browser.
+  - Requests go out by HTTP-Redirect. Encrypted assertions aren't supported.
+  - Single logout ends the current browser's session, and only one this org's SAML sign-in started.
+- **Embed** lets an org show its workspace inside its own app.
+  - The app frames `/<locale>/embed/workspace/<slug>` from an allowed origin. Allowed origins are https only (http only for localhost), with no wildcards, up to 20.
+  - The two pages talk by `postMessage`, and Atlas only ever posts to an allowed origin, never `*`:
+    1. Atlas → app: `{ type: "atlas:ready", org }`
+    2. app → Atlas: `{ type: "atlas:token", token, kind? }` (`kind` is `"token"` or `"id_token"`)
+    3. Atlas → app: `{ type: "atlas:signed-in", org }` or `{ type: "atlas:error", reason }`
+    4. When the session needs renewing, Atlas → app: `{ type: "atlas:token-request", org }`, and the app answers with a fresh `atlas:token`.
+  - **App token:** Atlas calls the org's verify URL with the token and the saved headers, and reads the person's email from the answer, by a field or a template.
+  - **OIDC ID token:** Atlas checks the token against the org's OIDC provider.
+  - The verify URL and OIDC discovery can't reach private or internal addresses.
+  - Embedded sessions last up to 8 hours and have no refresh cookie.
+  - Removing embed, or clearing its origins, ends every embedded session for the org.
+  - The embed page is the only page that may be framed: nginx sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` everywhere else.
+- **Isolation and audit.** SSO and embed settings sit in their own tables under row-level security. Every change made here is in the platform audit log, without secrets.
+- Migration 0025 adds the tables.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.
