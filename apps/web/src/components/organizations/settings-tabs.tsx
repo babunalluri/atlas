@@ -746,7 +746,7 @@ export function EmbedTab({ org }: { org: Organization }) {
       ) : null}
       <Toggle
         label="Sign in with an OIDC ID token"
-        hint="The app hands over an ID token from this organization's OIDC provider (set up OIDC SSO first)."
+        hint="The app hands over a freshly issued ID token (at most 10 minutes old) from this organization's OIDC provider. OIDC SSO must be set up and turned on."
         checked={s.idTokenSignin}
         onChange={(idTokenSignin) => set({ idTokenSignin })}
       />
