@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { PlusIcon, TrashIcon } from "@/components/ui/icons";
+import { CopyIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
 import { Input, Label, Select } from "@/components/ui/Field";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
@@ -13,6 +13,8 @@ import {
   type CredentialSummary,
 } from "@/lib/api/admin";
 import {
+  CHANNEL_SETUP,
+  connectTelegramWebhook,
   listChannelPeople,
   peopleMode,
   personStatusLabel,
@@ -32,13 +34,11 @@ export function ChannelBindingsPanel({
   credentials,
   teams,
   workflows,
-  tenantSlug,
 }: {
   initialBindings: ChannelBinding[];
   credentials: CredentialSummary[];
   teams: TargetOption[];
   workflows: TargetOption[];
-  tenantSlug: string;
 }) {
   const { getAccessToken } = useAgentOsToken();
   const [items, setItems] = useState(initialBindings);
@@ -56,7 +56,8 @@ export function ChannelBindingsPanel({
   const [error, setError] = useState<string | null>(null);
 
   const targets = targetType === "team" ? teams : workflows;
-  const webhookHint = `/public/webhooks/${provider}?tenant=${tenantSlug}`;
+  // What happened on each binding's last Telegram connect or copy.
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   async function onCreate() {
     setBusy(true);
@@ -128,6 +129,33 @@ export function ChannelBindingsPanel({
     }
   }
 
+  async function onConnectTelegram(id: string) {
+    setError(null);
+    try {
+      await connectTelegramWebhook(await getAccessToken(), id);
+      setNotes((current) => ({
+        ...current,
+        [id]: "Telegram now sends this bot's messages here, with Atlas's secret.",
+      }));
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Could not connect Telegram",
+      );
+    }
+  }
+
+  async function copyWebhook(item: ChannelBinding) {
+    try {
+      await navigator.clipboard.writeText(item.webhookUrl);
+      setNotes((current) => ({
+        ...current,
+        [item.id]: "Webhook address copied.",
+      }));
+    } catch {
+      setError("Copy failed: select the address and copy it by hand");
+    }
+  }
+
   async function onDelete(id: string) {
     setError(null);
     try {
@@ -140,12 +168,13 @@ export function ChannelBindingsPanel({
 
   return (
     <section className="rounded-xl border border-line bg-raised/40 p-4">
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-        <div>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold">Messaging channels</h2>
           <p className="mt-1 text-xs text-slate-muted">
             Bind Slack / Telegram / WhatsApp credentials to a published team or
-            workflow. Webhooks: <span className="mono-cell">{webhookHint}</span>
+            flow. Each binding shows the webhook address to give the provider;
+            calls that can&apos;t prove they came from it are refused.
           </p>
         </div>
         <Badge tone="info">{items.length}</Badge>
@@ -242,6 +271,12 @@ export function ChannelBindingsPanel({
             onChange={(e) => setExternalJson(e.target.value)}
             placeholder='{"channel_id":"C…"} or {"phone_number_id":"…","verify_token":"…"}'
           />
+          <p
+            className="mt-1 text-xs text-slate-muted"
+            data-testid="channel-setup"
+          >
+            {CHANNEL_SETUP[provider]}
+          </p>
         </div>
       </div>
       <div className="mt-3">
@@ -274,8 +309,39 @@ export function ChannelBindingsPanel({
                   <p className="mono-cell truncate text-xs text-slate-muted">
                     {JSON.stringify(item.externalConfig)}
                   </p>
+                  <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-slate-muted">
+                    <span className="shrink-0">Webhook:</span>
+                    <span
+                      className="mono-cell truncate"
+                      data-testid="webhook-url"
+                    >
+                      {item.webhookUrl}
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded p-0.5 hover:text-ink"
+                      aria-label="Copy webhook address"
+                      onClick={() => void copyWebhook(item)}
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </p>
+                  {notes[item.id] ? (
+                    <p className="mt-0.5 text-xs text-teal" role="status">
+                      {notes[item.id]}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {item.provider === "telegram" ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void onConnectTelegram(item.id)}
+                    >
+                      Connect webhook
+                    </Button>
+                  ) : null}
                   {item.provider === "slack" ? (
                     <>
                       <Select

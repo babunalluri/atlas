@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import slack_people
+from app import channel_security, slack_people
+from app.agent_runtime.factory import AgentFactoryService
 from app.agent_runtime.run_access import require_run_access
 from app.api.schemas import (
     ChannelBindingIn,
@@ -21,6 +22,7 @@ from app.auth.dependencies import require_roles
 from app.db.models import ChannelIdentity, Role, Tenant
 from app.db.repositories import (
     ChannelBindingRepository,
+    CredentialRepository,
     TeamRepository,
     WorkflowRepository,
 )
@@ -33,8 +35,15 @@ AdminContext = Annotated[
 ]
 
 
-def _out(row) -> ChannelBindingOut:  # type: ignore[no-untyped-def]
+async def _slug(session: AsyncSession, context: TenantContext) -> str:
+    tenant = await session.get(Tenant, context.tenant_id)
+    assert tenant is not None
+    return tenant.slug
+
+
+def _out(row, slug: str) -> ChannelBindingOut:  # type: ignore[no-untyped-def]
     return ChannelBindingOut(
+        webhook_url=channel_security.webhook_url(row.provider, slug, row.id),
         id=row.id,
         provider=row.provider,
         credential_id=row.credential_id,
@@ -72,14 +81,20 @@ async def _validate_target(
 
 
 def _external_config(provider: str, value: dict[str, Any]) -> dict[str, Any]:
-    """Who a Slack binding's people are: only the known choices, and only for Slack."""
-    if "people" not in value:
-        return value
-    people = value.get("people")
-    if provider != "slack":
-        raise HTTPException(status_code=400, detail="Only Slack can match people to members")
-    if people not in slack_people.PEOPLE_MODES:
-        raise HTTPException(status_code=400, detail="people must be guests, match or members")
+    """Check the settings each provider reads; anything else is kept as is."""
+    if "people" in value:
+        if provider != "slack":
+            raise HTTPException(status_code=400, detail="Only Slack can match people to members")
+        if value.get("people") not in slack_people.PEOPLE_MODES:
+            raise HTTPException(status_code=400, detail="people must be guests, match or members")
+    if provider == "whatsapp" and "verify_token" in value:
+        token = value.get("verify_token")
+        # Meta sends it back on the verification call; guessable tokens let anyone
+        # confirm a subscription in its name.
+        if not isinstance(token, str) or not 16 <= len(token) <= 200:
+            raise HTTPException(
+                status_code=400, detail="verify_token must be 16 to 200 characters"
+            )
     return value
 
 
@@ -89,7 +104,8 @@ async def list_bindings(
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[ChannelBindingOut]:
     rows = await ChannelBindingRepository(session, context).list()
-    return [_out(row) for row in rows]
+    slug = await _slug(session, context)
+    return [_out(row, slug) for row in rows]
 
 
 @router.post("", response_model=ChannelBindingOut, status_code=201)
@@ -115,7 +131,7 @@ async def create_binding(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return _out(row)
+    return _out(row, await _slug(session, context))
 
 
 @router.patch("/{binding_id}", response_model=ChannelBindingOut)
@@ -154,7 +170,7 @@ async def update_binding(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     assert row is not None
-    return _out(row)
+    return _out(row, await _slug(session, context))
 
 
 @router.delete("/{binding_id}", status_code=204)
@@ -221,3 +237,34 @@ async def binding_people(
             )
         )
     return out
+
+
+@router.post("/{binding_id}/telegram-webhook")
+async def connect_telegram_webhook(
+    binding_id: uuid.UUID,
+    context: AdminContext,
+    session: Annotated[AsyncSession, Depends(tenant_session)],
+) -> dict[str, Any]:
+    """Point the Telegram bot at this binding, with a secret only Atlas and Telegram know."""
+    binding = await ChannelBindingRepository(session, context).get(binding_id)
+    if binding is None or binding.provider != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram binding not found")
+    credential = await CredentialRepository(session, context).get(binding.credential_id)
+    if credential is None:
+        raise HTTPException(status_code=400, detail="The binding's credential is missing")
+    token = AgentFactoryService._decrypt(  # noqa: SLF001
+        credential.encrypted_value, credential.key_version
+    )
+    bot_token, _ = channel_security.split_credential(token)
+    url = channel_security.webhook_url("telegram", await _slug(session, context), binding.id)
+    try:
+        await channel_security.connect_telegram(bot_token, url, binding.id)
+    except channel_security.ChannelSetupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await ChannelBindingRepository(session, context).audit(
+        action="channel_binding.telegram_webhook",
+        resource_type="channel_binding",
+        resource_id=str(binding.id),
+        details={"webhook_url": url},
+    )
+    return {"ok": True, "webhook_url": url}

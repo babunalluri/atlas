@@ -3,7 +3,6 @@ import { ConnectedAppsPanel } from "@/components/integrations/ConnectedAppsPanel
 import { IntegrationsTabs } from "@/components/integrations/IntegrationsTabs";
 import { ToolkitIntegrations } from "@/components/integrations/ToolkitIntegrations";
 import {
-  getWorkspaceInfo,
   listChannelBindings,
   listCredentials,
   listTeamCatalog,
@@ -15,21 +14,27 @@ import { getIntegrationsAdmin } from "@/lib/api/integrations";
 import { AdminView } from "@/components/layout/AdminView";
 
 async function render(token: string) {
-  const [apps, catalog, credentials, tools, bindings, teamsPage, workflowsPage, workspace] =
-    await Promise.all([
-      getIntegrationsAdmin(token),
-      listToolkitCatalog(token),
-      listCredentials(token),
-      listToolDefinitions(token),
-      listChannelBindings(token).catch(() => []),
-      listTeamCatalog(token, { page: 1, pageSize: 100 }).catch(() => ({
-        items: [] as Array<{ id: string; name: string; slug: string }>,
-      })),
-      listWorkflowCatalog(token, { page: 1, pageSize: 100 }).catch(() => ({
-        items: [] as Array<{ id: string; name: string; slug: string }>,
-      })),
-      getWorkspaceInfo(token).catch(() => null),
-    ]);
+  const [
+    apps,
+    catalog,
+    credentials,
+    tools,
+    bindings,
+    teamsPage,
+    workflowsPage,
+  ] = await Promise.all([
+    getIntegrationsAdmin(token),
+    listToolkitCatalog(token),
+    listCredentials(token),
+    listToolDefinitions(token),
+    listChannelBindings(token).catch(() => []),
+    listTeamCatalog(token, { page: 1, pageSize: 100 }).catch(() => ({
+      items: [] as Array<{ id: string; name: string; slug: string }>,
+    })),
+    listWorkflowCatalog(token, { page: 1, pageSize: 100 }).catch(() => ({
+      items: [] as Array<{ id: string; name: string; slug: string }>,
+    })),
+  ]);
   return (
     <IntegrationsTabs
       panels={{
@@ -55,7 +60,6 @@ async function render(token: string) {
               name: item.name,
               slug: item.slug,
             }))}
-            tenantSlug={workspace?.slug ?? "workspace"}
           />
         ),
       }}

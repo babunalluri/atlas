@@ -197,6 +197,21 @@ A Slack binding (**Channels** tab) can match the people who message it to the or
 - **Admin view.** **People** on a Slack binding lists who wrote to it and who each one runs as today: *runs as member*, *member without access*, *not a member*, or why Slack gave no email (for example, the bot lacks `users:read.email`).
 - **Delivery.** Slack events are acknowledged at once and answered in the background, so Slack doesn't retry slow answers. Each `event_id` is handled once, even when Slack retries it (`channel_events`, kept 7 days). Edits, deletions and other message subtypes are ignored.
 
+### Channel webhooks
+
+Each binding on the **Channels** tab shows its webhook address: `{API_PUBLIC_URL}/public/webhooks/<provider>?tenant=<org>&binding_id=<id>`. A call is answered only when it proves it came from the provider. Anything else gets a 401 before any team runs or any reply is sent.
+
+| Provider | Credential | Proof checked |
+| --- | --- | --- |
+| Slack | `signing_secret\|xoxb-bot-token` | `X-Slack-Signature` (HMAC of timestamp and body, at most 5 minutes old) |
+| Telegram | the bot token | `X-Telegram-Bot-Api-Secret-Token`. The secret is derived from the bot token and the binding, and registered by **Connect webhook**, so nobody types or sees it. |
+| WhatsApp | `access_token\|app_secret` | `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with the Meta app secret) |
+
+- **Telegram.** Press **Connect webhook** after adding the binding: Atlas calls `setWebhook` with the address, the secret and `allowed_updates: ["message"]`. Telegram only calls https addresses, so `API_PUBLIC_URL` must be the API's public https URL. A webhook set up by hand, without the secret, is refused.
+- **WhatsApp.** Set `phone_number_id` and a `verify_token` of 16–200 characters in `external_config`, and give Meta the same verify token. Meta's verification call is answered only with that token, never with the access token. A credential without the app secret refuses every call. Messages to another number are ignored, and delivery receipts are skipped.
+- **Delivery.** Calls are acknowledged at once and answered in the background. Each Slack event, Telegram update and WhatsApp message id is handled once (`channel_events`, kept 7 days), so a provider's retry never gets a second answer. Bodies over 1 MB are refused, and messages from bots are ignored.
+- **Logs.** httpx's request log is off below WARNING, because Telegram puts the bot token in the request path.
+
 ## Training
 
 Training (`/admin/training`, admins only) teaches agents and teams from their own conversations. An admin reviews what was learned, and the approved examples guide later runs on similar questions. Flows learn through their agents and teams.

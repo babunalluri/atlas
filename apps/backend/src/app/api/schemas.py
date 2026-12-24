@@ -442,6 +442,8 @@ class ChannelBindingUpdateIn(BaseModel):
 
 class ChannelBindingOut(BaseModel):
     id: uuid.UUID
+    # Where the provider must send events for this binding.
+    webhook_url: str
     provider: str
     credential_id: uuid.UUID
     target_type: str

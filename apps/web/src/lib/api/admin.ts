@@ -2682,6 +2682,8 @@ export type ChannelProvider = "slack" | "telegram" | "whatsapp";
 export interface ChannelBinding {
   id: string;
   provider: ChannelProvider;
+  /** Where the provider must send this binding's events. */
+  webhookUrl: string;
   credentialId: string;
   targetType: "team" | "workflow";
   targetConfigId: string;
@@ -2698,6 +2700,7 @@ export async function listChannelBindings(
     Array<{
       id: string;
       provider: ChannelProvider;
+      webhook_url: string;
       credential_id: string;
       target_type: "team" | "workflow";
       target_config_id: string;
@@ -2710,6 +2713,7 @@ export async function listChannelBindings(
   return rows.map((row) => ({
     id: row.id,
     provider: row.provider,
+    webhookUrl: row.webhook_url,
     credentialId: row.credential_id,
     targetType: row.target_type,
     targetConfigId: row.target_config_id,
@@ -2734,6 +2738,7 @@ export async function createChannelBinding(
   const row = await apiFetch<{
     id: string;
     provider: ChannelProvider;
+    webhook_url: string;
     credential_id: string;
     target_type: "team" | "workflow";
     target_config_id: string;
@@ -2756,6 +2761,7 @@ export async function createChannelBinding(
   return {
     id: row.id,
     provider: row.provider,
+    webhookUrl: row.webhook_url,
     credentialId: row.credential_id,
     targetType: row.target_type,
     targetConfigId: row.target_config_id,

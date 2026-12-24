@@ -83,6 +83,7 @@ export function personStatusTone(
 type BindingRow = {
   id: string;
   provider: ChannelProvider;
+  webhook_url: string;
   credential_id: string;
   target_type: "team" | "workflow";
   target_config_id: string;
@@ -105,6 +106,7 @@ export async function updateChannelBindingConfig(
   return {
     id: row.id,
     provider: row.provider,
+    webhookUrl: row.webhook_url,
     credentialId: row.credential_id,
     targetType: row.target_type,
     targetConfigId: row.target_config_id,
@@ -140,3 +142,25 @@ export async function listChannelPeople(
     lastSeenAt: row.last_seen_at,
   }));
 }
+
+/** Points the Telegram bot at the binding; Atlas sets the secret Telegram sends back. */
+export async function connectTelegramWebhook(
+  accessToken: string,
+  bindingId: string,
+): Promise<{ webhookUrl: string }> {
+  const row = await apiFetch<{ ok: boolean; webhook_url: string }>(
+    `/admin/channels/${bindingId}/telegram-webhook`,
+    { accessToken, method: "POST" },
+  );
+  return { webhookUrl: row.webhook_url };
+}
+
+/** What each provider's credential must hold, and what else the binding needs. */
+export const CHANNEL_SETUP: Record<ChannelProvider, string> = {
+  slack:
+    "Credential: signing_secret|xoxb-bot-token. Slack signs every event; unsigned ones are refused.",
+  telegram:
+    "Credential: the bot token. After adding the binding, press Connect webhook: Atlas registers the webhook with a secret only Atlas and Telegram know, and refuses calls without it.",
+  whatsapp:
+    'Credential: access_token|app_secret (Meta app secret). Calls not signed with the app secret are refused. Set {"phone_number_id":"…","verify_token":"16+ characters"} below and use the same verify token in Meta.',
+};
