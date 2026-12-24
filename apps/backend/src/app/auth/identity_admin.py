@@ -127,9 +127,13 @@ class IdentityAdminClient:
         # With AUTH_DISABLED (local dev headers) nobody signs in, so no accounts are made.
         return not self.settings.auth_disabled
 
-    async def _user(self, db: Any, user_id: str) -> AuthUser:
+    async def _user(
+        self, db: Any, user_id: str, organization_id: str | None = None
+    ) -> AuthUser:
+        """The account; with ``organization_id``, only one whose home is that organization.
+        An organization's admin acts on its own people's accounts, never another's."""
         user = await accounts.get_user(db, user_id)
-        if user is None:
+        if user is None or (organization_id is not None and user.org_id != organization_id):
             raise IdentityNotFoundError("Identity user not found")
         return user
 
@@ -140,10 +144,15 @@ class IdentityAdminClient:
             user = await accounts.get_user(db, user_id)
         return _profile(user) if user else None
 
-    async def find_user_by_email(self, email: str) -> dict[str, Any] | None:
+    async def find_user_by_email(
+        self, email: str, *, organization_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """The account with this email; with ``organization_id``, only that organization's."""
         async with db_session.SessionFactory() as db:
             user = await accounts.find_by_email(db, email)
-        return _profile(user) if user else None
+        if user is None or (organization_id is not None and user.org_id != organization_id):
+            return None
+        return _profile(user)
 
     async def account_states(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
         """Sign-in state for these accounts: ``pending`` (invited, never signed in) and
@@ -291,10 +300,12 @@ class IdentityAdminClient:
             await db.execute(delete(AuthUser).where(AuthUser.id == parsed))
             await db.commit()
 
-    async def set_password(self, user_id: str, password: str) -> None:
+    async def set_password(
+        self, user_id: str, password: str, *, organization_id: str | None = None
+    ) -> None:
         secret = require_password(password)
         async with db_session.SessionFactory() as db:
-            user = await self._user(db, user_id)
+            user = await self._user(db, user_id, organization_id)
             if user.platform_admin:
                 raise IdentityForbiddenError("Cannot edit or reset a platform administrator")
             await accounts.set_password(db, user, secret, reason="password_set_by_admin")
@@ -308,11 +319,12 @@ class IdentityAdminClient:
         display_name: str | None = None,
         role: Role | None = None,
         password: str | None = None,
+        organization_id: str | None = None,
     ) -> dict[str, Any]:
         del role  # membership role; access tokens read it from the membership
         secret = require_password(password) if password else None
         async with db_session.SessionFactory() as db:
-            user = await self._user(db, user_id)
+            user = await self._user(db, user_id, organization_id)
             if user.platform_admin:
                 raise IdentityForbiddenError("Cannot edit or reset a platform administrator")
             if email is not None:
@@ -382,14 +394,19 @@ class IdentityAdminClient:
             await db.commit()
 
     async def create_sign_in_link(
-        self, user_id: str, *, created_by: str, purpose: str = "reset_password"
+        self,
+        user_id: str,
+        *,
+        created_by: str,
+        purpose: str = "reset_password",
+        organization_id: str | None = None,
     ) -> SignInLink:
         """A one-time link to set a password, emailed when email is set up."""
         from app.auth.mail import send_link_email
         from app.auth.session_api import link_url
 
         async with db_session.SessionFactory() as db:
-            user = await self._user(db, user_id)
+            user = await self._user(db, user_id, organization_id)
             if user.platform_admin:
                 raise IdentityForbiddenError("Cannot edit or reset a platform administrator")
             token, expires = await accounts.create_action_token(

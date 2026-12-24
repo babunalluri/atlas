@@ -122,7 +122,7 @@ class FakeIdentity:
             return {"id": user_id, "attributes": {"platform_admin": ["false"]}}
         return None
 
-    async def find_user_by_email(self, email: str) -> dict | None:
+    async def find_user_by_email(self, email: str, *, organization_id=None) -> dict | None:
         normalized = email.strip().lower()
         for row in self.users.values():
             if str(row.get("email") or "").strip().lower() == normalized:
@@ -139,7 +139,9 @@ class FakeIdentity:
         flag = attrs.get("platform_admin") or []
         return "true" in flag
 
-    async def set_password(self, user_id: str, password: str) -> None:
+    async def set_password(
+        self, user_id: str, password: str, *, organization_id=None
+    ) -> None:
         if user_id in self.platform_admins:
             raise IdentityForbiddenError("Cannot edit or reset a platform administrator")
         self.passwords[user_id] = password
@@ -152,6 +154,7 @@ class FakeIdentity:
         display_name: str | None = None,
         role: Role | None = None,
         password: str | None = None,
+        organization_id: str | None = None,
     ) -> dict:
         user = await self.get_user(user_id)
         if user is None:

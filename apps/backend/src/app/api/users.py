@@ -109,15 +109,22 @@ def _raise_identity(exc: IdentityProvisionError) -> NoReturn:
     ) from exc
 
 
-async def _resolve_identity_profile(client: IdentityAdminClient, membership: Membership):
+async def _resolve_identity_profile(
+    client: IdentityAdminClient, membership: Membership, context: TenantContext
+) -> dict[str, Any] | None:
+    """The member's account. Found by email only among this organization's accounts: an
+    email typed into a membership must not reach someone else's account."""
     profile = await client.get_user(membership.user_id)
     if profile is None and membership.email:
-        profile = await client.find_user_by_email(membership.email)
+        profile = await client.find_user_by_email(
+            membership.email, organization_id=context.auth_org_id
+        )
     return profile
 
 
 async def _sync_identity_update(
     *,
+    context: TenantContext,
     membership: Membership,
     display_name: str | None,
     email: str | None,
@@ -159,7 +166,7 @@ async def _sync_identity_update(
             )
         return
     try:
-        profile = await _resolve_identity_profile(client, membership)
+        profile = await _resolve_identity_profile(client, membership, context)
         if profile is None:
             raise HTTPException(status_code=404, detail="Identity user not found")
         current_email = (membership.email or "").strip().lower()
@@ -172,6 +179,7 @@ async def _sync_identity_update(
             display_name=display_name,
             role=role,
             password=password,
+            organization_id=context.auth_org_id,
         )
     except IdentityProvisionError as exc:
         _raise_identity(exc)
@@ -358,7 +366,10 @@ async def _bulk_one(
         return "Created; no email sent", None
     try:
         link = await client.create_sign_in_link(
-            provisioned.user_id, created_by=context.user_id, purpose="invite"
+            provisioned.user_id,
+            created_by=context.user_id,
+            purpose="invite",
+            organization_id=context.auth_org_id,
         )
     except IdentityProvisionError:
         return "Created; the invitation could not be made, send it from their page", None
@@ -568,12 +579,13 @@ async def set_user_password(
             detail=ACCOUNTS_OFF,
         )
     try:
-        profile = await _resolve_identity_profile(client, membership)
+        profile = await _resolve_identity_profile(client, membership, context)
         if profile is None:
             raise HTTPException(status_code=404, detail="Identity user not found")
         await client.set_password(
             str(profile.get("id") or membership.user_id),
             body.password.get_secret_value(),
+            organization_id=context.auth_org_id,
         )
     except IdentityProvisionError as exc:
         _raise_identity(exc)
@@ -611,7 +623,7 @@ async def _send_link(
     if not client.configured():
         raise HTTPException(status_code=503, detail=ACCOUNTS_OFF)
     try:
-        profile = await _resolve_identity_profile(client, membership)
+        profile = await _resolve_identity_profile(client, membership, context)
         if profile is None:
             raise HTTPException(status_code=404, detail="Identity user not found")
         states = await _states([str(profile["id"])])
@@ -631,7 +643,10 @@ async def _send_link(
                     detail="They haven't signed in yet; resend the invitation instead",
                 )
         link = await client.create_sign_in_link(
-            str(profile["id"]), created_by=context.user_id, purpose=purpose
+            str(profile["id"]),
+            created_by=context.user_id,
+            purpose=purpose,
+            organization_id=context.auth_org_id,
         )
     except IdentityProvisionError as exc:
         _raise_identity(exc)
@@ -754,7 +769,9 @@ async def sync_user_identity(
     client = IdentityAdminClient(settings)
     if client.configured():
         try:
-            profile = await client.find_user_by_email(membership.email)
+            profile = await client.find_user_by_email(
+                membership.email, organization_id=context.auth_org_id
+            )
         except IdentityProvisionError as exc:
             _raise_identity(exc)
             raise
@@ -846,6 +863,7 @@ async def update_user(
             body.password.get_secret_value() if body.password is not None else None
         )
         await _sync_identity_update(
+            context=context,
             membership=membership,
             display_name=body.display_name,
             email=body.email,

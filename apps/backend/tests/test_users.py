@@ -69,7 +69,7 @@ class Accounts:
     async def get_user(self, user_id: str):
         return self.users.get(user_id)
 
-    async def find_user_by_email(self, email: str):
+    async def find_user_by_email(self, email: str, *, organization_id=None):
         return next((row for row in self.users.values() if row["email"] == email), None)
 
     async def account_states(self, user_ids):
@@ -82,7 +82,9 @@ class Accounts:
             if uid in self.users
         }
 
-    async def create_sign_in_link(self, user_id: str, *, created_by: str, purpose: str):
+    async def create_sign_in_link(
+        self, user_id: str, *, created_by: str, purpose: str, organization_id=None
+    ):
         self.links.append((user_id, purpose))
         return SignInLink(url=f"http://test/{purpose}", expires_at=datetime.now(UTC), emailed=False)
 
