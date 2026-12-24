@@ -1,7 +1,9 @@
 import uuid
-from typing import Annotated, NoReturn
+from datetime import datetime
+from typing import Annotated, Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import (
@@ -19,6 +21,7 @@ from app.auth.identity_admin import (
     humanize_identity_error,
     is_pending_user_id,
 )
+from app.core.after_commit import run_after_commit
 from app.core.settings import get_settings
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_tenants
 from app.db.models import AuditEvent, Membership, Role
@@ -26,6 +29,7 @@ from app.db.repositories import MembershipRepository, TeamRepository, WorkflowRe
 from app.db.session import tenant_session
 from app.db.wings import WingRepository
 from app.tenancy.context import TenantContext
+from app.users import service as people
 
 router = APIRouter(prefix="/admin/users", tags=["admin-users"])
 AdminContext = Annotated[
@@ -43,8 +47,16 @@ async def _user_out(
     *,
     temporary_password: str | None = None,
     sign_in_url: str | None = None,
+    states: dict[str, dict[str, Any]] | None = None,
+    departments: dict[uuid.UUID, str] | None = None,
 ) -> TenantUserOut:
     user_id = membership.user_id
+    if states is None:
+        states = await _states([membership.user_id])
+    if departments is None:
+        departments = await people.department_names(teams.session, teams.context)
+    state = states.get(user_id) or {}
+    pending = is_pending_user_id(user_id) or bool(state.get("pending"))
     snapshot = TenantUserOut(
         id=membership.id,
         user_id=user_id,
@@ -54,6 +66,14 @@ async def _user_out(
         role=membership.role.value,
         is_active=membership.is_active,
         timezone=membership.timezone or "UTC",
+        department_id=membership.department_id,
+        department_name=departments.get(membership.department_id)
+        if membership.department_id
+        else None,
+        designation=membership.designation or "",
+        status="disabled" if not membership.is_active else ("pending" if pending else "active"),
+        last_login_at=state.get("last_login_at"),
+        # A membership still waiting for an account (not just an unanswered invitation).
         invite_pending=is_pending_user_id(user_id),
         temporary_password=temporary_password,
         sign_in_url=sign_in_url,
@@ -69,6 +89,15 @@ async def _user_out(
             ).assigned_wing_ids(user_id),
         }
     )
+
+
+async def _states(user_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Sign-in state of these accounts (empty when accounts are off)."""
+    client = IdentityAdminClient(get_settings())
+    lookup = getattr(client, "account_states", None)
+    if not client.configured() or lookup is None:
+        return {}
+    return await lookup(user_ids)
 
 
 def _raise_identity(exc: IdentityProvisionError) -> NoReturn:
@@ -203,9 +232,28 @@ async def list_users(context: AdminContext, session: TenantSession) -> list[Tena
     users = MembershipRepository(session, context)
     workflows = WorkflowRepository(session, context)
     teams = TeamRepository(session, context)
+    rows = await users.list_users()
+    states = await _states([row.user_id for row in rows])
+    departments = await people.department_names(session, context)
     return [
-        await _user_out(row, workflows, teams) for row in await users.list_users()
+        await _user_out(row, workflows, teams, states=states, departments=departments)
+        for row in rows
     ]
+
+
+class UsersSummaryOut(BaseModel):
+    total: int
+    admins: int
+    regular: int
+    recent: int
+    departments: int
+    service_accounts: int
+
+
+@router.get("/summary", response_model=UsersSummaryOut)
+async def users_summary(context: AdminContext, session: TenantSession) -> UsersSummaryOut:
+    """Counters: people, admins, everyone else, joined in 7 days, departments in use."""
+    return UsersSummaryOut(**await people.summary(session, context))
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
@@ -245,6 +293,10 @@ async def create_user(
 
     if await email_taken_across_tenants(session, body.email):
         raise HTTPException(status_code=409, detail=EMAIL_ALREADY_IN_USE)
+    try:
+        await people.check_department(session, context, body.department_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Department not found") from exc
 
     password = body.password.get_secret_value() if body.password is not None else None
     provisioned = await _provision_or_raise(
@@ -267,6 +319,8 @@ async def create_user(
             role=Role(body.role),
             is_active=body.is_active,
             timezone=body.timezone,
+            department_id=body.department_id,
+            designation=body.designation,
         )
         if body.workflow_ids:
             await workflows.replace_user_assignments(membership.user_id, body.workflow_ids)
@@ -337,13 +391,18 @@ async def set_user_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{membership_id}/sign-in-link", response_model=SignInLinkOut)
-async def create_sign_in_link(
+async def _send_link(
     membership_id: uuid.UUID,
-    context: AdminContext,
-    session: TenantSession,
+    context: TenantContext,
+    session: AsyncSession,
+    *,
+    want: str | None = None,
 ) -> SignInLinkOut:
-    """A one-time link for the user to set their password, emailed when email is set up."""
+    """A one-time link to set a password, emailed when email is set up.
+
+    ``want`` is ``invite`` (only for people who have never signed in) or
+    ``reset_password`` (only for people who have); None picks the one that fits.
+    """
     users = MembershipRepository(session, context)
     membership = await users.get(membership_id)
     if membership is None:
@@ -356,6 +415,8 @@ async def create_sign_in_link(
         raise HTTPException(
             status_code=403, detail="Cannot edit or reset a platform administrator"
         )
+    if not membership.is_active:
+        raise HTTPException(status_code=409, detail="Turn this user on first")
     client = IdentityAdminClient(get_settings())
     if not client.configured():
         raise HTTPException(status_code=503, detail=ACCOUNTS_OFF)
@@ -363,7 +424,22 @@ async def create_sign_in_link(
         profile = await _resolve_identity_profile(client, membership)
         if profile is None:
             raise HTTPException(status_code=404, detail="Identity user not found")
-        purpose = "reset_password" if profile.get("has_password") else "invite"
+        states = await _states([str(profile["id"])])
+        pending = bool((states.get(str(profile["id"])) or {}).get("pending"))
+        if want is None:
+            purpose = "reset_password" if profile.get("has_password") else "invite"
+        else:
+            purpose = want
+            if want == "invite" and states and not pending:
+                raise HTTPException(
+                    status_code=409,
+                    detail="They have already signed in; send a password reset instead",
+                )
+            if want == "reset_password" and pending:
+                raise HTTPException(
+                    status_code=409,
+                    detail="They haven't signed in yet; resend the invitation instead",
+                )
         link = await client.create_sign_in_link(
             str(profile["id"]), created_by=context.user_id, purpose=purpose
         )
@@ -381,6 +457,90 @@ async def create_sign_in_link(
         )
     )
     return SignInLinkOut(url=link.url, expires_at=link.expires_at, emailed=link.emailed)
+
+
+@router.post("/{membership_id}/sign-in-link", response_model=SignInLinkOut)
+async def create_sign_in_link(
+    membership_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> SignInLinkOut:
+    """An invitation or a password reset link, whichever fits the account."""
+    return await _send_link(membership_id, context, session)
+
+
+@router.post("/{membership_id}/invite", response_model=SignInLinkOut)
+async def resend_invitation(
+    membership_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> SignInLinkOut:
+    """Resend the invitation to someone who hasn't signed in yet."""
+    return await _send_link(membership_id, context, session, want="invite")
+
+
+@router.post("/{membership_id}/password-reset", response_model=SignInLinkOut)
+async def send_password_reset(
+    membership_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+) -> SignInLinkOut:
+    """Email a password reset link (the link is also returned to the admin)."""
+    return await _send_link(membership_id, context, session, want="reset_password")
+
+
+class WingAccessOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    designation: str
+    category: str | None
+    status: str
+    department: str | None
+    teams: list[str]
+    flows: list[str]
+    tools: list[str]
+    assigned: bool
+
+
+class KeptAboutOut(BaseModel):
+    memory_facts: int
+    memory_waiting: int
+    impressions: int
+    impression_facts: int
+    agent_memories: int | None
+    connected_apps: int
+    personal_secrets: int
+    personal_schedules: int
+    last_learned_at: datetime | None
+
+
+async def _member(
+    session: AsyncSession, context: TenantContext, membership_id: uuid.UUID
+) -> Membership:
+    membership = await MembershipRepository(session, context).get(membership_id)
+    if membership is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return membership
+
+
+@router.get("/{membership_id}/wings", response_model=list[WingAccessOut])
+async def user_wing_access(
+    membership_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> list[WingAccessOut]:
+    """Every wing with what it gives, and whether this person has it."""
+    membership = await _member(session, context, membership_id)
+    rows = await people.wing_access(session, context, membership.user_id)
+    return [WingAccessOut.model_validate(row, from_attributes=True) for row in rows]
+
+
+@router.get("/{membership_id}/kept", response_model=KeptAboutOut)
+async def kept_about_user(
+    membership_id: uuid.UUID, context: AdminContext, session: TenantSession
+) -> KeptAboutOut:
+    """How much is kept only for this person (memory, impressions, ...), never the contents."""
+    membership = await _member(session, context, membership_id)
+    return KeptAboutOut(**await people.kept_about(session, context, membership.user_id))
 
 
 @router.post("/{membership_id}/sync-identity", response_model=TenantUserOut)
@@ -460,6 +620,24 @@ async def update_user(
     membership = await users.get(membership_id)
     if membership is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if membership.user_id == context.user_id:
+        # Nobody locks themselves out or changes their own access.
+        if body.role is not None and body.role != membership.role.value:
+            raise HTTPException(status_code=403, detail="You can't change your own role")
+        if body.is_active is False:
+            raise HTTPException(status_code=403, detail="You can't disable yourself")
+    if membership.role == Role.platform_admin and (
+        body.role is not None or body.is_active is not None
+    ):
+        raise HTTPException(
+            status_code=403, detail="Cannot edit or reset a platform administrator"
+        )
+    set_department = "department_id" in body.model_fields_set
+    if set_department:
+        try:
+            await people.check_department(session, context, body.department_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=422, detail="Department not found") from exc
     try:
         if body.email is not None:
             current_email = (membership.email or "").strip().lower()
@@ -487,6 +665,9 @@ async def update_user(
             role=Role(body.role) if body.role else None,
             is_active=body.is_active,
             timezone=body.timezone,
+            department_id=body.department_id,
+            set_department=set_department,
+            designation=body.designation,
         )
         if membership is None:
             raise HTTPException(status_code=404, detail="User not found")
@@ -525,14 +706,29 @@ async def delete_user(
     membership = await users.get(membership_id)
     if membership is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if membership.user_id == context.user_id:
+        raise HTTPException(status_code=403, detail="You can't remove yourself")
     if membership.role in _PROTECTED_DELETE_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin users cannot be deleted",
         )
+    user_id = membership.user_id
+    removed = await people.forget_member(session, context, user_id)
     deleted = await users.delete(membership_id)
     if deleted is None:
         raise HTTPException(status_code=404, detail="User not found")
+    await users.audit(
+        action="user.forget",
+        resource_type="membership",
+        resource_id=str(membership_id),
+        details={"user_id": user_id, "removed": {k: v for k, v in removed.items() if v}},
+    )
+    run_after_commit(
+        session,
+        lambda: people.forget_agent_memories(context, user_id),
+        name="users.forget_agent_memories",
+    )
     client = IdentityAdminClient(get_settings())
     if client.configured() and not is_pending_user_id(membership.user_id):
         # The account goes with its home workspace; other workspaces keep theirs.

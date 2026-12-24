@@ -296,6 +296,34 @@ Memory (`/admin/memory`, admins only) is what agents and teams learn from conver
 - The older per-person Agno memories are still available as the **Personal memories** tab.
 - Groups, facts, people and things, and learning records are tenant-scoped under RLS. Admin changes, decisions and forgetting are audited; the **Audit** tab shows them. Workspace members get 403 from the admin API.
 
+## Users
+
+Users (`/admin/users`, admins only) lists the people in a workspace and the service accounts next to them.
+
+- **Roles.** Member, Builder, Support · L1, Support · L2 and Admin.
+  - A **Builder** gets the admin app with only the build pages: Wings, Teams, Flows, Agents, Tools, LLMs, Knowledge Bases, Storages and Credentials. Builders can also run previews and pick a memory group in agent and team settings.
+  - Builders can't reach Users, wing people, flow assignments, department deletion, billing, alerts, secrets, keys, or the Memory, Training and Impressions pages. The API refuses those with 403; the web app only hides them.
+  - Command's Department Admin is left out. Its Account/Org Admin is **Admin** here, and its Super Admin is the platform admin.
+- **People** have a department and a designation, both optional. Deleting a department clears it from its people.
+- **Counters** show total users, admins, everyone else, joined in the last 7 days, departments in use and active service accounts. The list filters by type, department, role and status (active, pending, disabled), searches name and email, and sorts by name, email or creation date.
+- **Creating** someone either sends an invitation or sets a password now. Without email set up, Atlas shows the one-time link to share instead.
+  - **Resend invitation** works only until they first sign in. **Send password reset** works only after that.
+  - Both are refused while the user is disabled. A new link cancels the previous one.
+- **Disabling** someone revokes their sessions. A disabled member is refused on every request with "Your access to this workspace is turned off". Before, they fell back to plain member access.
+- **Removing** someone deletes:
+  - their wing, team and flow assignments;
+  - their personal memory facts and pending ones, and their impressions;
+  - their connected apps, personal secrets and push subscriptions, and notifications addressed to them;
+  - the schedules they own, and their place in other schedules' recipient lists;
+  - their Agno memories, after the change is committed.
+  Activities and shared facts stay. Removal is audited with what was deleted. The account itself is deleted only if this workspace is its home.
+- **Self-protection.** Admins can't change their own role, disable themselves or remove themselves. Admins can't be disabled or removed from this page.
+- The **user page** has:
+  - a wing access table with search, an assigned/available filter, category, unassign all, and what each wing gives (teams, flows and tools);
+  - **What is kept about them**, which shows counts only (memory facts, impressions, Agno memories, connected apps, personal secrets, schedules, last learned).
+- A wing's **People** tab shows two lists, **Available users** and **Users with access**. Each has search, select all and bulk add or revoke. Builders don't see this tab.
+- Service accounts are listed here but still created on their own page.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

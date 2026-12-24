@@ -26,7 +26,7 @@ async def list_available_workflows(
     repo = WorkflowRepository(session, context)
     configs = (
         [config for config in await repo.list_configs() if config.published_version_id]
-        if context.can_administer()
+        if context.can_build()
         else await repo.list_available_for_user(context.user_id)
     )
     return [

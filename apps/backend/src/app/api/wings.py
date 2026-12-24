@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_roles, require_tenant
 from app.db.models import (
+    BUILD_ROLES,
     AgentConfig,
     Department,
     Role,
@@ -39,6 +40,8 @@ access_router = APIRouter(prefix="/api/wings", tags=["wing-access"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
+# Builders build wings; choosing which people may use a wing stays with admins.
+BuildContext = Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
@@ -234,7 +237,7 @@ async def _require_wing(repo: WingRepository, wing_id: uuid.UUID) -> Wing:
 
 @router.get("", response_model=WingListOut)
 async def list_wings(
-    context: AdminContext,
+    context: BuildContext,
     session: TenantSession,
     q: Annotated[str | None, Query(max_length=200)] = None,
     status: WingStatus | None = None,
@@ -262,7 +265,7 @@ async def list_wings(
 
 @router.post("", response_model=WingDetailOut, status_code=201)
 async def create_wing(
-    body: WingCreateIn, context: AdminContext, session: TenantSession
+    body: WingCreateIn, context: BuildContext, session: TenantSession
 ) -> WingDetailOut:
     repo = WingRepository(session, context)
     try:
@@ -286,7 +289,7 @@ async def create_wing(
 
 @router.get("/{wing_id}", response_model=WingDetailOut)
 async def get_wing(
-    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> WingDetailOut:
     repo = WingRepository(session, context)
     return await _detail(repo, await _require_wing(repo, wing_id))
@@ -294,7 +297,7 @@ async def get_wing(
 
 @router.patch("/{wing_id}", response_model=WingDetailOut)
 async def update_wing(
-    wing_id: uuid.UUID, body: WingUpdateIn, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, body: WingUpdateIn, context: BuildContext, session: TenantSession
 ) -> WingDetailOut:
     repo = WingRepository(session, context)
     changes = body.model_dump(exclude_unset=True, exclude={"clear_department"})
@@ -320,7 +323,7 @@ async def update_wing(
 
 @router.post("/{wing_id}/duplicate", response_model=WingDetailOut, status_code=201)
 async def duplicate_wing(
-    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> WingDetailOut:
     repo = WingRepository(session, context)
     copy = await repo.duplicate(wing_id)
@@ -331,7 +334,7 @@ async def duplicate_wing(
 
 @router.delete("/{wing_id}", status_code=204)
 async def delete_wing(
-    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> Response:
     if not await WingRepository(session, context).delete(wing_id):
         raise HTTPException(status_code=404, detail="Wing not found")
@@ -340,7 +343,7 @@ async def delete_wing(
 
 @router.put("/{wing_id}/members", response_model=WingDetailOut)
 async def set_wing_members(
-    wing_id: uuid.UUID, body: WingMembersIn, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, body: WingMembersIn, context: BuildContext, session: TenantSession
 ) -> WingDetailOut:
     repo = WingRepository(session, context)
     wing = await _require_wing(repo, wing_id)
@@ -376,14 +379,14 @@ async def set_wing_users(
 
 
 @departments_router.get("", response_model=list[DepartmentOut])
-async def list_departments(context: AdminContext, session: TenantSession) -> list[DepartmentOut]:
+async def list_departments(context: BuildContext, session: TenantSession) -> list[DepartmentOut]:
     rows = await WingRepository(session, context).list_departments()
     return [DepartmentOut(id=row.id, name=row.name) for row in rows]
 
 
 @departments_router.post("", response_model=DepartmentOut, status_code=201)
 async def create_department(
-    body: DepartmentIn, context: AdminContext, session: TenantSession
+    body: DepartmentIn, context: BuildContext, session: TenantSession
 ) -> DepartmentOut:
     try:
         row = await WingRepository(session, context).ensure_department(body.name)
@@ -420,7 +423,7 @@ async def list_available_wings(
     repo = WingRepository(session, context)
     wings = (
         await repo.list_wings(status=WingStatus.active)
-        if context.can_administer()
+        if context.can_build()
         else await repo.list_active_for_user(context.user_id)
     )
     payload: list[dict[str, object]] = []
@@ -634,7 +637,7 @@ async def _require_dashboard(
 
 @router.get("/{wing_id}/dashboard-targets", response_model=list[DashboardTargetOut])
 async def list_dashboard_target_options(
-    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> list[DashboardTargetOut]:
     """What a dashboard on this wing may be allowed to reach."""
     from sqlalchemy import select
@@ -671,7 +674,7 @@ async def list_dashboard_target_options(
 
 @router.get("/{wing_id}/dashboards", response_model=list[DashboardSummaryOut])
 async def list_wing_dashboards(
-    wing_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> list[DashboardSummaryOut]:
     await _require_wing(WingRepository(session, context), wing_id)
     rows = await WingDashboardRepository(session, context).list(wing_id)
@@ -680,7 +683,7 @@ async def list_wing_dashboards(
 
 @router.post("/{wing_id}/dashboards", response_model=DashboardOut, status_code=201)
 async def create_wing_dashboard(
-    wing_id: uuid.UUID, body: DashboardCreateIn, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, body: DashboardCreateIn, context: BuildContext, session: TenantSession
 ) -> DashboardOut:
     await _require_wing(WingRepository(session, context), wing_id)
     repo = WingDashboardRepository(session, context)
@@ -699,7 +702,7 @@ async def create_wing_dashboard(
 
 @router.get("/{wing_id}/dashboards/{dashboard_id}", response_model=DashboardOut)
 async def get_wing_dashboard(
-    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> DashboardOut:
     repo = WingDashboardRepository(session, context)
     row = await _require_dashboard(repo, wing_id, dashboard_id)
@@ -711,7 +714,7 @@ async def update_wing_dashboard(
     wing_id: uuid.UUID,
     dashboard_id: uuid.UUID,
     body: DashboardUpdateIn,
-    context: AdminContext,
+    context: BuildContext,
     session: TenantSession,
 ) -> DashboardOut:
     repo = WingDashboardRepository(session, context)
@@ -735,7 +738,7 @@ async def update_wing_dashboard(
 
 @router.delete("/{wing_id}/dashboards/{dashboard_id}", status_code=204)
 async def delete_wing_dashboard(
-    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> Response:
     repo = WingDashboardRepository(session, context)
     await repo.delete(await _require_dashboard(repo, wing_id, dashboard_id))
@@ -747,7 +750,7 @@ async def delete_wing_dashboard(
     response_model=list[DashboardVersionOut],
 )
 async def list_dashboard_versions(
-    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: AdminContext, session: TenantSession
+    wing_id: uuid.UUID, dashboard_id: uuid.UUID, context: BuildContext, session: TenantSession
 ) -> list[DashboardVersionOut]:
     repo = WingDashboardRepository(session, context)
     await _require_dashboard(repo, wing_id, dashboard_id)
@@ -762,7 +765,7 @@ async def get_dashboard_version(
     wing_id: uuid.UUID,
     dashboard_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: AdminContext,
+    context: BuildContext,
     session: TenantSession,
 ) -> DashboardVersionDetailOut:
     repo = WingDashboardRepository(session, context)
@@ -781,7 +784,7 @@ async def restore_dashboard_version(
     wing_id: uuid.UUID,
     dashboard_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: AdminContext,
+    context: BuildContext,
     session: TenantSession,
 ) -> DashboardOut:
     repo = WingDashboardRepository(session, context)
@@ -805,7 +808,7 @@ async def _open_wing(session: AsyncSession, context: TenantContext, wing_id: uui
     wing = await repo.get(wing_id)
     if wing is None:
         raise HTTPException(status_code=404, detail="Wing not found")
-    if context.can_administer():
+    if context.can_build():
         return wing
     if wing.status != WingStatus.active or context.user_id not in await repo.assigned_user_ids(
         wing_id

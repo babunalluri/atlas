@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.actor_labels import label_for, resolve_actor_labels
 from app.auth.dependencies import require_roles
 from app.db.models import (
+    BUILD_ROLES,
     AgentConfig,
-    Role,
     Storage,
     StorageRecord,
     StorageTable,
@@ -42,7 +42,7 @@ from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/storages", tags=["admin-storages"])
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 SchemaMode = Literal["schemaless", "schemafull"]

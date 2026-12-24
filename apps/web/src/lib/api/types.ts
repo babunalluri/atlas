@@ -5,24 +5,38 @@ export type TenantRole =
   | "tenant_admin"
   | "end_user"
   | "support_l1"
-  | "support_l2";
+  | "support_l2"
+  | "builder";
 
-/** Roles a workspace admin can give a user. Support roles work the Support Tickets desk. */
-export type AssignableRole = "tenant_admin" | "end_user" | "support_l1" | "support_l2";
+/**
+ * Roles a workspace admin can give a user. Builders build the AI workspace; support
+ * roles work the Support Tickets desk; everyone can use what they are given.
+ */
+export type AssignableRole = "tenant_admin" | "builder" | "end_user" | "support_l1" | "support_l2";
 
-export const ROLE_OPTIONS: Array<{ value: AssignableRole; label: string }> = [
-  { value: "end_user", label: "End user" },
-  { value: "support_l1", label: "Support · L1" },
-  { value: "support_l2", label: "Support · L2" },
-  { value: "tenant_admin", label: "Tenant admin" },
+export const ROLE_OPTIONS: Array<{ value: AssignableRole; label: string; hint: string }> = [
+  { value: "end_user", label: "Member", hint: "Uses the wings, teams and flows they are given" },
+  {
+    value: "builder",
+    label: "Builder",
+    hint: "Builds wings, teams, flows, agents, tools, LLMs, knowledge and storages",
+  },
+  { value: "support_l1", label: "Support · L1", hint: "Works support tickets; sees a ticket's activity only" },
+  { value: "support_l2", label: "Support · L2", hint: "Handles escalated support tickets" },
+  {
+    value: "tenant_admin",
+    label: "Admin",
+    hint: "Everything in this workspace: people, billing, alerts, keys and building",
+  },
 ];
 
 /** Short badge text for a role. */
-export function roleBadge(role: string): { label: string; tone: "info" | "neutral" | "warning" } {
+export function roleBadge(role: string): { label: string; tone: "info" | "neutral" | "warning" | "success" } {
   if (role === "tenant_admin" || role === "platform_admin") return { label: "Admin", tone: "info" };
+  if (role === "builder") return { label: "Builder", tone: "success" };
   if (role === "support_l1") return { label: "Support L1", tone: "warning" };
   if (role === "support_l2") return { label: "Support L2", tone: "warning" };
-  return { label: "User", tone: "neutral" };
+  return { label: "Member", tone: "neutral" };
 }
 
 export function isProtectedAdminRole(role: string): boolean {
@@ -663,6 +677,12 @@ export interface TenantUser {
   role: AssignableRole;
   isActive: boolean;
   timezone: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  designation: string;
+  /** active, pending (invited, has never signed in) or disabled. */
+  status: "active" | "pending" | "disabled";
+  lastLoginAt: string | null;
   invitePending?: boolean;
   temporaryPassword?: string | null;
   signInUrl?: string | null;
@@ -681,6 +701,9 @@ export interface TenantUserInput {
   role: AssignableRole;
   isActive: boolean;
   timezone: string;
+  /** null clears the department (on edit); leave it out to keep it. */
+  departmentId?: string | null;
+  designation?: string;
   workflowIds: string[];
   teamIds: string[];
   wingIds?: string[];

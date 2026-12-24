@@ -14,7 +14,7 @@ from app.tools.providers import (
 )
 from app.tools.toolkit_catalog import TOOLKIT_SPECS
 
-TenantUserRole = Literal["tenant_admin", "end_user", "support_l1", "support_l2"]
+TenantUserRole = Literal["tenant_admin", "builder", "end_user", "support_l1", "support_l2"]
 
 
 class ToolBindingIn(BaseModel):
@@ -680,6 +680,8 @@ class TenantUserCreateIn(BaseModel):
     role: TenantUserRole = "end_user"
     is_active: bool = True
     timezone: str = Field(default="UTC", max_length=100)
+    department_id: uuid.UUID | None = None
+    designation: str = Field(default="", max_length=120)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     team_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     wing_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
@@ -780,6 +782,9 @@ class TenantUserUpdateIn(BaseModel):
     role: TenantUserRole | None = None
     is_active: bool | None = None
     timezone: str | None = Field(default=None, max_length=100)
+    # department_id: send null to clear it; leave it out to keep it.
+    department_id: uuid.UUID | None = None
+    designation: str | None = Field(default=None, max_length=120)
     workflow_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     team_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     wing_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
@@ -855,6 +860,12 @@ class TenantUserOut(BaseModel):
     role: str
     is_active: bool
     timezone: str = "UTC"
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    designation: str = ""
+    # active | pending (invited, has never signed in) | disabled
+    status: str = "active"
+    last_login_at: datetime | None = None
     invite_pending: bool = False
     temporary_password: str | None = None
     sign_in_url: str | None = None

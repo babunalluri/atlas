@@ -108,7 +108,7 @@ async def resolve_wing(session: AsyncSession, context: TenantContext, ref: str) 
         wing = await repo.get_by_slug(ref)
     if wing is None:
         raise HTTPException(status_code=404, detail="Wing not found")
-    if context.can_administer():
+    if context.can_build():
         return wing
     if wing.status != WingStatus.active:
         raise HTTPException(status_code=404, detail="Wing not found")
@@ -148,7 +148,7 @@ async def list_wings(context: Context, session: TenantSession) -> list[WingApiOu
     if membership is not None and not membership.is_active:
         return []
     repo = WingRepository(session, context)
-    if context.can_administer() or context.principal_type == "service_account":
+    if context.can_build() or context.principal_type == "service_account":
         wings = await repo.list_wings(status=WingStatus.active)
     else:
         wings = await repo.list_active_for_user(context.user_id)

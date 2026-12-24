@@ -22,7 +22,7 @@ from app.api.schemas import (
     ToolBindingIn,
 )
 from app.auth.dependencies import require_roles
-from app.db.models import Role, ToolDefinition
+from app.db.models import BUILD_ROLES, ToolDefinition
 from app.db.repositories import AgentRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids, ids_from_config
@@ -159,9 +159,7 @@ async def _check_storages(session: AsyncSession, context: TenantContext, setting
 
 @router.get("/catalog", response_model=AgentCatalogPageOut)
 async def list_agent_catalog(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
     q: str | None = None,
     status: str = "all",
@@ -240,9 +238,7 @@ async def list_agent_catalog(
 
 @router.get("/categories", response_model=list[str])
 async def list_agent_categories(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[str]:
     return await AgentRepository(session, context).categories()
@@ -250,9 +246,7 @@ async def list_agent_categories(
 
 @router.get("", response_model=list[AgentConfigOut])
 async def list_agents(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[AgentConfigOut]:
     repo = AgentRepository(session, context)
@@ -263,9 +257,7 @@ async def list_agents(
 @router.post("", response_model=AgentConfigOut, status_code=201)
 async def create_agent(
     body: AgentCreateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -304,9 +296,7 @@ async def create_agent(
 @router.get("/{agent_id}", response_model=AgentConfigOut)
 async def get_agent(
     agent_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -319,9 +309,7 @@ async def get_agent(
 @router.post("/{agent_id}/clone", response_model=AgentConfigOut, status_code=201)
 async def clone_agent(
     agent_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -366,9 +354,7 @@ async def clone_agent(
 async def update_agent(
     agent_id: uuid.UUID,
     body: AgentUpdateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -420,9 +406,7 @@ async def update_agent(
 @router.post("/{agent_id}/publish", response_model=AgentConfigOut)
 async def publish_agent(
     agent_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -438,9 +422,7 @@ async def publish_agent(
 @router.get("/{agent_id}/versions", response_model=list[AgentVersionSummaryOut])
 async def list_agent_versions(
     agent_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[AgentVersionSummaryOut]:
     repo = AgentRepository(session, context)
@@ -464,9 +446,7 @@ async def list_agent_versions(
 async def get_agent_version(
     agent_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentVersionOut:
     repo = AgentRepository(session, context)
@@ -484,9 +464,7 @@ async def restore_agent_version(
     agent_id: uuid.UUID,
     version_id: uuid.UUID,
     body: AgentRestoreIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
@@ -504,9 +482,7 @@ async def restore_agent_version(
 @router.delete("/{agent_id}", status_code=204)
 async def delete_agent(
     agent_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> None:
     repo = AgentRepository(session, context)
@@ -549,9 +525,7 @@ class AgentTestOut(BaseModel):
 async def test_agent(
     agent_id: uuid.UUID,
     body: AgentTestIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> AgentTestOut:
     """Run the agent once on ``input`` and return its reply, tool calls and usage."""
@@ -617,9 +591,7 @@ class GeneratedAgentOut(BaseModel):
 @assist_router.post("/generate", response_model=GeneratedAgentOut)
 async def generate_agent(
     body: GenerateAgentIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> GeneratedAgentOut:
     """Fill in a new agent's form from a description. Nothing is saved."""

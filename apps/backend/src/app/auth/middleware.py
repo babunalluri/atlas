@@ -159,7 +159,31 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/api/approvals",
                 "/api/knowledge",
             )
-            if path.startswith(admin_only_prefixes) and not context.can_administer():
+            # Builders reach the build areas; the routers re-check each endpoint
+            # (people assignments inside them stay admin-only).
+            builder_prefixes = (
+                "/admin/agents",
+                "/admin/agent-assist",
+                "/admin/tool-assist",
+                "/admin/llms",
+                "/admin/teams",
+                "/admin/team-templates",
+                "/admin/team-assist",
+                "/admin/wings",
+                "/admin/departments",
+                "/admin/workflows",
+                "/admin/tools",
+                "/admin/knowledge",
+                "/admin/storages",
+                "/admin/credentials",
+                "/admin/memory/dropdown",
+            )
+            builder_ok = path.startswith(builder_prefixes) and context.can_build()
+            if (
+                path.startswith(admin_only_prefixes)
+                and not builder_ok
+                and not context.can_administer()
+            ):
                 clear_tenant_context(request)
                 return JSONResponse(
                     status_code=403,

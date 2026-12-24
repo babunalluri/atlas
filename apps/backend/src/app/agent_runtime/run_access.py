@@ -69,7 +69,7 @@ async def require_run_access(
     dashboard_id: str | None = None,
 ) -> None:
     """Raise PermissionError unless this principal may run ``config_id``."""
-    if context.can_administer():
+    if context.can_build():
         return
     membership = await MembershipRepository(session, context).get_by_user_id(context.user_id)
     if membership is not None and not membership.is_active:

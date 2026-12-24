@@ -50,7 +50,8 @@ export interface WingCatalog {
   teams: TeamSummary[];
   workflows: WorkflowSummary[];
   tools: ToolDefinition[];
-  users: TenantUser[];
+  /** null when the viewer can't manage people (builders). */
+  users: TenantUser[] | null;
 }
 
 export function WingEditor({
@@ -154,7 +155,7 @@ export function WingEditor({
       {error ? <p className="text-sm text-rose">{error}</p> : null}
 
       <nav className="flex gap-1 border-b border-line" role="tablist" aria-label="Wing sections">
-        {TABS.map((item) => (
+        {TABS.filter((item) => item.value !== "people" || catalog.users !== null).map((item) => (
           <button
             key={item.value}
             type="button"
@@ -191,7 +192,9 @@ export function WingEditor({
         />
       ) : null}
       {tab === "members" ? <MembersForm wing={wing} catalog={catalog} onSaved={setWing} /> : null}
-      {tab === "people" ? <PeopleForm wing={wing} users={catalog.users} onSaved={setWing} /> : null}
+      {tab === "people" && catalog.users ? (
+        <PeopleForm wing={wing} users={catalog.users} onSaved={setWing} />
+      ) : null}
       {tab === "dashboards" ? (
         <DashboardsPanel wingId={wing.id} initial={initialDashboards} />
       ) : null}
@@ -673,26 +676,27 @@ function PeopleForm({
   onSaved: (wing: WingDetail) => void;
 }) {
   const { getAccessToken } = useAgentOsToken();
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(wing.userIds));
-  const [q, setQ] = useState("");
+  const [granted, setGranted] = useState<Set<string>>(() => new Set(wing.userIds));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const visible = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return users.filter(
-      (user) =>
-        !needle ||
-        `${user.displayName} ${user.email ?? ""} ${user.role}`.toLowerCase().includes(needle),
-    );
-  }, [q, users]);
+  const available = useMemo(
+    () => users.filter((user) => !granted.has(user.userId)),
+    [granted, users],
+  );
+  const withAccess = useMemo(
+    () => users.filter((user) => granted.has(user.userId)),
+    [granted, users],
+  );
 
-  function toggle(userId: string) {
-    setSelected((current) => {
+  function change(userIds: string[], add: boolean) {
+    setGranted((current) => {
       const next = new Set(current);
-      if (next.has(userId)) next.delete(userId);
-      else next.add(userId);
+      for (const id of userIds) {
+        if (add) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
     setSaved(false);
@@ -703,7 +707,7 @@ function PeopleForm({
     setError(null);
     setSaved(false);
     try {
-      const next = await setWingUsers(await getAccessToken(), wing.id, [...selected]);
+      const next = await setWingUsers(await getAccessToken(), wing.id, [...granted]);
       onSaved(next);
       setSaved(true);
     } catch (reason) {
@@ -715,50 +719,169 @@ function PeopleForm({
 
   return (
     <section className="space-y-3 rounded-xl border border-line bg-raised/40 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-slate-muted">
-          People who hold this wing see it in their workspace while it is active. Admins can open
-          every wing.
-        </p>
-        <span className="mono-cell text-slate-muted">{selected.size} selected</span>
-      </div>
-      <Input value={q} placeholder="Search people…" onChange={(event) => setQ(event.target.value)} />
+      <p className="text-sm text-slate-muted">
+        People with access see this wing in their workspace while it is active. Admins and builders
+        can open every wing.
+      </p>
       {users.length === 0 ? (
         <p className="text-sm text-slate-muted">
           No users yet. Add them under <Link href="/admin/users" className="text-teal underline">Users</Link>.
         </p>
       ) : (
-        <ul className="max-h-[420px] divide-y divide-line/60 overflow-y-auto rounded-lg border border-line">
-          {visible.map((user) => (
-            <li key={user.userId}>
-              <label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-mist/70">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-[var(--color-teal)]"
-                  checked={selected.has(user.userId)}
-                  onChange={() => toggle(user.userId)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{user.displayName}</span>
-                  <span className="mono-cell block truncate text-slate-muted">
-                    {user.email ?? user.userId}
-                  </span>
-                </span>
-                {user.role === "tenant_admin" ? <Badge>admin</Badge> : null}
-                {!user.isActive ? <Badge tone="warning">inactive</Badge> : null}
-              </label>
-            </li>
-          ))}
-        </ul>
+        <div className="grid gap-3 md:grid-cols-2">
+          <PeopleList
+            title="Available users"
+            people={available}
+            action="Add"
+            onMove={(ids) => change(ids, true)}
+          />
+          <PeopleList
+            title="Users with access"
+            people={withAccess}
+            action="Revoke"
+            onMove={(ids) => change(ids, false)}
+          />
+        </div>
       )}
       <FieldError message={error ?? undefined} />
       <div className="flex items-center justify-end gap-2">
-        {saved ? <span className="text-xs text-teal">Saved</span> : null}
+        {saved ? (
+          <span role="status" className="text-xs text-teal">
+            Saved
+          </span>
+        ) : null}
         <Button variant="accent" icon={<SaveIcon />} disabled={busy} onClick={() => void save()}>
           {busy ? "Saving…" : "Save people"}
         </Button>
       </div>
     </section>
+  );
+}
+
+function PeopleList({
+  title,
+  people,
+  action,
+  onMove,
+}: {
+  title: string;
+  people: TenantUser[];
+  action: "Add" | "Revoke";
+  onMove: (userIds: string[]) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const visible = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return people.filter(
+      (user) =>
+        !needle ||
+        `${user.displayName} ${user.email ?? ""} ${user.designation} ${user.departmentName ?? ""}`
+          .toLowerCase()
+          .includes(needle),
+    );
+  }, [people, q]);
+  const pickedHere = visible.filter((user) => picked.has(user.userId));
+  const allPicked = visible.length > 0 && pickedHere.length === visible.length;
+  const listId = title.toLowerCase().replace(/\s+/g, "-");
+
+  function move(ids: string[]) {
+    onMove(ids);
+    setPicked((current) => {
+      const next = new Set(current);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col rounded-lg border border-line">
+      <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+        <h3 className="text-sm font-semibold">
+          {title} <span className="mono-cell text-slate-muted">({people.length})</span>
+        </h3>
+        <Button
+          size="sm"
+          variant={action === "Add" ? "accent" : "secondary"}
+          disabled={pickedHere.length === 0}
+          onClick={() => move(pickedHere.map((user) => user.userId))}
+        >
+          {action} {pickedHere.length > 0 ? pickedHere.length : ""}
+        </Button>
+      </div>
+      <div className="space-y-2 px-3 py-2">
+        <Input
+          value={q}
+          aria-label={`Search ${title.toLowerCase()}`}
+          placeholder="Search…"
+          onChange={(event) => setQ(event.target.value)}
+        />
+        <label className="flex items-center gap-2 text-xs text-slate-muted">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-[var(--color-teal)]"
+            checked={allPicked}
+            disabled={visible.length === 0}
+            onChange={() =>
+              setPicked((current) => {
+                const next = new Set(current);
+                for (const user of visible) {
+                  if (allPicked) next.delete(user.userId);
+                  else next.add(user.userId);
+                }
+                return next;
+              })
+            }
+          />
+          Select all
+        </label>
+      </div>
+      <ul
+        aria-label={title}
+        id={listId}
+        className="max-h-[360px] flex-1 divide-y divide-line/60 overflow-y-auto border-t border-line"
+      >
+        {visible.map((user) => (
+          <li key={user.userId} className="flex items-center gap-2 px-3 py-1.5 hover:bg-mist/70">
+            <input
+              type="checkbox"
+              aria-label={`Select ${user.displayName}`}
+              className="size-3.5 accent-[var(--color-teal)]"
+              checked={picked.has(user.userId)}
+              onChange={() =>
+                setPicked((current) => {
+                  const next = new Set(current);
+                  if (next.has(user.userId)) next.delete(user.userId);
+                  else next.add(user.userId);
+                  return next;
+                })
+              }
+            />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{user.displayName}</span>
+              <span className="mono-cell block truncate text-slate-muted">
+                {[user.email ?? user.userId, user.departmentName].filter(Boolean).join(" · ")}
+              </span>
+            </span>
+            {!user.isActive ? <Badge tone="warning">disabled</Badge> : null}
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={`${action} ${user.displayName}`}
+              title={action}
+              onClick={() => move([user.userId])}
+            >
+              {action === "Add" ? "+" : "×"}
+            </Button>
+          </li>
+        ))}
+        {visible.length === 0 ? (
+          <li className="px-3 py-4 text-center text-xs text-slate-muted">
+            {people.length === 0 ? "Nobody here" : "No one matches"}
+          </li>
+        ) : null}
+      </ul>
+    </div>
   );
 }
 

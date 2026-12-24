@@ -738,8 +738,8 @@ def create_app() -> FastAPI:
             )
             set_tenant_context(context)
 
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
         durable_user_id = runtime_user_id(context)
         durable_session_id = runtime_session_id(context, session_id)
 
@@ -787,7 +787,7 @@ def create_app() -> FastAPI:
                     raise ValueError("version_id or agent_config_id is required")
                 version_row = await AgentRepository(session, context).get_version(
                     uuid.UUID(resolved_version_id),
-                    allow_draft=preview and context.can_administer(),
+                    allow_draft=preview and context.can_build(),
                 )
                 if version_row is None:
                     raise LookupError("Agent version not found for tenant")
@@ -908,8 +908,8 @@ def create_app() -> FastAPI:
                 settings=settings,
             )
             set_tenant_context(context)
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
 
         async with SessionFactory() as session:
             if session.bind and session.bind.dialect.name == "postgresql":
@@ -956,7 +956,7 @@ def create_app() -> FastAPI:
                 version = await repo.get_version(version_uuid, allow_draft=preview)
                 if version is None:
                     raise LookupError("Team version not found")
-                if not context.can_administer():
+                if not context.can_build():
                     membership = await MembershipRepository(
                         session, context
                     ).get_by_user_id(context.user_id)
@@ -1042,8 +1042,8 @@ def create_app() -> FastAPI:
                 settings=settings,
             )
             set_tenant_context(context)
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
 
         async with SessionFactory() as session:
             if session.bind and session.bind.dialect.name == "postgresql":
@@ -1095,7 +1095,7 @@ def create_app() -> FastAPI:
                 version = await repo.get_version(version_uuid, allow_draft=preview)
                 if version is None:
                     raise LookupError("Workflow version not found")
-                if not context.can_administer():
+                if not context.can_build():
                     membership = await MembershipRepository(
                         session, context
                     ).get_by_user_id(context.user_id)
@@ -1368,8 +1368,8 @@ def create_app() -> FastAPI:
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         context = await _resolve_tenant_for_run(request, authorization)
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
         path = request.url.path
         durable_user_id = runtime_user_id(context)
         durable_session_id = runtime_session_id(context, session_id)

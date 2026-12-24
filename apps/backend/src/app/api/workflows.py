@@ -21,7 +21,7 @@ from app.api.schemas import (
     WorkflowVersionSummaryOut,
 )
 from app.auth.dependencies import require_roles
-from app.db.models import Role, WorkflowConfig, WorkflowVersion
+from app.db.models import BUILD_ROLES, Role, WorkflowConfig, WorkflowVersion
 from app.db.repositories import (
     AgentRepository,
     TeamRepository,
@@ -155,9 +155,7 @@ async def workflow_config_out(
 
 @router.get("/catalog", response_model=WorkflowCatalogPageOut)
 async def list_workflow_catalog(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
     q: str | None = None,
     status: str = "all",
@@ -203,9 +201,7 @@ async def list_workflow_catalog(
 
 @router.get("", response_model=list[WorkflowConfigOut])
 async def list_workflows(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[WorkflowConfigOut]:
     repo = WorkflowRepository(session, context)
@@ -255,9 +251,7 @@ async def replace_workflow_assignments(
 @router.post("", response_model=WorkflowConfigOut, status_code=201)
 async def create_workflow(
     body: WorkflowCreateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -279,9 +273,7 @@ async def create_workflow(
 @router.get("/{workflow_id}", response_model=WorkflowConfigOut)
 async def get_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -294,9 +286,7 @@ async def get_workflow(
 @router.post("/{workflow_id}/clone", response_model=WorkflowConfigOut, status_code=201)
 async def clone_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -342,9 +332,7 @@ async def clone_workflow(
 async def update_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowUpdateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -376,9 +364,7 @@ async def update_workflow(
 @router.post("/{workflow_id}/publish", response_model=WorkflowConfigOut)
 async def publish_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -397,9 +383,7 @@ async def publish_workflow(
 @router.get("/{workflow_id}/versions", response_model=list[WorkflowVersionSummaryOut])
 async def list_workflow_versions(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[WorkflowVersionSummaryOut]:
     repo = WorkflowRepository(session, context)
@@ -427,9 +411,7 @@ async def list_workflow_versions(
 async def get_workflow_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowVersionOut:
     repo = WorkflowRepository(session, context)
@@ -449,9 +431,7 @@ async def restore_workflow_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
     body: WorkflowRestoreIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
@@ -469,9 +449,7 @@ async def restore_workflow_version(
 @router.delete("/{workflow_id}", status_code=204)
 async def delete_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> None:
     repo = WorkflowRepository(session, context)

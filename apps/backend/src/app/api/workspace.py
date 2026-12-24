@@ -30,6 +30,7 @@ class WorkspaceInfoOut(BaseModel):
     can_administer: bool
     # Support desk access (admins and support_l1 / support_l2).
     can_support: bool = False
+    can_build: bool = False
     timezone: str = "UTC"
     tenant_timezone: str = "UTC"
 
@@ -67,6 +68,7 @@ async def get_workspace(
         role=context.role,
         can_administer=context.can_administer(),
         can_support=context.can_support(),
+        can_build=context.can_build(),
         timezone=user_tz,
         tenant_timezone=tenant_tz,
     )

@@ -23,7 +23,7 @@ from app.api.copy_helpers import unique_copy_slug
 from app.api.schemas import TeamConfigOut
 from app.api.teams import team_config_out
 from app.auth.dependencies import require_roles
-from app.db.models import AgentConfig, Role, TeamTemplate, TeamVersion, ToolDefinition
+from app.db.models import BUILD_ROLES, AgentConfig, TeamTemplate, TeamVersion, ToolDefinition
 from app.db.repositories import AgentRepository, TeamRepository, new_id, validate_slug
 from app.db.session import tenant_session
 from app.teams import assist
@@ -34,7 +34,7 @@ from app.tenancy.context import TenantContext
 logger = logging.getLogger(__name__)
 
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 

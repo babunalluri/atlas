@@ -23,6 +23,12 @@ class TenantContext:
             "agent_os:admin"
         )
 
+    def can_build(self) -> bool:
+        """Builds the AI workspace: admins, and builders (people with the builder role)."""
+        return self.can_administer() or (
+            self.principal_type == "user" and self.role == Role.builder
+        )
+
     def can_approve(self) -> bool:
         return self.can_administer()
 

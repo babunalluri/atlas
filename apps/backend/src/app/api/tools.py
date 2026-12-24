@@ -23,7 +23,7 @@ from app.api.schemas import (
 )
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
-from app.db.models import Role, ToolDefinition
+from app.db.models import BUILD_ROLES, ToolDefinition
 from app.db.repositories import (
     CredentialRepository,
     PlatformPythonPackageRepository,
@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/tools", tags=["admin-tools"])
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 

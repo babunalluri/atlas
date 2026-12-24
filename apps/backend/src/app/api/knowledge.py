@@ -30,13 +30,13 @@ from app.auth.dependencies import require_roles
 from app.core.logging import get_logger
 from app.core.settings import get_settings
 from app.db.models import (
+    BUILD_ROLES,
     AgentConfig,
     AgentVersion,
     KnowledgeBase,
     KnowledgeChunk,
     KnowledgeCrawl,
     KnowledgeSource,
-    Role,
     TeamConfig,
     TeamVersion,
 )
@@ -52,7 +52,7 @@ logger = get_logger(__name__)
 
 router = APIRouter(prefix="/admin/knowledge", tags=["admin-knowledge"])
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 

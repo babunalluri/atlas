@@ -2,6 +2,7 @@ import { AdminView } from "@/components/layout/AdminView";
 import { WingEditor } from "@/components/wings/WingEditor";
 import { ApiError } from "@/lib/agentos/client";
 import {
+  getWorkspaceInfo,
   listTeams,
   listTenantUsers,
   listToolDefinitions,
@@ -17,12 +18,21 @@ async function render(token: string, wingId: string) {
     }
     throw reason;
   });
+  // Only admins choose people; builders get the wing without the People tab.
+  const loadUsers = async () => {
+    const workspace = await getWorkspaceInfo(token).catch(() => null);
+    if (workspace?.can_administer === false) return null;
+    return listTenantUsers(token).catch((reason: unknown) => {
+      if (reason instanceof ApiError && reason.status === 403) return null;
+      throw reason;
+    });
+  };
   const [departments, teams, workflows, tools, users, dashboards] = await Promise.all([
     listDepartments(token),
     listTeams(token),
     listWorkflows(token),
     listToolDefinitions(token),
-    listTenantUsers(token),
+    loadUsers(),
     listWingDashboards(token, wing.id),
   ]);
   return (

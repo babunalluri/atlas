@@ -19,7 +19,7 @@ from app.api.schemas import (
     ToolBindingIn,
 )
 from app.auth.dependencies import require_roles
-from app.db.models import Role, TeamConfig, TeamVersion
+from app.db.models import BUILD_ROLES, TeamConfig, TeamVersion
 from app.db.repositories import AgentRepository, TeamRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids
@@ -123,9 +123,7 @@ async def _check_knowledge(
 
 @router.get("/catalog", response_model=TeamCatalogPageOut)
 async def list_team_catalog(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
     q: str | None = None,
     status: str = "all",
@@ -175,9 +173,7 @@ async def list_team_catalog(
 
 @router.get("", response_model=list[TeamConfigOut])
 async def list_teams(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[TeamConfigOut]:
     repo = TeamRepository(session, context)
@@ -187,9 +183,7 @@ async def list_teams(
 @router.post("", response_model=TeamConfigOut, status_code=201)
 async def create_team(
     body: TeamCreateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -214,9 +208,7 @@ async def create_team(
 @router.get("/{team_id}", response_model=TeamConfigOut)
 async def get_team(
     team_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -229,9 +221,7 @@ async def get_team(
 @router.post("/{team_id}/clone", response_model=TeamConfigOut, status_code=201)
 async def clone_team(
     team_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -291,9 +281,7 @@ async def clone_team(
 async def update_team(
     team_id: uuid.UUID,
     body: TeamUpdateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -370,9 +358,7 @@ async def update_team(
 @router.post("/{team_id}/publish", response_model=TeamConfigOut)
 async def publish_team(
     team_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -391,9 +377,7 @@ async def publish_team(
 @router.get("/{team_id}/versions", response_model=list[TeamVersionSummaryOut])
 async def list_team_versions(
     team_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[TeamVersionSummaryOut]:
     repo = TeamRepository(session, context)
@@ -421,9 +405,7 @@ async def list_team_versions(
 async def get_team_version(
     team_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamVersionOut:
     repo = TeamRepository(session, context)
@@ -442,9 +424,7 @@ async def restore_team_version(
     team_id: uuid.UUID,
     version_id: uuid.UUID,
     body: TeamRestoreIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
@@ -462,9 +442,7 @@ async def restore_team_version(
 @router.delete("/{team_id}", status_code=204)
 async def delete_team(
     team_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> None:
     repo = TeamRepository(session, context)

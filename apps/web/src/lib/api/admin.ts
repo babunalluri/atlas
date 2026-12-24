@@ -1399,6 +1399,11 @@ interface BackendTenantUser {
   role: AssignableRole;
   is_active: boolean;
   timezone?: string;
+  department_id?: string | null;
+  department_name?: string | null;
+  designation?: string;
+  status?: "active" | "pending" | "disabled";
+  last_login_at?: string | null;
   invite_pending?: boolean;
   temporary_password?: string | null;
   sign_in_url?: string | null;
@@ -1419,6 +1424,11 @@ function mapTenantUser(row: BackendTenantUser): TenantUser {
     role: row.role,
     isActive: row.is_active,
     timezone: row.timezone || "UTC",
+    departmentId: row.department_id ?? null,
+    departmentName: row.department_name ?? null,
+    designation: row.designation ?? "",
+    status: row.status ?? (row.is_active ? (row.invite_pending ? "pending" : "active") : "disabled"),
+    lastLoginAt: row.last_login_at ?? null,
     invitePending: Boolean(row.invite_pending),
     temporaryPassword: row.temporary_password ?? null,
     signInUrl: row.sign_in_url ?? null,
@@ -1466,6 +1476,8 @@ export async function createTenantUser(
         role: input.role,
         is_active: input.isActive,
         timezone: input.timezone || "UTC",
+        department_id: input.departmentId || null,
+        designation: input.designation?.trim() ?? "",
         workflow_ids: input.workflowIds,
         team_ids: input.teamIds,
         ...(input.wingIds ? { wing_ids: input.wingIds } : {}),
@@ -1500,6 +1512,10 @@ export async function updateTenantUser(
         ...(input.role !== undefined ? { role: input.role } : {}),
         ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
         ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.departmentId !== undefined
+          ? { department_id: input.departmentId || null }
+          : {}),
+        ...(input.designation !== undefined ? { designation: input.designation.trim() } : {}),
         ...(input.workflowIds !== undefined
           ? { workflow_ids: input.workflowIds }
           : {}),
@@ -1543,6 +1559,119 @@ export async function createTenantUserSignInLink(
     { accessToken, method: "POST" },
   );
   return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+/** Resend the invitation to someone who has never signed in. */
+export async function resendTenantUserInvite(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/invite`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+/** Email a password reset link (the link also comes back, for when email is off). */
+export async function sendTenantUserPasswordReset(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/password-reset`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+export type UsersSummary = {
+  total: number;
+  admins: number;
+  regular: number;
+  recent: number;
+  departments: number;
+  serviceAccounts: number;
+};
+
+export async function getUsersSummary(accessToken: string): Promise<UsersSummary> {
+  const row = await apiFetch<{
+    total: number;
+    admins: number;
+    regular: number;
+    recent: number;
+    departments: number;
+    service_accounts: number;
+  }>("/admin/users/summary", { accessToken });
+  return {
+    total: row.total,
+    admins: row.admins,
+    regular: row.regular,
+    recent: row.recent,
+    departments: row.departments,
+    serviceAccounts: row.service_accounts,
+  };
+}
+
+export type UserWingAccess = {
+  id: string;
+  name: string;
+  slug: string;
+  designation: string;
+  category: string | null;
+  status: string;
+  department: string | null;
+  teams: string[];
+  flows: string[];
+  tools: string[];
+  assigned: boolean;
+};
+
+export async function getUserWingAccess(
+  accessToken: string,
+  membershipId: string,
+): Promise<UserWingAccess[]> {
+  return apiFetch<UserWingAccess[]>(`/admin/users/${membershipId}/wings`, { accessToken });
+}
+
+export type KeptAbout = {
+  memoryFacts: number;
+  memoryWaiting: number;
+  impressions: number;
+  impressionFacts: number;
+  agentMemories: number | null;
+  connectedApps: number;
+  personalSecrets: number;
+  personalSchedules: number;
+  lastLearnedAt: string | null;
+};
+
+export async function getKeptAboutUser(
+  accessToken: string,
+  membershipId: string,
+): Promise<KeptAbout> {
+  const row = await apiFetch<{
+    memory_facts: number;
+    memory_waiting: number;
+    impressions: number;
+    impression_facts: number;
+    agent_memories: number | null;
+    connected_apps: number;
+    personal_secrets: number;
+    personal_schedules: number;
+    last_learned_at: string | null;
+  }>(`/admin/users/${membershipId}/kept`, { accessToken });
+  return {
+    memoryFacts: row.memory_facts,
+    memoryWaiting: row.memory_waiting,
+    impressions: row.impressions,
+    impressionFacts: row.impression_facts,
+    agentMemories: row.agent_memories,
+    connectedApps: row.connected_apps,
+    personalSecrets: row.personal_secrets,
+    personalSchedules: row.personal_schedules,
+    lastLearnedAt: row.last_learned_at,
+  };
 }
 
 export async function setTenantUserPassword(
@@ -3458,10 +3587,11 @@ export interface WorkspaceInfo {
   branding: Record<string, unknown>;
   email_inbound_domain?: string | null;
   user_id?: string;
-  role?: "platform_admin" | "tenant_admin" | "end_user" | "support_l1" | "support_l2";
+  role?: "platform_admin" | "tenant_admin" | "end_user" | "support_l1" | "support_l2" | "builder";
   can_administer?: boolean;
   /** Admins and support_l1 / support_l2 users: may open the Support Tickets desk. */
   can_support?: boolean;
+  can_build?: boolean;
   timezone?: string;
   tenant_timezone?: string;
 }

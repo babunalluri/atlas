@@ -151,9 +151,11 @@ def wing_granted_targets(tenant_id: uuid.UUID, user_id: str, column: Any) -> Sel
 
 # Roles a workspace admin can give a user (platform_admin is never assignable here).
 ASSIGNABLE_ROLES = frozenset(
-    {Role.tenant_admin, Role.end_user, Role.support_l1, Role.support_l2}
+    {Role.tenant_admin, Role.builder, Role.end_user, Role.support_l1, Role.support_l2}
 )
-ASSIGNABLE_ROLES_ERROR = "Tenant users must be tenant_admin, end_user, support_l1 or support_l2"
+ASSIGNABLE_ROLES_ERROR = (
+    "Tenant users must be tenant_admin, builder, end_user, support_l1 or support_l2"
+)
 
 
 class TenantRepository:
@@ -1377,6 +1379,8 @@ class MembershipRepository(TenantRepository):
         is_active: bool = True,
         phone: str | None = None,
         timezone: str = "UTC",
+        department_id: uuid.UUID | None = None,
+        designation: str = "",
     ) -> Membership:
         existing = await self.get_by_user_id(user_id)
         if existing is not None:
@@ -1393,6 +1397,8 @@ class MembershipRepository(TenantRepository):
             timezone=timezone,
             role=role,
             is_active=is_active,
+            department_id=department_id,
+            designation=" ".join(designation.split()),
         )
         self.session.add(membership)
         await self.session.flush()
@@ -1415,6 +1421,9 @@ class MembershipRepository(TenantRepository):
         is_active: bool | None = None,
         timezone: str | None = None,
         clear_phone: bool = False,
+        department_id: uuid.UUID | None = None,
+        set_department: bool = False,
+        designation: str | None = None,
     ) -> Membership | None:
         membership = await self.get(membership_id)
         if membership is None:
@@ -1435,6 +1444,10 @@ class MembershipRepository(TenantRepository):
             membership.role = role
         if is_active is not None:
             membership.is_active = is_active
+        if set_department:
+            membership.department_id = department_id
+        if designation is not None:
+            membership.designation = " ".join(designation.split())
         await self.session.flush()
         await self.audit(
             action="user.update",

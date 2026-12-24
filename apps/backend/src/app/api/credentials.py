@@ -9,7 +9,7 @@ from app.api.schemas import CredentialCreateIn, CredentialOut
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
 from app.credentials.provider import AwsKmsCipher, CredentialCipher, LocalFernetCipher
-from app.db.models import Role, TenantCredential
+from app.db.models import BUILD_ROLES, TenantCredential
 from app.db.repositories import CredentialRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
@@ -39,9 +39,7 @@ def _out(row: TenantCredential) -> CredentialOut:
 
 @router.get("", response_model=list[CredentialOut])
 async def list_credentials(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> list[CredentialOut]:
     rows = await CredentialRepository(session, context).list()
@@ -51,9 +49,7 @@ async def list_credentials(
 @router.post("", response_model=CredentialOut, status_code=201)
 async def create_credential(
     body: CredentialCreateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> CredentialOut:
@@ -74,9 +70,7 @@ async def create_credential(
 @router.delete("/{credential_id}", status_code=204)
 async def delete_credential(
     credential_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> None:
     try:

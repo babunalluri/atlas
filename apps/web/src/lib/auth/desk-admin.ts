@@ -22,8 +22,35 @@ export const SUPPORT_DESK_HREF = "/admin/support-tickets";
 type DeskWorkspace = {
   can_administer?: boolean;
   can_support?: boolean;
+  can_build?: boolean;
   role?: string | null;
 } | null | undefined;
+
+/** Builder home: builders get the admin app with only the build pages. */
+export const BUILDER_HOME_HREF = "/admin/wings";
+
+/** The admin pages a builder may open (the API allows the same, and no more). */
+export const BUILDER_HREFS = [
+  "/admin/wings",
+  "/admin/teams",
+  "/admin/workflows",
+  "/admin/agents",
+  "/admin/tools",
+  "/admin/llms",
+  "/admin/knowledge",
+  "/admin/storages",
+  "/admin/credentials",
+] as const;
+
+/** Builds the AI workspace but doesn't administer it (people, billing, alerts…). */
+export function isBuilderOnly(workspace: DeskWorkspace): boolean {
+  if (!workspace || canOpenOrgAdmin(workspace)) return false;
+  return workspace.can_build === true || workspace.role === "builder";
+}
+
+export function builderMayOpen(pathname: string): boolean {
+  return BUILDER_HREFS.some((href) => pathname === href || pathname.startsWith(`${href}/`));
+}
 
 /**
  * Which support desk this person works: "admin" (sees every ticket),
@@ -45,12 +72,13 @@ export function isSupportOnly(workspace: DeskWorkspace): boolean {
   return desk === "support_l1" || desk === "support_l2";
 }
 
-/** May open /admin at all: admins, and support users (desk only). */
+/** May open /admin at all: admins, builders (build pages only) and support users (desk only). */
 export function canOpenAdminApp(workspace: DeskWorkspace): boolean {
-  return supportDesk(workspace) !== null;
+  return supportDesk(workspace) !== null || isBuilderOnly(workspace);
 }
 
-/** Where the "Admin" / "Support desk" link in the workspace should go. */
+/** Where the "Admin" / "Build" / "Support desk" link in the workspace should go. */
 export function adminHomeHref(workspace: DeskWorkspace): string {
+  if (isBuilderOnly(workspace)) return BUILDER_HOME_HREF;
   return isSupportOnly(workspace) ? SUPPORT_DESK_HREF : ORG_ADMIN_HREF;
 }

@@ -38,6 +38,7 @@ export async function destinationAfterSignIn(
         slug: workspace.slug || status?.tenant_slug || null,
         can_administer: workspace.can_administer,
         can_support: workspace.can_support,
+        can_build: workspace.can_build,
         role: workspace.role ?? null,
       };
     },

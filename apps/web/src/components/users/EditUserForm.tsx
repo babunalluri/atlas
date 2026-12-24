@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { FieldError, FieldHint, Input, Label, Select } from "@/components/ui/Field";
 import { CloseIcon, SaveIcon } from "@/components/ui/icons";
 import { ROLE_OPTIONS, type TenantUser, type TenantUserInput } from "@/lib/api/types";
+import type { Department } from "@/lib/api/wings";
 import { formatApiError } from "@/lib/agentos/client";
 import { passwordError } from "@/components/users/SetPasswordForm";
 import {
@@ -14,15 +15,22 @@ import {
 export function EditUserForm({
   user,
   takenEmails = [],
+  departments = [],
+  isSelf = false,
   onSubmit,
   onCancel,
 }: {
   user: TenantUser;
   takenEmails?: string[];
+  departments?: Department[];
+  /** Editing yourself: the role is locked so nobody locks themselves out. */
+  isSelf?: boolean;
   onSubmit: (values: {
     displayName: string;
     email: string;
     role: TenantUserInput["role"];
+    departmentId: string | null;
+    designation: string;
     password?: string;
     passwordConfirm?: string;
   }) => Promise<void>;
@@ -31,6 +39,8 @@ export function EditUserForm({
   const [displayName, setDisplayName] = useState(user.displayName);
   const [email, setEmail] = useState(user.email ?? "");
   const [role, setRole] = useState<TenantUserInput["role"]>(user.role);
+  const [departmentId, setDepartmentId] = useState(user.departmentId ?? "");
+  const [designation, setDesignation] = useState(user.designation ?? "");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,6 +77,8 @@ export function EditUserForm({
         displayName: displayName.trim(),
         email: email.trim(),
         role,
+        departmentId: departmentId || null,
+        designation: designation.trim(),
         ...(password
           ? { password, passwordConfirm }
           : {}),
@@ -102,11 +114,37 @@ export function EditUserForm({
           />
           {error && /email/i.test(error) ? <FieldError message={error} /> : null}
         </div>
+        <div>
+          <Label htmlFor="edit-department">Department</Label>
+          <Select
+            id="edit-department"
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+          >
+            <option value="">No department</option>
+            {departments.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="edit-designation">Designation</Label>
+          <Input
+            id="edit-designation"
+            value={designation}
+            maxLength={120}
+            placeholder="e.g. Software Engineer, Product Manager"
+            onChange={(event) => setDesignation(event.target.value)}
+          />
+        </div>
         <div className="sm:col-span-2">
           <Label htmlFor="edit-role">Role</Label>
           <Select
             id="edit-role"
             value={role}
+            disabled={isSelf}
             onChange={(event) =>
               setRole(event.target.value as TenantUserInput["role"])
             }
@@ -117,6 +155,11 @@ export function EditUserForm({
               </option>
             ))}
           </Select>
+          <FieldHint>
+            {isSelf
+              ? "You can't change your own role."
+              : ROLE_OPTIONS.find((option) => option.value === role)?.hint}
+          </FieldHint>
         </div>
         {canSetPassword ? (
           <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">

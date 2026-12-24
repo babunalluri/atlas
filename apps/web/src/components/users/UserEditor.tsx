@@ -14,11 +14,14 @@ import {
 import { PlusIcon, RefreshIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import {
   createTenantUser,
-  createTenantUserSignInLink,
   deleteTenantUser,
+  type KeptAbout,
+  resendTenantUserInvite,
+  sendTenantUserPasswordReset,
   type SignInLink,
   syncTenantUserIdentity,
   updateTenantUser,
+  type UserWingAccess,
 } from "@/lib/api/admin";
 import {
   isProtectedAdminRole,
@@ -36,7 +39,9 @@ import {
   isTakenEmail,
 } from "@/lib/validation/email";
 import { formatRelative } from "@/lib/utils";
-import type { WingSummary } from "@/lib/api/wings";
+import type { Department, WingSummary } from "@/lib/api/wings";
+import { KeptAboutSection, WingAccessTable } from "@/components/users/UserAccess";
+import { cn } from "@/lib/utils";
 import { UserVaultSection } from "@/components/vault/UserVaultSection";
 import { DeleteUserDialog } from "@/components/users/DeleteUserDialog";
 import { passwordError } from "@/components/users/SetPasswordForm";
@@ -53,6 +58,10 @@ export function UserEditor({
   mode,
   defaultDisplayName = "",
   takenEmails = [],
+  departments = [],
+  wingAccess = null,
+  kept = null,
+  meId = null,
 }: {
   initial?: TenantUser;
   workflows: WorkflowSummary[];
@@ -61,6 +70,13 @@ export function UserEditor({
   mode: "create" | "edit";
   defaultDisplayName?: string;
   takenEmails?: string[];
+  departments?: Department[];
+  /** Edit: every wing with what it gives and whether they hold it. */
+  wingAccess?: UserWingAccess[] | null;
+  /** Edit: counts of what is kept only for them. */
+  kept?: KeptAbout | null;
+  /** The signed-in admin's user id (nobody changes their own role or removes themselves). */
+  meId?: string | null;
 }) {
   const router = useRouter();
   const { getAccessToken } = useAgentOsToken();
@@ -75,6 +91,8 @@ export function UserEditor({
           role: initial.role,
           isActive: initial.isActive,
           timezone: initial.timezone || browserTimezone(),
+          departmentId: initial.departmentId,
+          designation: initial.designation,
           workflowIds: initial.workflowIds,
           teamIds: initial.teamIds,
           wingIds: initial.wingIds,
@@ -86,6 +104,8 @@ export function UserEditor({
           role: "end_user",
           isActive: true,
           timezone: browserTimezone(),
+          departmentId: null,
+          designation: "",
           workflowIds: [],
           teamIds: [],
           wingIds: [],
@@ -98,6 +118,9 @@ export function UserEditor({
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [link, setLink] = useState<SignInLink | null>(null);
+  const [accountType, setAccountType] = useState<"human" | "service">("human");
+  const [initialAccess, setInitialAccess] = useState<"invite" | "password">("invite");
+  const isSelf = mode === "edit" && Boolean(initial) && initial?.userId === meId;
   const [copied, setCopied] = useState(false);
   const needsIdentitySync =
     mode === "edit" &&
@@ -164,7 +187,12 @@ export function UserEditor({
     setBanner(null);
     setCopied(false);
     try {
-      setLink(await createTenantUserSignInLink(await getAccessToken(), initial.id));
+      const token = await getAccessToken();
+      setLink(
+        initial.status === "pending"
+          ? await resendTenantUserInvite(token, initial.id)
+          : await sendTenantUserPasswordReset(token, initial.id),
+      );
     } catch (reason) {
       showError(formatApiError(reason, "Could not create a sign-in link"));
     } finally {
@@ -211,6 +239,10 @@ export function UserEditor({
       showError(EMAIL_ALREADY_IN_USE);
       return;
     }
+    if (mode === "create" && initialAccess === "password" && !password) {
+      showError("Enter a password, or send an invitation instead");
+      return;
+    }
     if (password || passwordConfirm) {
       const mismatch = passwordError(password, passwordConfirm);
       if (mismatch) {
@@ -226,8 +258,7 @@ export function UserEditor({
         const created = await createTenantUser(token, {
           ...form,
           email: nextEmail,
-          password,
-          passwordConfirm,
+          ...(initialAccess === "password" ? { password, passwordConfirm } : {}),
         });
         if (created.signInUrl) {
           window.sessionStorage.setItem(
@@ -243,9 +274,10 @@ export function UserEditor({
         displayName: form.displayName,
         email: nextEmail || "",
         phone: form.phone?.trim() || "",
-        role: form.role,
-        isActive: form.isActive,
+        ...(isSelf ? {} : { role: form.role, isActive: form.isActive }),
         timezone: form.timezone,
+        departmentId: form.departmentId ?? null,
+        designation: form.designation ?? "",
         workflowIds: form.workflowIds,
         teamIds: form.teamIds,
         wingIds: form.wingIds,
@@ -261,6 +293,8 @@ export function UserEditor({
         role: updated.role,
         isActive: updated.isActive,
         timezone: updated.timezone || "UTC",
+        departmentId: updated.departmentId,
+        designation: updated.designation,
         workflowIds: updated.workflowIds,
         teamIds: updated.teamIds,
         wingIds: updated.wingIds,
@@ -311,6 +345,8 @@ export function UserEditor({
         role: updated.role,
         isActive: updated.isActive,
         timezone: updated.timezone || "UTC",
+        departmentId: updated.departmentId,
+        designation: updated.designation,
         workflowIds: updated.workflowIds,
         teamIds: updated.teamIds,
         wingIds: updated.wingIds,
@@ -352,10 +388,23 @@ export function UserEditor({
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-muted">
             {mode === "edit" && initial ? (
               <>
-                <Badge tone={form.isActive ? "success" : "warning"}>
-                  {form.isActive ? "active" : "inactive"}
+                <Badge
+                  tone={
+                    initial.status === "active"
+                      ? "success"
+                      : initial.status === "pending"
+                        ? "warning"
+                        : "danger"
+                  }
+                >
+                  {initial.status}
                 </Badge>
                 <Badge tone={roleBadge(form.role).tone}>{roleBadge(form.role).label}</Badge>
+                <span>
+                  {[initial.email, initial.designation, initial.departmentName]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
                 {initial.invitePending || needsIdentitySync ? (
                   <Badge tone="warning">not synced</Badge>
                 ) : null}
@@ -363,8 +412,8 @@ export function UserEditor({
               </>
             ) : (
               <span>
-                Enter their email and role. Set a password now, or leave it blank to get
-                an invite link they use to choose one.
+                Invite them by email so they choose their own password, or set one now so the
+                account works at once.
               </span>
             )}
           </div>
@@ -388,6 +437,7 @@ export function UserEditor({
           ) : null}
           {mode === "edit" &&
           initial &&
+          initial.isActive &&
           !needsIdentitySync &&
           !isProtectedAdminRole(initial.role) ? (
             <Button
@@ -395,9 +445,13 @@ export function UserEditor({
               size="sm"
               onClick={() => void makeSignInLink()}
               disabled={busy !== null}
-              title="A one-time link to set a password. Earlier links stop working."
+              title="A one-time link to set a password, emailed when email is set up. Earlier links stop working."
             >
-              {busy === "link" ? "Creating…" : "Sign-in link"}
+              {busy === "link"
+                ? "Sending…"
+                : initial.status === "pending"
+                  ? "Resend invitation"
+                  : "Send password reset"}
             </Button>
           ) : null}
           {mode === "edit" && needsIdentitySync ? (
@@ -411,7 +465,7 @@ export function UserEditor({
               {busy === "sync" ? "Syncing…" : "Sync to sign-in"}
             </Button>
           ) : null}
-          {mode === "edit" && initial && isProtectedAdminRole(initial.role) ? (
+          {isSelf ? null : mode === "edit" && initial && isProtectedAdminRole(initial.role) ? (
             <span title="Admin users cannot be deleted">
               <Button
                 variant="secondary"
@@ -421,7 +475,7 @@ export function UserEditor({
                 title="Admin users cannot be deleted"
                 aria-label="Admin users cannot be deleted"
               >
-                Delete
+                Remove
               </Button>
             </span>
           ) : mode === "edit" ? (
@@ -432,7 +486,7 @@ export function UserEditor({
               onClick={() => setConfirmDelete(true)}
               disabled={busy !== null}
             >
-              {busy === "delete" ? "Deleting…" : "Delete"}
+              {busy === "delete" ? "Removing…" : "Remove"}
             </Button>
           ) : null}
           <Button
@@ -440,7 +494,7 @@ export function UserEditor({
             size="sm"
             icon={mode === "create" ? <PlusIcon /> : <SaveIcon />}
             onClick={() => void save()}
-            disabled={busy !== null}
+            disabled={busy !== null || (mode === "create" && accountType === "service")}
           >
             {busy === "save"
               ? tCommon("saving")
@@ -487,6 +541,39 @@ export function UserEditor({
         </p>
       ) : null}
 
+      {mode === "create" ? (
+        <ChoiceCards
+          legend="Account type"
+          value={accountType}
+          onChange={setAccountType}
+          options={[
+            { value: "human", label: "Human user", hint: "Signs in. Invited by email." },
+            {
+              value: "service",
+              label: "Service account",
+              hint: "No sign-in. Acts only through its key, which keeps working after people leave.",
+            },
+          ]}
+        />
+      ) : null}
+
+      {mode === "create" && accountType === "service" ? (
+        <section className="rounded-xl border border-line bg-raised/40 p-3 text-sm">
+          <p>
+            Service accounts are made with their key, which is shown once. Disabling the account
+            stops its key.
+          </p>
+          <Link
+            href="/admin/service-accounts/new"
+            className={cn(buttonClassName({ variant: "accent", size: "sm" }), "mt-2")}
+          >
+            Create a service account
+          </Link>
+        </section>
+      ) : null}
+
+      {mode === "create" && accountType === "service" ? null : (
+      <>
       <section className="rounded-xl border border-line bg-raised/40 p-3">
         <div className="grid gap-2.5 sm:grid-cols-2">
           {mode === "edit" ? (
@@ -537,7 +624,62 @@ export function UserEditor({
               <FieldError message={banner} />
             ) : null}
           </div>
-          {mode === "create" ||
+          <div>
+            <Label htmlFor="department">Department</Label>
+            <Select
+              id="department"
+              value={form.departmentId ?? ""}
+              onChange={(event) =>
+                setForm((current) => ({ ...current, departmentId: event.target.value || null }))
+              }
+            >
+              <option value="">No department</option>
+              {departments.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </Select>
+            {departments.length === 0 ? (
+              <FieldHint>
+                Departments are shared with wings. Add them on a wing&apos;s profile.
+              </FieldHint>
+            ) : null}
+          </div>
+          <div>
+            <Label htmlFor="designation">Designation</Label>
+            <Input
+              id="designation"
+              value={form.designation ?? ""}
+              maxLength={120}
+              placeholder="e.g. Software Engineer, Product Manager"
+              onChange={(event) =>
+                setForm((current) => ({ ...current, designation: event.target.value }))
+              }
+            />
+          </div>
+          {mode === "create" ? (
+            <div className="sm:col-span-2">
+              <ChoiceCards
+                legend="Initial access"
+                value={initialAccess}
+                onChange={setInitialAccess}
+                options={[
+                  {
+                    value: "invite",
+                    label: "Send invitation email",
+                    hint: "They choose their own password. You also get the link to share.",
+                  },
+                  {
+                    value: "password",
+                    label: "Set password now",
+                    hint: "The account is active at once.",
+                  },
+                ]}
+              />
+            </div>
+          ) : null}
+          {(mode === "create" && initialAccess === "password") ||
           (mode === "edit" && !needsIdentitySync) ? (
             <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
               <div className="min-w-0">
@@ -553,7 +695,7 @@ export function UserEditor({
                 />
                 <FieldHint>
                   {mode === "create"
-                    ? "At least 8 characters. Leave blank to send an invite link instead."
+                    ? "At least 8 characters."
                     : "Password is optional. Leave blank to keep the current password."}
                 </FieldHint>
               </div>
@@ -601,6 +743,7 @@ export function UserEditor({
             <Select
               id="role"
               value={form.role}
+              disabled={isSelf}
               onChange={(event) =>
                 setForm((current) => ({
                   ...current,
@@ -614,11 +757,17 @@ export function UserEditor({
                 </option>
               ))}
             </Select>
+            <FieldHint>
+              {isSelf
+                ? "You can't change your own role."
+                : ROLE_OPTIONS.find((option) => option.value === form.role)?.hint}
+            </FieldHint>
           </div>
           <div>
             <Label htmlFor="active">Status</Label>
             <Select
               id="active"
+              disabled={isSelf}
               value={form.isActive ? "active" : "inactive"}
               onChange={(event) =>
                 setForm((current) => ({
@@ -628,7 +777,7 @@ export function UserEditor({
               }
             >
               <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
+              <option value="inactive">Disabled</option>
             </Select>
           </div>
         </div>
@@ -725,7 +874,13 @@ export function UserEditor({
         </ul>
       </section>
 
-      {wings.length > 0 ? (
+      {mode === "edit" && wingAccess ? (
+        <WingAccessTable
+          rows={wingAccess}
+          selected={form.wingIds ?? []}
+          onChange={(wingIds) => setForm((current) => ({ ...current, wingIds }))}
+        />
+      ) : wings.length > 0 ? (
         <section className="rounded-xl border border-line bg-raised/40 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
@@ -734,7 +889,24 @@ export function UserEditor({
                 Business roles this user holds. Active wings show in their workspace.
               </p>
             </div>
-            <Badge tone="info">{(form.wingIds ?? []).length} selected</Badge>
+            <div className="flex items-center gap-2">
+              <Badge tone="info">{(form.wingIds ?? []).length} selected</Badge>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setForm((current) => ({
+                    ...current,
+                    wingIds:
+                      (current.wingIds ?? []).length === wings.length
+                        ? []
+                        : wings.map((wing) => wing.id),
+                  }))
+                }
+              >
+                {(form.wingIds ?? []).length === wings.length ? "Clear all" : "Select all"}
+              </Button>
+            </div>
           </div>
           <ul className="max-h-72 divide-y divide-line overflow-y-auto rounded-md border border-line">
             {wings.map((wing) => (
@@ -760,6 +932,10 @@ export function UserEditor({
         </section>
       ) : null}
 
+      {mode === "edit" ? <KeptAboutSection kept={kept} /> : null}
+      </>
+      )}
+
       {confirmDelete && initial ? (
         <DeleteUserDialog
           user={{
@@ -772,5 +948,46 @@ export function UserEditor({
         />
       ) : null}
     </div>
+  );
+}
+
+function ChoiceCards<T extends string>({
+  legend,
+  value,
+  options,
+  onChange,
+}: {
+  legend: string;
+  value: T;
+  options: Array<{ value: T; label: string; hint: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset className="rounded-xl border border-line bg-raised/40 p-3">
+      <legend className="px-1 text-sm font-semibold">{legend}</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className={cn(
+              "flex cursor-pointer gap-2 rounded-lg border px-3 py-2 transition",
+              value === option.value ? "border-teal bg-teal/10" : "border-line hover:bg-mist/60",
+            )}
+          >
+            <input
+              type="radio"
+              name={legend}
+              className="mt-1 accent-teal"
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
+            <span>
+              <span className="block text-sm font-medium">{option.label}</span>
+              <span className="block text-xs text-slate-muted">{option.hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }

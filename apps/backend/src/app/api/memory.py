@@ -20,6 +20,7 @@ from app.api.actor_labels import label_for, resolve_actor_labels
 from app.auth.dependencies import require_roles, require_tenant
 from app.core.logging import get_logger
 from app.db.models import (
+    BUILD_ROLES,
     AgentConfig,
     AuditEvent,
     ConversationSession,
@@ -48,6 +49,7 @@ me_router = APIRouter(prefix="/api/me/memory", tags=["user-memory"])
 AdminContext = Annotated[
     TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
 ]
+BuildContext = Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))]
 MemberContext = Annotated[TenantContext, Depends(require_tenant)]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 
@@ -387,7 +389,8 @@ async def list_groups(context: AdminContext, session: TenantSession) -> list[Any
 
 
 @router.get("/dropdown", response_model=list[GroupOption])
-async def dropdown(context: AdminContext, session: TenantSession) -> list[Any]:
+async def dropdown(context: BuildContext, session: TenantSession) -> list[Any]:
+    """Group names for the agent and team editors (builders pick a group there too)."""
     repo = MemoryRepository(session, context)
     return [
         GroupOption(id=row.id, slug=row.slug, name=row.name, is_default=row.is_default)

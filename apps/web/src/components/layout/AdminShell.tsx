@@ -21,7 +21,13 @@ import {
 } from "@/components/layout/ThemeToggle";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { filterAdminNavItems } from "@/lib/admin-nav";
-import { isSupportOnly, SUPPORT_DESK_HREF } from "@/lib/auth/desk-admin";
+import {
+  BUILDER_HOME_HREF,
+  builderMayOpen,
+  isBuilderOnly,
+  isSupportOnly,
+  SUPPORT_DESK_HREF,
+} from "@/lib/auth/desk-admin";
 import { buttonClassName } from "@/components/ui/Button";
 import { BUTTON_ICON_CLASS, WorkspaceIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
@@ -254,7 +260,7 @@ const icons = {
   ),
 };
 
-function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
+function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builderOnly = false) {
   const t = useTranslations("nav");
   return useMemo(() => {
     const item = (
@@ -274,6 +280,30 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
         {
           label: t("groups.support"),
           items: [item(SUPPORT_DESK_HREF, "supportTickets", icons.support)],
+        },
+      ];
+    }
+    if (builderOnly) {
+      // Builders build the workspace; people, billing, monitoring stay with admins.
+      return [
+        {
+          label: t("groups.build"),
+          items: [
+            item("/admin/wings", "wings", icons.wings),
+            item("/admin/teams", "teams", icons.teams),
+            item("/admin/workflows", "workflows", icons.workflows),
+            item("/admin/agents", "agents", icons.agents),
+            item("/admin/tools", "tools", icons.tools),
+            item("/admin/llms", "llms", icons.llms),
+          ],
+        },
+        {
+          label: t("groups.configure"),
+          items: [
+            item("/admin/knowledge", "knowledge", icons.knowledge),
+            item("/admin/storages", "storages", icons.storages),
+            item("/admin/credentials", "credentials", icons.credentials),
+          ],
         },
       ];
     }
@@ -341,21 +371,23 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
       },
       ...groups,
     ];
-  }, [isPlatformAdmin, supportOnly, t]);
+  }, [builderOnly, isPlatformAdmin, supportOnly, t]);
 }
 
 function NavLinks({
   pathname,
   isPlatformAdmin,
   supportOnly,
+  builderOnly = false,
   onNavigate,
 }: {
   pathname: string;
   isPlatformAdmin: boolean;
   supportOnly: boolean;
+  builderOnly?: boolean;
   onNavigate?: () => void;
 }) {
-  const groups = useLocalizedNav(isPlatformAdmin, supportOnly);
+  const groups = useLocalizedNav(isPlatformAdmin, supportOnly, builderOnly);
   // Ignore repeat clicks while a navigation is still in flight (slow RSC).
   const pendingHref = useRef<string | null>(null);
 
@@ -434,6 +466,7 @@ export function AdminShell({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [supportOnly, setSupportOnly] = useState(false);
+  const [builderOnly, setBuilderOnly] = useState(false);
   const [selectedTenantName, setSelectedTenantName] = useState<string | null>(
     null,
   );
@@ -536,7 +569,9 @@ export function AdminShell({
           setWorkspaceHref(`/t/${slug}/chat`);
         }
         if (workspace.can_administer === false) {
-          if (isSupportOnly(workspace)) {
+          if (isBuilderOnly(workspace)) {
+            setBuilderOnly(true);
+          } else if (isSupportOnly(workspace)) {
             setSupportOnly(true);
           } else {
             router.replace(`/t/${workspace.slug}/chat`);
@@ -556,10 +591,12 @@ export function AdminShell({
     setMobileNavOpen(false);
   }, [pathname]);
 
-  const offDesk = supportOnly && !pathname.startsWith(SUPPORT_DESK_HREF);
+  const offDesk =
+    (supportOnly && !pathname.startsWith(SUPPORT_DESK_HREF)) ||
+    (builderOnly && !builderMayOpen(pathname));
   useEffect(() => {
-    if (offDesk) router.replace(SUPPORT_DESK_HREF);
-  }, [offDesk, router]);
+    if (offDesk) router.replace(builderOnly ? BUILDER_HOME_HREF : SUPPORT_DESK_HREF);
+  }, [builderOnly, offDesk, router]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -679,6 +716,7 @@ export function AdminShell({
                 pathname={pathname}
                 isPlatformAdmin={isPlatformAdmin}
                 supportOnly={supportOnly}
+                builderOnly={builderOnly}
                 onNavigate={() => setMobileNavOpen(false)}
               />
             </aside>
@@ -689,6 +727,7 @@ export function AdminShell({
             pathname={pathname}
             isPlatformAdmin={isPlatformAdmin}
             supportOnly={supportOnly}
+            builderOnly={builderOnly}
           />
         </aside>
         <main className="overlay-y-auto flex min-h-0 min-w-0 flex-1 flex-col px-5 py-8">

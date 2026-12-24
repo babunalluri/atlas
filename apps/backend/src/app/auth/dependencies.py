@@ -244,6 +244,8 @@ async def require_tenant(
 
         role = _role(claims)
         membership_role: Role | None = None
+        # A disabled member has no access here at all (not even as a plain member).
+        membership_disabled = False
         # Snapshot scalars before the session closes — commit/rollback expires
         # ORM attributes and accessing them after raises DetachedInstanceError
         # (browser then often surfaces that 500 as a vague "Failed to fetch").
@@ -300,18 +302,15 @@ async def require_tenant(
                     membership_repo = MembershipRepository(session, claim_context)
                     membership = await membership_repo.get_by_user_id(claims.sub)
                     if membership is not None:
-                        membership_role = (
-                            membership.role if membership.is_active else Role.end_user
-                        )
+                        membership_role = membership.role
+                        membership_disabled = not membership.is_active
                     elif email:
                         claimed = await membership_repo.claim_pending_by_email(
                             email=email, user_id=claims.sub
                         )
                         if claimed is not None:
                             await session.commit()
-                            membership_role = (
-                                claimed.role if claimed.is_active else Role.end_user
-                            )
+                            membership_role = claimed.role
                 except ValueError:
                     await session.rollback()
                 except Exception:
@@ -326,6 +325,10 @@ async def require_tenant(
             raise HTTPException(
                 status_code=403,
                 detail=f"Organization is not provisioned ({claims.org_id})",
+            )
+        if membership_disabled and role != Role.platform_admin:
+            raise HTTPException(
+                status_code=403, detail="Your access to this workspace is turned off"
             )
         if role != Role.platform_admin and membership_role is not None:
             role = membership_role

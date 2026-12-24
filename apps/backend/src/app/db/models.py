@@ -41,6 +41,9 @@ class Role(enum.StrEnum):
     # Neither can administer the workspace; they see an activity only through a ticket.
     support_l1 = "support_l1"
     support_l2 = "support_l2"
+    # Builds the AI workspace (wings, teams, flows, agents, tools, LLMs, knowledge,
+    # storages, credentials) but can't manage people, billing, alerts or keys.
+    builder = "builder"
 
 
 SUPPORT_ROLES = frozenset({Role.support_l1, Role.support_l2})
@@ -51,7 +54,10 @@ MEMBER_ROLES = (
     Role.end_user,
     Role.support_l1,
     Role.support_l2,
+    Role.builder,
 )
+# May build the AI workspace: admins and builders.
+BUILD_ROLES = (Role.platform_admin, Role.tenant_admin, Role.builder)
 
 
 class AgentStatus(enum.StrEnum):
@@ -113,6 +119,11 @@ class Membership(Base, TenantScoped, TimestampMixin):
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
     role: Mapped[Role] = mapped_column(Enum(Role), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Where the person sits in the business (departments are shared with wings).
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
+    designation: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     __table_args__ = (Index("uq_membership_tenant_user", "tenant_id", "user_id", unique=True),)
 
 

@@ -34,6 +34,9 @@ export function HomeHero() {
       return;
     }
     let cancelled = false;
+    // The sign-in dialog picks its own destination (admin app, build pages, support
+    // desk); only send people to their workspace if nothing has moved them yet.
+    const startedAt = window.location.pathname;
     void (async () => {
       try {
         const token = await getAccessToken();
@@ -49,6 +52,7 @@ export function HomeHero() {
         if (cancelled) return;
         const slug = workspace.slug || status.tenant_slug || "";
         const portalHref = slug ? `/t/${slug}/chat` : "/chat";
+        if (window.location.pathname !== startedAt) return;
         setMode("redirecting");
         router.replace(portalHref);
       } catch {

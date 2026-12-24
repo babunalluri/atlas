@@ -1,9 +1,17 @@
 import { notFound } from "@/lib/router";
 
 import { UserEditor } from "@/components/users/UserEditor";
-import { getTenantUser, listTeams, listTenantUsers, listWorkflows } from "@/lib/api/admin";
+import {
+  getKeptAboutUser,
+  getTenantUser,
+  getUserWingAccess,
+  getWorkspaceInfo,
+  listTeams,
+  listTenantUsers,
+  listWorkflows,
+} from "@/lib/api/admin";
 import { AdminView } from "@/components/layout/AdminView";
-import { listWings } from "@/lib/api/wings";
+import { listDepartments, listWings } from "@/lib/api/wings";
 import type { PageProps } from "@/lib/router";
 
 async function render(token: string, {
@@ -13,13 +21,18 @@ async function render(token: string, {
 }) {
   const { userId } = params;
   try {
-    const [user, workflows, teams, users, wings] = await Promise.all([
-      getTenantUser(token, userId),
-      listWorkflows(token),
-      listTeams(token),
-      listTenantUsers(token),
-      listWings(token).then((page) => page.items, () => []),
-    ]);
+    const [user, workflows, teams, users, wings, departments, wingAccess, kept, workspace] =
+      await Promise.all([
+        getTenantUser(token, userId),
+        listWorkflows(token),
+        listTeams(token),
+        listTenantUsers(token),
+        listWings(token).then((page) => page.items, () => []),
+        listDepartments(token).catch(() => []),
+        getUserWingAccess(token, userId).catch(() => null),
+        getKeptAboutUser(token, userId).catch(() => null),
+        getWorkspaceInfo(token).catch(() => null),
+      ]);
     return (
       <UserEditor
         mode="edit"
@@ -27,6 +40,10 @@ async function render(token: string, {
         workflows={workflows}
         teams={teams}
         wings={wings}
+        departments={departments}
+        wingAccess={wingAccess}
+        kept={kept}
+        meId={workspace?.user_id ?? null}
         takenEmails={users
           .filter((item) => item.id !== user.id)
           .map((item) => item.email)

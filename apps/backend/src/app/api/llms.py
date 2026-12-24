@@ -16,7 +16,7 @@ from app.api.credentials import _cipher
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
 from app.credentials.provider import AwsKmsCipher
-from app.db.models import Role, TenantLLM
+from app.db.models import BUILD_ROLES, TenantLLM
 from app.db.session import tenant_session
 from app.llms.providers import (
     PROVIDERS,
@@ -38,7 +38,7 @@ from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/llms", tags=["admin-llms"])
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
 TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
 MAX_COST = 100_000

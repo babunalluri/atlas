@@ -27,7 +27,7 @@ async def list_available_teams(
     repo = TeamRepository(session, context)
     configs = (
         [config for config in await repo.list_configs() if config.published_version_id]
-        if context.can_administer()
+        if context.can_build()
         else await repo.list_available_for_user(context.user_id)
     )
     rows: list[dict[str, object]] = []

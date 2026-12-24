@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.auth import accounts, passwords
 from app.core.settings import Settings, get_settings
 from app.db import session as db_session
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE
-from app.db.models import AuthUser, Role
+from app.db.models import AuthExternalIdentity, AuthUser, Role
 
 MIN_PASSWORD_LENGTH = passwords.MIN_PASSWORD_LENGTH
 
@@ -144,6 +144,35 @@ class IdentityAdminClient:
         async with db_session.SessionFactory() as db:
             user = await accounts.find_by_email(db, email)
         return _profile(user) if user else None
+
+    async def account_states(self, user_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """Sign-in state for these accounts: ``pending`` (invited, never signed in) and
+        ``last_login_at``. Unknown or non-account ids are left out."""
+        parsed = {uid: accounts.parse_user_id(uid) for uid in user_ids}
+        ids = [value for value in parsed.values() if value is not None]
+        if not ids:
+            return {}
+        async with db_session.SessionFactory() as db:
+            users = (await db.scalars(select(AuthUser).where(AuthUser.id.in_(ids)))).all()
+            linked = set(
+                (
+                    await db.scalars(
+                        select(AuthExternalIdentity.user_id).where(
+                            AuthExternalIdentity.user_id.in_(ids)
+                        )
+                    )
+                ).all()
+            )
+        out: dict[str, dict[str, Any]] = {}
+        for user in users:
+            out[str(user.id)] = {
+                "pending": not user.password_hash
+                and user.last_login_at is None
+                and user.id not in linked,
+                "last_login_at": user.last_login_at,
+                "enabled": user.is_active,
+            }
+        return out
 
     async def is_platform_admin_user(self, user: dict[str, Any]) -> bool:
         return bool(user.get("platform_admin"))

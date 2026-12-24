@@ -265,7 +265,7 @@ class AgentFactoryService:
         component._saas_session_state = session_state_for_user(self.context, vault)
 
     async def create(self, request: RuntimeRequest) -> Any:
-        allow_draft = request.preview and self.context.can_administer()
+        allow_draft = request.preview and self.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Agent version not found for tenant")
@@ -748,7 +748,7 @@ class TeamFactoryService:
     async def create(self, request: TeamRuntimeRequest) -> Any:
         if Team is None:
             raise RuntimeError("Agno Team runtime is unavailable")
-        allow_draft = request.preview and self.agent_factory.context.can_administer()
+        allow_draft = request.preview and self.agent_factory.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Team version not found for tenant")
@@ -920,7 +920,7 @@ class WorkflowFactoryService:
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError("Agno Workflow runtime is unavailable") from exc
 
-        allow_draft = request.preview and self.agent_factory.context.can_administer()
+        allow_draft = request.preview and self.agent_factory.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Workflow version not found for tenant")

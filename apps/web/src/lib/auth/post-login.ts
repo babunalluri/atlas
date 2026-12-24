@@ -3,6 +3,9 @@ import { tokenIsPlatformAdmin } from "@/lib/auth/access-context";
 import { safeAuthCallbackUrl } from "@/lib/auth/callback-url";
 import {
   canOpenAdminApp,
+  BUILDER_HOME_HREF,
+  builderMayOpen,
+  isBuilderOnly,
   isSupportOnly,
   ORG_ADMIN_HREF,
   SUPPORT_DESK_HREF,
@@ -38,6 +41,7 @@ export type PostLoginWorkspace = {
   slug?: string | null;
   can_administer?: boolean;
   can_support?: boolean;
+  can_build?: boolean;
   role?: string | null;
 };
 
@@ -134,6 +138,7 @@ export function allowsAdminApp(input: {
   workspace?: {
     can_administer?: boolean;
     can_support?: boolean;
+    can_build?: boolean;
     role?: string | null;
   } | null;
 }): boolean {
@@ -180,6 +185,11 @@ export async function resolvePostLoginHref(input: {
     workspace?.can_administer === false ? false : jwtAdmin;
 
   if (!canAdmin) {
+    if (isBuilderOnly(workspace)) {
+      return callback && builderMayOpen(stripLocalePrefix(callback))
+        ? callback
+        : BUILDER_HOME_HREF;
+    }
     if (isSupportOnly(workspace)) {
       return callback && callback.includes(SUPPORT_DESK_HREF) ? callback : SUPPORT_DESK_HREF;
     }
