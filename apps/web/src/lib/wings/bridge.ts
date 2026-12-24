@@ -105,20 +105,37 @@ export const BRIDGE_SDK = `(function () {
 })();`;
 
 /**
- * The dashboard HTML with the SDK script placed first, so `window.atlas`
- * exists before any of the dashboard's own scripts run. The doctype stays
- * first so the page does not drop into quirks mode.
+ * What a dashboard may load. Its scripts, styles, fonts and pictures may come from the
+ * page or a CDN; it may not fetch, open sockets, post forms or nest frames, so data the
+ * bridge hands it doesn't leave by those routes. Calls to Atlas go through the bridge.
+ * (`'unsafe-eval'` lets a dashboard compile JSX in the browser.)
+ */
+export const DASHBOARD_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https:",
+  "style-src 'unsafe-inline' https:",
+  "img-src data: blob: https:",
+  "font-src data: https:",
+  "media-src data: blob: https:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+const LEADING_DOCTYPE = /^\s*<!doctype[^>]*>/i;
+
+/**
+ * The dashboard HTML behind its policy and the SDK. Both come before anything the
+ * dashboard wrote, so none of its own markup runs first: a script placed ahead of its
+ * `<head>` would otherwise run before the policy exists. The browser files them into
+ * the head and merges the dashboard's own `<html>` and `<head>` tags. A fresh doctype
+ * goes first so the page does not drop into quirks mode.
  */
 export function withBridge(html: string): string {
-  const tag = `<script>${BRIDGE_SDK}</script>`;
-  for (const pattern of [/<head(\s[^>]*)?>/i, /<html(\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
-    const match = pattern.exec(html);
-    if (match) {
-      const at = match.index + match[0].length;
-      return html.slice(0, at) + tag + html.slice(at);
-    }
-  }
-  return tag + html;
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${DASHBOARD_CSP}">`;
+  return `<!doctype html>${meta}<script>${BRIDGE_SDK}</script>${html.replace(LEADING_DOCTYPE, "")}`;
 }
 
 export function isBridgeRequest(data: unknown): data is BridgeRequest {

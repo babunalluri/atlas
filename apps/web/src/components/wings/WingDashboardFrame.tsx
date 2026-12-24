@@ -157,7 +157,8 @@ export function WingDashboardFrame({
     <iframe
       ref={frameRef}
       title={dashboard.name}
-      sandbox="allow-scripts allow-forms allow-modals"
+      // Scripts only: no forms, dialogs, popups, top navigation or same-origin access.
+      sandbox="allow-scripts"
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
       className={cn("h-full w-full border-0 bg-white", className)}

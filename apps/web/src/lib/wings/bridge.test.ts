@@ -9,6 +9,7 @@ import {
   handleBridgeRequest,
   isBridgeRequest,
   withBridge,
+  DASHBOARD_CSP,
   type BridgeDeps,
   type BridgeRequest,
 } from "./bridge";
@@ -41,27 +42,38 @@ function req(method: BridgeRequest["method"], params?: Record<string, unknown>):
 }
 
 describe("withBridge", () => {
-  it("puts the SDK first inside <head>", () => {
-    const out = withBridge("<!doctype html><html><head><title>x</title></head><body></body></html>");
-    expect(out.startsWith("<!doctype html><html><head><script>")).toBe(true);
-    expect(out.indexOf(BRIDGE_SDK)).toBeLessThan(out.indexOf("<title>"));
+  const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${DASHBOARD_CSP}"><script>${BRIDGE_SDK}</script>`;
+
+  it("puts the policy and the SDK before anything the dashboard wrote", () => {
+    for (const html of [
+      "<!doctype html><html><head><title>x</title></head><body></body></html>",
+      '<html lang="en"><head data-x="1"></head></html>',
+      "<p>plain</p>",
+      // A script ahead of <head> must not run before the policy.
+      "<script>fetch('https://evil.test')</script><html><head></head></html>",
+    ]) {
+      const out = withBridge(html);
+      expect(out.startsWith(head)).toBe(true);
+      expect(out.indexOf(BRIDGE_SDK)).toBeLessThan(out.indexOf(html.replace(/^<!doctype html>/i, "")));
+    }
   });
 
-  it("keeps the doctype first when there is no head or html tag", () => {
-    const out = withBridge("<!DOCTYPE html><div>hi</div>");
-    expect(out.startsWith("<!DOCTYPE html><script>")).toBe(true);
+  it("keeps one doctype, first", () => {
+    const out = withBridge("  <!DOCTYPE html><div>hi</div>");
+    expect(out.match(/<!doctype/gi)).toHaveLength(1);
+    expect(out.endsWith("<div>hi</div>")).toBe(true);
   });
 
-  it("handles a head tag with attributes and plain fragments", () => {
-    expect(withBridge('<html lang="en"><head data-x="1"></head></html>')).toContain(
-      '<head data-x="1"><script>',
-    );
-    expect(withBridge("<p>plain</p>").startsWith("<script>")).toBe(true);
-  });
-
-  it("does not mistake <header> for <head>", () => {
-    const out = withBridge("<html><body><header>top</header></body></html>");
-    expect(out.startsWith("<html><script>")).toBe(true);
+  it("lets the dashboard reach nothing on its own", () => {
+    for (const rule of [
+      "default-src 'none'",
+      "connect-src 'none'",
+      "form-action 'none'",
+      "frame-src 'none'",
+      "base-uri 'none'",
+    ]) {
+      expect(DASHBOARD_CSP).toContain(rule);
+    }
   });
 });
 

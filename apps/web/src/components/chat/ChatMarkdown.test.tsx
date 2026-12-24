@@ -28,11 +28,16 @@ describe("ChatMarkdown", () => {
     expect(html).toContain("whitespace-pre");
   });
 
-  it("constrains markdown images", () => {
+  it("shows a picture as a link and never loads it", () => {
     const html = renderToStaticMarkup(
-      <ChatMarkdown content={"![alt](https://example.com/x.png)"} />,
+      <ChatMarkdown content={"![chart](https://evil.test/x.png?secret=1)"} />,
     );
-    expect(html).toContain('src="https://example.com/x.png"');
-    expect(html).toContain("max-w-full");
+    expect(html).not.toContain("<img");
+    expect(html).toContain('href="https://evil.test/x.png?secret=1"');
+    expect(html).toContain("Image: chart");
+    expect(html).toContain('rel="noopener noreferrer nofollow"');
+    const odd = renderToStaticMarkup(<ChatMarkdown content={"![x](javascript:alert(1))"} />);
+    expect(odd).not.toContain("<img");
+    expect(odd).not.toContain("javascript:");
   });
 });
