@@ -535,3 +535,21 @@ async def test_non_platform_admin_cannot_edit_tenant(tenant_a):
     with pytest.raises(HTTPException) as error:
         await dependency(tenant_a)
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scopes", [(), ("agent_os:admin",)])
+async def test_admin_service_account_fails_platform_role_check(scopes):
+    """A workspace admin can make an admin service account; it must stay in the workspace."""
+    context = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id="sa:robot",
+        role=Role.tenant_admin,
+        auth_org_id="org_acme",
+        principal_type="service_account",
+        scopes=scopes,
+    )
+    with pytest.raises(HTTPException) as error:
+        await require_roles(Role.platform_admin)(context)
+    assert error.value.status_code == 403
+    assert await require_roles(Role.platform_admin, Role.tenant_admin)(context) is context

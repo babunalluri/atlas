@@ -360,9 +360,12 @@ def require_roles(*roles: Role) -> Callable[..., Any]:
     async def dependency(
         context: Annotated[TenantContext, Depends(require_tenant)],
     ) -> TenantContext:
+        # A service account can stand in for a workspace admin, never for a
+        # platform admin: platform routes reach every organization.
         service_admin = (
             context.principal_type == "service_account"
-            and bool({Role.platform_admin, Role.tenant_admin}.intersection(roles))
+            and Role.tenant_admin in roles
+            and Role.platform_admin != context.role
             and context.can_administer()
         )
         if context.role not in roles and not service_admin:
