@@ -285,6 +285,8 @@
       "billingHint": "الأرصدة والخطط وحدود الاستخدام",
       "credentials": "بيانات الاعتماد",
       "credentialsHint": "مفاتيح API للنماذج والأدوات",
+      "secretsVariables": "الأسرار والمتغيرات",
+      "secretsVariablesHint": "قيم تقرؤها أدوات Python لديك",
       "publicApi": "واجهة API العامة",
       "publicApiHint": "الرموز وروابط المشاركة",
       "serviceAccounts": "حسابات الخدمة",

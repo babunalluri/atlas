@@ -285,6 +285,8 @@
       "billingHint": "क्रेडिट, प्लान और उपयोग सीमाएँ",
       "credentials": "क्रेडेंशियल",
       "credentialsHint": "मॉडल और टूल के लिए API कुंजियाँ",
+      "secretsVariables": "सीक्रेट और वेरिएबल",
+      "secretsVariablesHint": "आपके Python टूल जो मान पढ़ते हैं",
       "publicApi": "सार्वजनिक API",
       "publicApiHint": "टोकन और शेयर लिंक",
       "serviceAccounts": "सेवा खाते",

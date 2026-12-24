@@ -987,6 +987,66 @@ class UserVaultEntry(Base, TenantScoped, TimestampMixin):
     )
 
 
+class OrgVariable(Base, TenantScoped, TimestampMixin):
+    """An org's secret or variable, read by its Python tools as ``self.pv[name]``.
+
+    Secrets are encrypted and never returned; variables are plain and shown.
+    """
+
+    __tablename__ = "org_variables"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    value: Mapped[str | None] = mapped_column(Text)
+    encrypted_value: Mapped[str | None] = mapped_column(Text)
+    key_version: Mapped[str | None] = mapped_column(String(32))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        CheckConstraint("kind IN ('secret', 'variable')", name="ck_org_variables_kind"),
+        CheckConstraint(
+            "(kind = 'secret' AND encrypted_value IS NOT NULL AND value IS NULL)"
+            " OR (kind = 'variable' AND value IS NOT NULL AND encrypted_value IS NULL)",
+            name="ck_org_variables_value",
+        ),
+        UniqueConstraint("tenant_id", "name", name="uq_org_variables_tenant_name"),
+    )
+
+
+class PlatformVariable(Base, TimestampMixin):
+    """A secret or variable the platform shares with every org.
+
+    ``exposure`` says which tools receive it: ``platform_tools`` (built-in tools only)
+    or ``all_tools`` (org custom code too). An org can override it with its own value.
+    """
+
+    __tablename__ = "platform_variables"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    value: Mapped[str | None] = mapped_column(Text)
+    encrypted_value: Mapped[str | None] = mapped_column(Text)
+    key_version: Mapped[str | None] = mapped_column(String(32))
+    description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    exposure: Mapped[str] = mapped_column(String(32), default="platform_tools", nullable=False)
+    # Built-in tools it is limited to; empty means every built-in tool.
+    tools: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        CheckConstraint("kind IN ('secret', 'variable')", name="ck_platform_variables_kind"),
+        CheckConstraint(
+            "exposure IN ('platform_tools', 'all_tools')", name="ck_platform_variables_exposure"
+        ),
+        CheckConstraint(
+            "(kind = 'secret' AND encrypted_value IS NOT NULL AND value IS NULL)"
+            " OR (kind = 'variable' AND value IS NOT NULL AND encrypted_value IS NULL)",
+            name="ck_platform_variables_value",
+        ),
+        UniqueConstraint("name", name="uq_platform_variables_name"),
+    )
+
+
 class UserNotification(Base, TenantScoped, TimestampMixin):
     """In-app notification delivered to one org membership user."""
 

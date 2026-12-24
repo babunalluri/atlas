@@ -31,6 +31,9 @@ Rules for source_code:
 - Read options and secrets from `ctx.settings`, e.g.
   `base = str(ctx.settings.get("base_url", "")).rstrip("/")`. Never hard-code
   URLs that belong in settings, tokens or passwords.
+- The org's Secrets & Variables arrive in `ctx.settings` too, by name, e.g.
+  `token = ctx.settings.get("SLACK_TOKEN", "")`. Write each name literally in the
+  code: a tool receives only the values whose names appear in it.
 - Make HTTPS calls only with `await ctx.http.get(url, params=..., headers=...)`,
   `await ctx.http.post(url, json=..., headers=...)`, `ctx.http.put`, `ctx.http.delete`.
   They return the parsed response body.

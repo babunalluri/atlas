@@ -191,6 +191,13 @@ const icons = {
       <path d="M19 3l2 2" />
     </>,
   ),
+  secrets: icon(
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      <path d="M12 15v2" />
+    </>,
+  ),
   integrations: icon(
     <>
       <path d="M8 3v5" />
@@ -303,6 +310,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
             item("/admin/knowledge", "knowledge", icons.knowledge),
             item("/admin/storages", "storages", icons.storages),
             item("/admin/credentials", "credentials", icons.credentials),
+            item("/admin/secrets-variables", "secretsVariables", icons.secrets),
           ],
         },
       ];
@@ -345,6 +353,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
           item("/admin/alerts", "alerts", icons.alerts),
           item("/admin/billing", "billing", icons.billing),
           item("/admin/credentials", "credentials", icons.credentials),
+          item("/admin/secrets-variables", "secretsVariables", icons.secrets),
           item("/admin/public-api", "publicApi", icons.publicApi),
           item("/admin/api-keys", "apiKeys", icons.access),
           item("/admin/mcp", "mcpServer", icons.mcp),

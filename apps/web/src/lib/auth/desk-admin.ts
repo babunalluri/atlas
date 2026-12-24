@@ -40,6 +40,7 @@ export const BUILDER_HREFS = [
   "/admin/knowledge",
   "/admin/storages",
   "/admin/credentials",
+  "/admin/secrets-variables",
 ] as const;
 
 /** Builds the AI workspace but doesn't administer it (people, billing, alerts…). */

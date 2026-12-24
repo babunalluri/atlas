@@ -140,6 +140,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/traces",
                 "/admin/service-accounts",
                 "/admin/api-keys",
+                "/admin/secrets-variables",
                 "/admin/platform",
                 "/api/admin/",
                 "/api/approvals",
@@ -162,6 +163,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/knowledge",
                 "/admin/storages",
                 "/admin/credentials",
+                "/admin/secrets-variables",
                 "/admin/memory/dropdown",
             )
             builder_ok = path.startswith(builder_prefixes) and context.can_build()

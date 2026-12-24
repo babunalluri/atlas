@@ -62,7 +62,7 @@ describe("builders", () => {
   });
 
   it("may open build pages and nothing else", () => {
-    for (const path of ["/admin/wings", "/admin/agents/abc", "/admin/storages/s/tables/t", "/admin/credentials"]) {
+    for (const path of ["/admin/wings", "/admin/agents/abc", "/admin/storages/s/tables/t", "/admin/credentials", "/admin/secrets-variables"]) {
       expect(builderMayOpen(path)).toBe(true);
     }
     for (const path of ["/admin", "/admin/users", "/admin/billing", "/admin/memory", "/admin/wingsx", "/admin/activities"]) {

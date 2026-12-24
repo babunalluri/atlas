@@ -285,6 +285,8 @@
       "billingHint": "Créditos, planos e limites de uso",
       "credentials": "Credenciais",
       "credentialsHint": "Chaves de API para modelos e ferramentas",
+      "secretsVariables": "Segredos e variáveis",
+      "secretsVariablesHint": "Valores que suas ferramentas Python leem",
       "publicApi": "API pública",
       "publicApiHint": "Tokens e links de compartilhamento",
       "serviceAccounts": "Contas de serviço",

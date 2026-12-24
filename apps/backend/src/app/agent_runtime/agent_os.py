@@ -71,6 +71,7 @@ from app.api import public_email as public_email_api
 from app.api import public_identity as public_identity_api
 from app.api import sandbox_internal as sandbox_internal_api
 from app.api import schedules as schedules_api
+from app.api import secrets_variables as secrets_variables_api
 from app.api import service_accounts as service_accounts_api
 from app.api import sessions as sessions_api
 from app.api import storages as storages_api
@@ -684,6 +685,7 @@ def create_app() -> FastAPI:
     base_app.include_router(sessions_api.router)
     base_app.include_router(service_accounts_api.router)
     base_app.include_router(api_keys_api.router)
+    base_app.include_router(secrets_variables_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

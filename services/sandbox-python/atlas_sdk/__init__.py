@@ -148,6 +148,9 @@ class BoundStorage:
 class Context:
     def __init__(self, settings: dict[str, Any]) -> None:
         self.settings = settings
+        # The same values under the name toolkits use (self.pv): org secrets and variables
+        # the code names, plus the tool's own settings.
+        self.pv = settings
         self.http = HttpClient()
         self.storage = StorageClient()
 

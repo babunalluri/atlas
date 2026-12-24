@@ -248,6 +248,7 @@ class AgentFactoryService:
         self.context = context
         self.session = session
         self._user_vault: dict[str, str] | None = None
+        self._org_values: dict[str, str] | None = None
         settings = get_settings()
         self.rest_client = SafeRestClient(allowed_hosts or settings.allowed_outbound_hosts)
 
@@ -257,6 +258,13 @@ class AgentFactoryService:
 
             self._user_vault = await aload_user_vault_map(self.session, self.context)
         return self._user_vault
+
+    async def _org_values_map(self) -> dict[str, str]:
+        if self._org_values is None:
+            from app.variables import load_tool_values
+
+            self._org_values = await load_tool_values(self.session, self.context)
+        return self._org_values
 
     async def _attach_session_state(self, component: Any) -> None:
         from app.vault import session_state_for_user
@@ -674,6 +682,9 @@ class AgentFactoryService:
                         tool_id=str(definition.id),
                         user_id=self.context.user_id,
                         user_vault=await self._user_vault_map()
+                        if provider_key == "tenant_python"
+                        else None,
+                        org_values=await self._org_values_map()
                         if provider_key == "tenant_python"
                         else None,
                         integration_access=PersonAccess(

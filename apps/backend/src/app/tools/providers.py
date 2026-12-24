@@ -357,6 +357,8 @@ class ProviderBuildContext:
     credential_value: str | None = None
     tenant_id: str | None = None
     user_vault: dict[str, str] | None = None
+    # The org's secrets and variables (and platform values shared with org code).
+    org_values: dict[str, str] | None = None
     # For "integration" tools: fetches the running person's token when a tool runs.
     integration_access: Any = None
     # Who is running the tool, and which tool (for editable Python's self.storage).
@@ -883,9 +885,18 @@ class TenantPythonProvider(BaseProvider):
             tenant_id=context.tenant_id,
             actor=f"tool:{context.tool_id or context.prefix}/{context.user_id or ''}",
         )
-        guest_settings = {
-            key: value for key, value in parsed.settings.items() if key != TOOL_ACCESS_KEY
-        }
+        from app.variables import values_named_in
+
+        # self.pv: the org's values this tool's code names, under the tool's own settings
+        # (a blank tool setting leaves the org's value in place).
+        org_values = values_named_in(parsed.source_code, context.org_values)
+        guest_settings: dict[str, Any] = dict(org_values)
+        guest_settings.update(
+            (key, value)
+            for key, value in parsed.settings.items()
+            if key != TOOL_ACCESS_KEY
+            and (key not in org_values or _nonempty_vault_value(value))
+        )
         merged_settings, use_bearer = resolve_tenant_python_runtime_settings(
             guest_settings, context.credential_value, context.user_vault
         )

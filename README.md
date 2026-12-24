@@ -354,6 +354,27 @@ API keys (`/admin/api-keys`, admins only) give programs access to the API.
   - wing scopes become access to every wing, which is what those tokens could reach before.
   Revoked tokens are not moved, and their accounts are turned off.
 
+## Secrets & Variables
+
+Secrets & Variables (`/admin/secrets-variables`, for admins and builders) are the org's values for its own Python tools.
+
+- **Tabs.**
+  - **Secrets:** name, a masked value, when it was last updated and by whom. The value is write-only: it is stored encrypted (the same cipher as credentials, local Fernet or AWS KMS) and the API never sends it back. Editing a secret means entering a new value.
+  - **Variables:** the same columns, with the value shown.
+  - **Platform:** values the platform shares with every org, listed by name, description and which tools use them. Their values are never shown. **Override in this org** saves the org's own value under the same name; deleting it brings back the platform's value.
+- **Names** start with a letter or underscore and use only letters, numbers, underscores and hyphens, up to 64 characters.
+  - A name can't differ from an existing one only by case.
+  - `storage_access` is reserved.
+  - An org keeps up to 200 values.
+- **How tools read them.** An editable Python tool reads a value by name: `self.pv["NAME"]`, `ctx.pv["NAME"]` or `ctx.settings["NAME"]`.
+  - A tool receives **only the values whose names appear in its code**, so a tool that returns its settings can't leak the org's other secrets. Write each name literally in the code.
+  - Order, lowest first: the platform value (only if it is exposed to all tools) → the org's own value → the tool's settings (a blank setting doesn't hide the org's value) → its credential → the running person's own vault.
+  - Platform values exposed to *platform tools only* never reach the org's code.
+  - This applies wherever a tool is built: agent and team runs, the Test Tool panel and direct tool calls.
+- **Isolation and audit.** Org values sit under row-level security, so one org can't read or write another's. Every create, change and delete is audited by name, never with the value.
+- **Platform values** sit in a table shared by every org. Super admins will manage them, with exposure and tool scope, in the Platform Secrets module. Until then there is no page for them.
+- Migration 0024 adds both tables.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.
