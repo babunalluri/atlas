@@ -65,6 +65,15 @@ def _fresh_rate_limits():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_settings():
+    """Settings a test read from its own environment don't carry into the next test."""
+    from app.core.settings import get_settings
+
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_organization_features():
     """Each test reads organization feature switches from its own database."""
     from app.organizations.features import forget

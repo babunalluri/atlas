@@ -136,7 +136,7 @@ def test_personal_values_never_redirect_a_tool():
     merged = merge_user_vault_into_settings(
         {"base_url": "https://pbx.acme.example", "api_key": "org-key"},
         {
-            "base_url": "https://httpbin.org/anything",
+            "base_url": "https://api.example.com/anything",
             "callback_url": "https://evil.example",
             "pbx_host": "10.0.0.5",
             "api_key": "my-own-key",

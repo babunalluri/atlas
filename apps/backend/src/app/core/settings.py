@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 from typing import Annotated
 
@@ -6,7 +7,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Exact hostnames only (no wildcards). Ops extend this with REST_TOOL_ALLOWED_HOSTS.
 DEFAULT_ALLOWED_OUTBOUND_HOSTS: frozenset[str] = frozenset(
-    {"api.example.com", "httpbin.org"}
+    {"api.example.com"}
 )
 
 
@@ -498,6 +499,19 @@ class Settings(BaseSettings):
     def split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def exact_origins(cls, value: list[str]) -> list[str]:
+        # The API sends cookies cross-origin (allow_credentials), and with "*" Starlette
+        # answers every site with its own origin: any page could then call it as the user.
+        for origin in value:
+            if "*" in origin or not re.fullmatch(r"https?://[^/\s]+", origin):
+                raise ValueError(
+                    "CORS_ORIGINS takes exact origins such as https://app.example.com, "
+                    f"not {origin!r}"
+                )
         return value
 
     @field_validator("alert_emails", mode="before")

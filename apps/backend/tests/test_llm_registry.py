@@ -310,7 +310,14 @@ async def test_base_url_must_be_allowlisted(http_db):  # noqa: F811
 
 
 @pytest.mark.asyncio
-async def test_saved_key_never_follows_a_new_base_url(http_db, test_calls):  # noqa: F811
+async def test_saved_key_never_follows_a_new_base_url(
+    http_db, test_calls, monkeypatch  # noqa: F811
+):
+    # A second allowed host for a gateway to move to.
+    monkeypatch.setenv("REST_TOOL_ALLOWED_HOSTS", "api.example.com,llm.example.net")
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
     admin = _headers(http_db["tenant_id"])
     values = llm_values(
         nickname="Gateway",
@@ -321,19 +328,19 @@ async def test_saved_key_never_follows_a_new_base_url(http_db, test_calls):  # n
     async with _client() as client:
         llm_id = (await client.post("/admin/llms", json=values, headers=admin)).json()["id"]
         moved = await client.patch(
-            f"/admin/llms/{llm_id}", json={"base_url": "https://httpbin.org/v1"}, headers=admin
+            f"/admin/llms/{llm_id}", json={"base_url": "https://llm.example.net/v1"}, headers=admin
         )
         assert moved.status_code == 422
         tested = await client.post(
             "/admin/llms/test",
-            json={"llm_id": llm_id, "base_url": "https://httpbin.org/v1"},
+            json={"llm_id": llm_id, "base_url": "https://llm.example.net/v1"},
             headers=admin,
         )
         assert tested.status_code == 422
         assert test_calls == []
         rekeyed = await client.patch(
             f"/admin/llms/{llm_id}",
-            json={"base_url": "https://httpbin.org/v1", "api_key": "sk-new"},
+            json={"base_url": "https://llm.example.net/v1", "api_key": "sk-new"},
             headers=admin,
         )
         assert rekeyed.status_code == 200, rekeyed.text

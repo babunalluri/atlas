@@ -117,7 +117,7 @@ REDIS_URL=redis://:<REDIS_PASSWORD>@redis:6379/0
 AUTH_DISABLED=false
 
 # Outbound hosts that REST / MCP tools may call
-REST_TOOL_ALLOWED_HOSTS=httpbin.org
+REST_TOOL_ALLOWED_HOSTS=api.example.com
 
 # LLM keys as needed
 OPENAI_API_KEY=

@@ -222,6 +222,11 @@ async def test_workspace_models_stay_in_their_workspace(http_db):  # noqa: F811
 
 @pytest.mark.asyncio
 async def test_extra_config_and_base_url_rules(http_db, monkeypatch):  # noqa: F811
+    # A second allowed host for a gateway to move to.
+    monkeypatch.setenv("REST_TOOL_ALLOWED_HOSTS", "api.example.com,llm.example.net")
+    from app.core.settings import get_settings
+
+    get_settings.cache_clear()
     admin = _headers(http_db["tenant_id"])
     async with _client() as client:
         for extra in ({"temperature": 0.5}, {"api_key": "x"}, {"top_p": 3}, {"base_url": "x"}):
@@ -286,20 +291,20 @@ async def test_extra_config_and_base_url_rules(http_db, monkeypatch):  # noqa: F
         # A saved key is not sent to a new host unless typed again.
         moved = await client.patch(
             f"/admin/llms/{good.json()['id']}",
-            json={"base_url": "https://httpbin.org/v1"},
+            json={"base_url": "https://llm.example.net/v1"},
             headers=admin,
         )
         assert moved.status_code == 422
         retyped = await client.patch(
             f"/admin/llms/{good.json()['id']}",
-            json={"base_url": "https://httpbin.org/v1", "api_key": "new-key"},
+            json={"base_url": "https://llm.example.net/v1", "api_key": "new-key"},
             headers=admin,
         )
         assert retyped.status_code == 200, retyped.text
 
         # Fixed-endpoint providers ignore a base URL.
         openai = await client.post(
-            "/admin/llms", json=_llm(base_url="https://httpbin.org/v1"), headers=admin
+            "/admin/llms", json=_llm(base_url="https://llm.example.net/v1"), headers=admin
         )
         assert openai.json()["base_url"] is None
 
