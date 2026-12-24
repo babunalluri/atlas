@@ -9,10 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.billing.metering import credits_for_tokens, extract_token_metrics
 from app.billing.provider import CheckoutResult, get_billing_provider
+from app.core.logging import get_logger
 from app.core.settings import Settings, get_settings
 from app.db.models import BillingLedgerEntry, BillingPlan, BillingWallet
 from app.db.repositories import new_id
 from app.tenancy.context import TenantContext
+
+logger = get_logger(__name__)
 
 
 class BillingError(Exception):
@@ -409,6 +412,7 @@ class BillingService:
             tenant_id=tenant_id,
             pack_credits=plan.credit_pack_credits,
             pack_price_cents=plan.credit_pack_price_cents,
+            plan_id=plan.id,
             success_url=success_url,
             cancel_url=cancel_url,
             customer_id=self._provider_customer_id(wallet),
@@ -483,8 +487,15 @@ class BillingService:
         checkout_id: str,
         pack_credits: int | None = None,
         plan_id: uuid.UUID | None = None,
+        amount_paid: int | None = None,
         created_by: str = "razorpay_webhook",
     ) -> BillingWallet | None:
+        """Credit a paid checkout once (``checkout_id`` is the payment's key).
+
+        A credit pack counts only when the amount paid covers the plan's pack
+        price and the credits match the plan's pack: the notes alone (which
+        another checkout on the merchant account could set) never mint credits.
+        """
         wallet = await self.session.get(BillingWallet, wallet_id)
         if wallet is None or wallet.tenant_id != tenant_id:
             return None
@@ -499,6 +510,25 @@ class BillingService:
             return wallet
 
         if kind == "credit_pack" and pack_credits and pack_credits > 0:
+            try:
+                plan = await self._resolve_pack_plan(
+                    wallet, plan_id, tenant_id, wallet.owner_type  # type: ignore[arg-type]
+                )
+            except ValueError:
+                plan = None
+            if (
+                plan is None
+                or pack_credits != plan.credit_pack_credits
+                or amount_paid is None
+                or amount_paid < plan.credit_pack_price_cents
+            ):
+                logger.warning(
+                    "billing.pack_payment_refused",
+                    checkout_id=checkout_id,
+                    pack_credits=pack_credits,
+                    amount_paid=amount_paid,
+                )
+                return wallet
             wallet.balance_credits += pack_credits
             await self._append_ledger(
                 wallet,
@@ -513,25 +543,32 @@ class BillingService:
             await self.session.flush()
             return wallet
 
-        if kind in {"subscription", "subscription_payment"} and plan_id is not None:
-            return await self.subscribe_wallet(
+        if kind in {"subscription", "subscription_payment"}:
+            target = plan_id or wallet.plan_id
+            plan = await self.session.get(BillingPlan, target) if target else None
+            if plan is None:
+                return wallet
+            renewed = await self.subscribe_wallet(
                 tenant_id=tenant_id,
                 owner_type=wallet.owner_type,  # type: ignore[arg-type]
                 owner_id=wallet.owner_id,
-                plan_id=plan_id,
+                plan_id=plan.id,
                 created_by=created_by,
             )
-
-        if kind in {"subscription", "subscription_payment"} and wallet.plan_id:
-            plan = await self.session.get(BillingPlan, wallet.plan_id)
-            if plan is not None:
-                return await self.subscribe_wallet(
-                    tenant_id=tenant_id,
-                    owner_type=wallet.owner_type,  # type: ignore[arg-type]
-                    owner_id=wallet.owner_id,
-                    plan_id=plan.id,
-                    created_by=created_by,
-                )
+            # Mark this payment/event as taken: a redelivery must not reset the
+            # allowance again.
+            await self._append_ledger(
+                renewed,
+                entry_type="subscription_payment",
+                amount_credits=0,
+                reference_type="checkout",
+                reference_id=checkout_id,
+                description=f"Subscription payment — {plan.name}",
+                created_by=created_by,
+                details={"provider": self.settings.billing_provider},
+            )
+            await self.session.flush()
+            return renewed
         return wallet
 
     def _provider_plan_id(self, plan: BillingPlan) -> str | None:

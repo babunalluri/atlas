@@ -38,6 +38,7 @@ class BillingProvider(Protocol):
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
@@ -77,11 +78,12 @@ class DummyBillingProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del tenant_id, pack_price_cents, cancel_url, customer_id
+        del tenant_id, pack_price_cents, cancel_url, customer_id, plan_id
         return CheckoutResult(
             checkout_id=f"dummy_pack_{wallet_id}_{pack_credits}",
             checkout_url=success_url,
@@ -161,6 +163,7 @@ class RazorpayProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
@@ -184,6 +187,7 @@ class RazorpayProvider:
                 "wallet_id": str(wallet_id),
                 "kind": "credit_pack",
                 "pack_credits": str(pack_credits),
+                **({"plan_id": str(plan_id)} if plan_id else {}),
             },
             reference_prefix="pack",
         )
@@ -252,11 +256,13 @@ class StripeProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del wallet_id, tenant_id, pack_credits, pack_price_cents, success_url, cancel_url, customer_id
+        del wallet_id, tenant_id, pack_credits, pack_price_cents, success_url, cancel_url
+        del customer_id, plan_id
         raise NotImplementedError("Live Stripe checkout is not wired yet; use razorpay or dummy")
 
 

@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.billing.razorpay_client import (
     verify_webhook_signature,
-    webhook_event_id,
+    webhook_amount_paid,
+    webhook_dedupe_key,
     webhook_payment_notes,
 )
 from app.billing.service import BillingService
@@ -59,7 +60,9 @@ async def razorpay_webhook(request: Request) -> dict[str, str]:
     kind = notes.get("kind", "credit_pack")
     pack_credits = int(notes["pack_credits"]) if notes.get("pack_credits") else None
     plan_id = uuid.UUID(notes["plan_id"]) if notes.get("plan_id") else None
-    checkout_id = webhook_event_id(payload)
+    checkout_id = webhook_dedupe_key(payload, request.headers.get("X-Razorpay-Event-Id"))
+    if checkout_id is None:
+        raise HTTPException(status_code=400, detail="Missing payment or event id")
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -78,6 +81,7 @@ async def razorpay_webhook(request: Request) -> dict[str, str]:
             checkout_id=checkout_id,
             pack_credits=pack_credits,
             plan_id=plan_id,
+            amount_paid=webhook_amount_paid(payload),
         )
         await session.commit()
         if wallet is None:
