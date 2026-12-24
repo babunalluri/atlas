@@ -418,6 +418,26 @@ async def bulk_create_users(
     return BulkUsersOut(created=created, failed=len(results) - created, results=results)
 
 
+OWN_SIGN_IN = (
+    "Change your own password or email from your account settings, "
+    "where your current password is asked for"
+)
+
+
+def _guard_sign_in_change(context: TenantContext, membership: Any) -> None:
+    """Sign-in changes made for someone else, never for yourself or in Support Mode.
+
+    Doing it for yourself here would skip the current-password check (a stolen
+    access token or API key could set a new password for good). In a support
+    session a platform admin acts as someone; they must not leave with that
+    person's, or anyone's, sign-in.
+    """
+    if context.support_session:
+        raise HTTPException(status_code=403, detail="Not allowed in a support session")
+    if membership.user_id == context.user_id:
+        raise HTTPException(status_code=403, detail=OWN_SIGN_IN)
+
+
 @router.get("/summary", response_model=UsersSummaryOut)
 async def users_summary(context: AdminContext, session: TenantSession) -> UsersSummaryOut:
     """Counters: people, admins, everyone else, joined in 7 days, departments in use."""
@@ -539,6 +559,7 @@ async def set_user_password(
             status_code=403,
             detail="Cannot edit or reset a platform administrator",
         )
+    _guard_sign_in_change(context, membership)
     settings = get_settings()
     client = IdentityAdminClient(settings)
     if not client.configured():
@@ -583,6 +604,7 @@ async def _send_link(
         raise HTTPException(
             status_code=403, detail="Cannot edit or reset a platform administrator"
         )
+    _guard_sign_in_change(context, membership)
     if not membership.is_active:
         raise HTTPException(status_code=409, detail="Turn this user on first")
     client = IdentityAdminClient(get_settings())
@@ -795,6 +817,11 @@ async def update_user(
             raise HTTPException(status_code=403, detail="You can't change your own role")
         if body.is_active is False:
             raise HTTPException(status_code=403, detail="You can't disable yourself")
+    if body.password is not None or (
+        body.email is not None
+        and body.email.strip().lower() != (membership.email or "").strip().lower()
+    ):
+        _guard_sign_in_change(context, membership)
     if membership.role == Role.platform_admin and (
         body.role is not None or body.is_active is not None
     ):

@@ -169,9 +169,12 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/memory/dropdown",
             )
             builder_ok = path.startswith(builder_prefixes) and context.can_build()
+            # Everyone changes their own password (the route asks for the current one).
+            own_account = path == "/admin/users/me/password"
             if (
                 path.startswith(admin_only_prefixes)
                 and not builder_ok
+                and not own_account
                 and not context.can_administer()
             ):
                 clear_tenant_context(request)

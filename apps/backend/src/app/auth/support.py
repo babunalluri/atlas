@@ -58,6 +58,15 @@ SUPPORT_REFUSED_PREFIXES = (
     "/api/me/integrations",
     "/api/me/notifications/push",
 )
+# Anyone's sign-in: passwords, reset and invitation links, the account a
+# membership is bound to. (The endpoints refuse these too.)
+SUPPORT_REFUSED_USER_ACTIONS = (
+    "/password",
+    "/sign-in-link",
+    "/invite",
+    "/password-reset",
+    "/sync-identity",
+)
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 REFUSED = "Not allowed in a support session"
 
@@ -72,7 +81,11 @@ class SupportError(ValueError):
 
 
 def refusal(support: bool, method: str, path: str) -> str | None:
-    if support and method.upper() not in READ_METHODS and path.startswith(SUPPORT_REFUSED_PREFIXES):
+    if not support or method.upper() in READ_METHODS:
+        return None
+    if path.startswith(SUPPORT_REFUSED_PREFIXES):
+        return REFUSED
+    if path.startswith("/admin/users/") and path.rstrip("/").endswith(SUPPORT_REFUSED_USER_ACTIONS):
         return REFUSED
     return None
 
