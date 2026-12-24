@@ -88,6 +88,7 @@ dependencies = [
   "ag-ui-protocol>=0.1.19",
   "a2a-sdk>=1.1.2",
   "argon2-cffi>=23.1",
+  "http-ece>=1.2",
 ]
 
 [project.optional-dependencies]

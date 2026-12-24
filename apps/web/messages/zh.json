@@ -90,6 +90,43 @@
         "error": "失败",
         "skipped": "已跳过"
       }
+    },
+    "notifications": {
+      "label": "通知",
+      "labelUnread": "通知，{count} 条未读",
+      "inbox": "收件箱",
+      "markAllRead": "全部标为已读",
+      "loading": "加载中…",
+      "empty": "暂无通知。",
+      "loadFailed": "无法加载通知",
+      "updateFailed": "无法更新此通知",
+      "delete": "删除",
+      "open": "打开",
+      "openActivity": "打开活动",
+      "device": {
+        "title": "此设备上的通知",
+        "on": "已开启：即使 Atlas 已关闭也会收到推送。",
+        "off": "已关闭：开启后可在 Atlas 关闭时收到推送。",
+        "denied": "已在此浏览器的网站设置中被阻止。",
+        "unsupported": "此浏览器无法接收推送通知。",
+        "disabled": "此工作区已关闭推送通知。",
+        "failed": "无法更改推送通知"
+      },
+      "types": {
+        "general": "常规",
+        "announcement": "公告",
+        "persona_message": "Wing 消息",
+        "greeting": "问候",
+        "reminder": "提醒",
+        "schedule": "计划",
+        "support": "支持",
+        "alert": "警报",
+        "approval_request": "审批",
+        "platform": "平台"
+      }
+    },
+    "traces": {
+      "activityMissing": "该活动不在你最近的运行中。请在下方选择一个运行。"
     }
   },
   "auth": {

@@ -110,7 +110,29 @@ Agno 2.7.4's native schedule records and routes are global and its HTTP executor
 3. Queued runs start up to `SCHEDULER_MAX_CONCURRENCY` (default 4) at a time, each in its own transaction, so a slow run never holds up the clock. *Run now* queues runs and wakes the worker straight away.
 4. Every run checks again, as the person it is for, that they are an active member who may still run the task, that the wing is active and that the task is still published. If not, the run is `skipped` with the reason. A run stops after `SCHEDULER_RUN_TIMEOUT_SECONDS`; runs left behind by a stopped worker are marked as interrupted.
 
-Runs act as their person, so they count against that person's credits, use their memory, appear in their traces and in **Activities** under the *Scheduled* channel. Unexpected failures are recorded as "The run failed"; the detail stays in the activity, which only admins and the owner can open.
+Runs act as their person, so they count against that person's credits, use their memory, appear in their traces and in **Activities** under the *Scheduled* channel. Unexpected failures are recorded as "The run failed"; the detail stays in the activity, which only admins and the owner can open. The person a run was for gets a notification when it finishes or fails; a schedule that runs as itself notifies its creator only when it fails.
+
+## Notifications
+
+Notifications appear in each person's bell (polled every minute and when the tab regains focus). They also arrive as a **Web Push** on every browser where the person turned on *Notifications on this device* in the bell, so they get them while Atlas is closed.
+
+- **Admins** (`/admin/notifications`) send to one person or everyone, with a type (general, announcement, wing message, greeting, reminder, alert). Titles are capped at 80 characters and messages at 240, so they fit a lock screen. When sent to one person, a notification can point at one of *that person's own* activities, and opening it opens the activity. Admins can also browse, filter and delete notifications, and see or remove devices.
+- **Atlas sends its own** (`source = system`):
+  - A personal or audience schedule run finishes or fails.
+  - A new ticket reaches the L1 desk, an escalation reaches L2, and a resolved ticket reaches its requester and whoever raised it.
+  - A tool call waiting for approval reaches the workspace admins.
+
+  Only active members are notified. A notification that can't be stored never undoes the change that caused it.
+- **Opening one**: an explicit in-app link wins (for example `/admin/approvals`). Otherwise an activity opens in **Activities** on the admin console, or in the member's own traces in the workspace (`/t/<slug>/chat?activity=<id>` for links from a push).
+
+**Web Push** follows RFC 8291 (`aes128gcm`, via `http-ece`) with a VAPID (RFC 8292) key that Atlas creates on first use. The key is stored in `web_push_keys` with its private half encrypted by the credential cipher, and only the public half is ever sent out. Pushes go out only after the transaction commits, so rolled-back work notifies no one.
+
+- Subscriptions are only accepted for the browser push services: Google FCM, Mozilla, Apple and Windows. This means a subscription can't make Atlas call an arbitrary URL.
+- A browser belongs to whoever signed in on it last, and each person can register up to 10 devices.
+- Endpoints the push service reports as gone (404/410) are deleted, and endpoints that fail 5 times in a row are dropped.
+- The service worker (`apps/web/public/atlas-push-sw.js`) only shows the notification and opens Atlas paths; it caches nothing.
+
+Set `WEB_PUSH_ENABLED=false` to keep notifications in the bell only. Push needs HTTPS in production (browsers allow `localhost` for development), and the VAPID contact is `APP_PUBLIC_URL` when that URL is https.
 
 ## Isolation model
 

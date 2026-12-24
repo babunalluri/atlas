@@ -90,6 +90,43 @@
         "error": "Falhou",
         "skipped": "Ignorada"
       }
+    },
+    "notifications": {
+      "label": "Notificações",
+      "labelUnread": "Notificações, {count} não lidas",
+      "inbox": "Caixa de entrada",
+      "markAllRead": "Marcar tudo como lido",
+      "loading": "Carregando…",
+      "empty": "Nenhuma notificação ainda.",
+      "loadFailed": "Não foi possível carregar as notificações",
+      "updateFailed": "Não foi possível atualizar esta notificação",
+      "delete": "Excluir",
+      "open": "Abrir",
+      "openActivity": "Abrir atividade",
+      "device": {
+        "title": "Notificações neste dispositivo",
+        "on": "Ativadas: você recebe um push mesmo com o Atlas fechado.",
+        "off": "Desativadas: ative para receber um push com o Atlas fechado.",
+        "denied": "Bloqueadas nas configurações do site deste navegador.",
+        "unsupported": "Este navegador não recebe notificações push.",
+        "disabled": "As notificações push estão desativadas neste espaço.",
+        "failed": "Não foi possível alterar as notificações push"
+      },
+      "types": {
+        "general": "Geral",
+        "announcement": "Anúncio",
+        "persona_message": "Mensagem do Wing",
+        "greeting": "Saudação",
+        "reminder": "Lembrete",
+        "schedule": "Agendamento",
+        "support": "Suporte",
+        "alert": "Alerta",
+        "approval_request": "Aprovação",
+        "platform": "Plataforma"
+      }
+    },
+    "traces": {
+      "activityMissing": "Essa atividade não está entre suas execuções recentes. Escolha uma abaixo."
     }
   },
   "auth": {

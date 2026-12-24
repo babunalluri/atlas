@@ -558,7 +558,41 @@ class SchedulerService:
         schedule.last_status = run.status
         schedule.last_error = run.error
         await self.session.flush()
+        await self._notify(schedule, run)
         return run
+
+    async def _notify(self, schedule: Schedule, run: ScheduleRun) -> None:
+        """Tell the run's person how it went; with no person, tell the creator of a failure."""
+        from app.notifications.service import notify
+
+        if run.user_id is not None:
+            if run.status == "skipped" and schedule.scope != "user":
+                return  # they lost access to an org schedule: nothing for them to act on
+            recipient = run.user_id
+        elif run.status != "completed":
+            recipient = schedule.created_by
+        else:
+            return
+        if run.status == "completed":
+            title = f"{schedule.name} finished"
+            body = "Your scheduled task ran. Open it to see the result."
+        elif run.status == "skipped":
+            title, body = f"{schedule.name} was skipped", run.error or "The schedule couldn't run."
+        else:
+            title, body = f"{schedule.name} failed", run.error or RUN_FAILED
+        link = None
+        if run.user_id is None:
+            link = f"/admin/schedules?schedule={schedule.id}"
+        await notify(
+            self.session,
+            self.context,
+            [recipient],
+            type="schedule" if run.status == "completed" else "alert",
+            title=title,
+            body=body,
+            activity_id=run.activity_id if run.user_id is not None else None,
+            link=link,
+        )
 
     async def _principal(self, schedule: Schedule, run: ScheduleRun) -> TenantContext:
         """Who the run acts as, checked now rather than when it was queued."""

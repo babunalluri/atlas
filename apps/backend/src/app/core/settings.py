@@ -279,6 +279,11 @@ class Settings(BaseSettings):
         validation_alias="SCHEDULER_RUN_TIMEOUT_SECONDS",
         description="Wall-clock cap per scheduled run so one hung target cannot stall the worker.",
     )
+    web_push_enabled: bool = Field(
+        default=True,
+        validation_alias="WEB_PUSH_ENABLED",
+        description="Send notifications to browsers that turned on push (Web Push / VAPID).",
+    )
     scheduler_max_concurrency: int = Field(
         default=4,
         ge=1,

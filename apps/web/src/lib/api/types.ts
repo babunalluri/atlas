@@ -670,36 +670,6 @@ export interface TenantUserInput {
   passwordConfirm?: string;
 }
 
-export type NotificationAudience = "user" | "all";
-
-export interface UserNotification {
-  id: string;
-  batchId: string;
-  title: string;
-  body: string;
-  audience: NotificationAudience;
-  createdBy: string;
-  readAt: string | null;
-  createdAt: string;
-}
-
-export interface NotificationBatch {
-  batchId: string;
-  title: string;
-  body: string;
-  audience: NotificationAudience;
-  createdBy: string;
-  recipientCount: number;
-  createdAt: string;
-}
-
-export interface NotificationSendResult {
-  batchId: string;
-  audience: NotificationAudience;
-  recipientCount: number;
-  title: string;
-}
-
 export interface BillingPlan {
   id: string;
   scope: "platform" | "tenant";

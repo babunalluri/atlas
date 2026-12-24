@@ -2384,6 +2384,10 @@ class UserNotificationRepository(TenantRepository):
         created_by: str,
         audience: str,
         recipient_user_ids: Sequence[str],
+        type: str = "general",
+        source: str = "admin",
+        activity_id: uuid.UUID | None = None,
+        link: str | None = None,
     ) -> tuple[uuid.UUID, list[UserNotification]]:
         recipients = [
             uid.strip()
@@ -2416,6 +2420,10 @@ class UserNotificationRepository(TenantRepository):
                 body=body,
                 created_by=created_by,
                 audience=audience,
+                type=type,
+                source=source,
+                activity_id=activity_id,
+                link=link,
             )
             self.session.add(row)
             rows.append(row)
@@ -2428,9 +2436,94 @@ class UserNotificationRepository(TenantRepository):
                 "audience": audience,
                 "recipient_count": len(rows),
                 "title": title[:80],
+                "type": type,
+                "source": source,
             },
         )
         return batch_id, rows
+
+    def _filtered(
+        self,
+        statement: Select[Any],
+        *,
+        state: str = "all",
+        type: str | None = None,
+        query: str | None = None,
+        user_id: str | None = None,
+    ) -> Select[Any]:
+        statement = self.scoped(statement, UserNotification)
+        if state == "unread":
+            statement = statement.where(UserNotification.read_at.is_(None))
+        elif state == "read":
+            statement = statement.where(UserNotification.read_at.is_not(None))
+        if type:
+            statement = statement.where(UserNotification.type == type)
+        if user_id:
+            statement = statement.where(UserNotification.user_id == user_id)
+        if query:
+            like = f"%{query.strip().lower()}%"
+            statement = statement.where(
+                func.lower(UserNotification.title).like(like)
+                | func.lower(UserNotification.body).like(like)
+                | func.lower(UserNotification.user_id).like(like)
+            )
+        return statement
+
+    async def list_all(
+        self,
+        *,
+        state: str = "all",
+        type: str | None = None,
+        query: str | None = None,
+        user_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[Sequence[UserNotification], int]:
+        """Every notification in the workspace, newest first, with the matching total."""
+        filters = {"state": state, "type": type, "query": query, "user_id": user_id}
+        total = await self.session.scalar(
+            self._filtered(select(func.count()).select_from(UserNotification), **filters)
+        )
+        rows = await self.session.scalars(
+            self._filtered(select(UserNotification), **filters)
+            .order_by(UserNotification.created_at.desc(), UserNotification.id)
+            .limit(max(1, min(limit, 100)))
+            .offset(max(0, offset))
+        )
+        return rows.all(), int(total or 0)
+
+    async def counts(self) -> dict[str, int]:
+        total = await self.session.scalar(
+            self.scoped(select(func.count()).select_from(UserNotification), UserNotification)
+        )
+        unread = await self.session.scalar(
+            self.scoped(
+                select(func.count())
+                .select_from(UserNotification)
+                .where(UserNotification.read_at.is_(None)),
+                UserNotification,
+            )
+        )
+        return {"total": int(total or 0), "unread": int(unread or 0)}
+
+    async def get(self, notification_id: uuid.UUID) -> UserNotification | None:
+        return await self.session.scalar(
+            self.scoped(
+                select(UserNotification).where(UserNotification.id == notification_id),
+                UserNotification,
+            )
+        )
+
+    async def delete(self, row: UserNotification, *, audit: bool = True) -> None:
+        await self.session.delete(row)
+        await self.session.flush()
+        if audit:
+            await self.audit(
+                action="notification.delete",
+                resource_type="user_notification",
+                resource_id=str(row.id),
+                details={"user_id": row.user_id},
+            )
 
     async def list_for_user(
         self,
@@ -3019,6 +3112,18 @@ class ApprovalRepository(TenantRepository):
             resource_type="approval",
             resource_id=str(row.id),
             details={"run_id": run_id, "tool_name": row.tool_name},
+        )
+        from app.notifications.service import members_with_roles, notify
+
+        admins = await members_with_roles(self.session, self.context, [Role.tenant_admin])
+        await notify(
+            self.session,
+            self.context,
+            admins,
+            type="approval_request",
+            title=f"Approval needed: {row.tool_name}"[:80],
+            body="A run is waiting for someone to approve a tool call.",
+            link=f"/admin/approvals?approval={row.id}",
         )
         return row
 

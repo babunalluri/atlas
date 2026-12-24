@@ -1,27 +1,20 @@
 import { NotificationsPanel } from "@/components/notifications/NotificationsPanel";
-import { listSentNotifications, listTenantUsers } from "@/lib/api/admin";
 import { AdminView } from "@/components/layout/AdminView";
+import { listTenantUsers } from "@/lib/api/admin";
+import { listNotificationTypes, listNotifications } from "@/lib/api/notifications";
 import type { PageProps } from "@/lib/router";
 
-async function render(token: string, {
-  searchParams,
-}: {
-  searchParams: { userId?: string };
-}) {
-  const params = searchParams;
-  const [users, sent] = await Promise.all([
+async function render(token: string, userId: string | null) {
+  const [users, types, page] = await Promise.all([
     listTenantUsers(token),
-    listSentNotifications(token),
+    listNotificationTypes(token),
+    listNotifications(token),
   ]);
   return (
-    <NotificationsPanel
-      users={users}
-      initialSent={sent}
-      prefillUserId={params.userId ?? null}
-    />
+    <NotificationsPanel users={users} types={types} initialPage={page} prefillUserId={userId} />
   );
 }
 
 export default function NotificationsPage({ searchParams }: PageProps) {
-  return <AdminView load={(token) => render(token, { searchParams: Object.fromEntries(searchParams) as never })} />;
+  return <AdminView load={(token) => render(token, searchParams.get("userId"))} />;
 }

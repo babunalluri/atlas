@@ -90,6 +90,43 @@
         "error": "Échec",
         "skipped": "Ignorée"
       }
+    },
+    "notifications": {
+      "label": "Notifications",
+      "labelUnread": "Notifications, {count} non lues",
+      "inbox": "Boîte de réception",
+      "markAllRead": "Tout marquer comme lu",
+      "loading": "Chargement…",
+      "empty": "Aucune notification pour l’instant.",
+      "loadFailed": "Impossible de charger les notifications",
+      "updateFailed": "Impossible de mettre à jour cette notification",
+      "delete": "Supprimer",
+      "open": "Ouvrir",
+      "openActivity": "Ouvrir l’activité",
+      "device": {
+        "title": "Notifications sur cet appareil",
+        "on": "Activées : vous recevrez un push même si Atlas est fermé.",
+        "off": "Désactivées : activez-les pour recevoir un push quand Atlas est fermé.",
+        "denied": "Bloquées dans les paramètres du site de ce navigateur.",
+        "unsupported": "Ce navigateur ne peut pas recevoir de notifications push.",
+        "disabled": "Les notifications push sont désactivées pour cet espace.",
+        "failed": "Impossible de modifier les notifications push"
+      },
+      "types": {
+        "general": "Général",
+        "announcement": "Annonce",
+        "persona_message": "Message du Wing",
+        "greeting": "Salutation",
+        "reminder": "Rappel",
+        "schedule": "Planification",
+        "support": "Support",
+        "alert": "Alerte",
+        "approval_request": "Approbation",
+        "platform": "Plateforme"
+      }
+    },
+    "traces": {
+      "activityMissing": "Cette activité ne figure pas parmi vos exécutions récentes. Choisissez-en une ci-dessous."
     }
   },
   "auth": {

@@ -99,6 +99,8 @@ def _user_summary(
 ) -> dict[str, Any]:
     return {
         **_summary(trace, span_count),
+        # The activity (conversation) this run belongs to, as notifications name it.
+        "activity_id": trace.session_id,
         "session_title": session_title,
         "target_name": target_name,
         "error": _trace_error(trace),

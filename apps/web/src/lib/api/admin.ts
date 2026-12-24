@@ -35,10 +35,6 @@ import type {
   TenantUser,
   TenantUserInput,
   EndCustomer,
-  NotificationAudience,
-  NotificationBatch,
-  NotificationSendResult,
-  UserNotification,
   BillingPlan,
   BillingWallet,
   BillingLedgerEntry,
@@ -2746,138 +2742,6 @@ export async function deleteUserVaultEntry(
   });
 }
 
-export async function sendOrgNotification(
-  accessToken: string,
-  input: { title: string; body: string; userId?: string | null },
-): Promise<NotificationSendResult> {
-  const row = await apiFetch<{
-    batch_id: string;
-    audience: NotificationAudience;
-    recipient_count: number;
-    title: string;
-  }>("/admin/notifications", {
-    accessToken,
-    method: "POST",
-    body: {
-      title: input.title,
-      body: input.body,
-      user_id: input.userId ?? null,
-    },
-  });
-  return {
-    batchId: row.batch_id,
-    audience: row.audience,
-    recipientCount: row.recipient_count,
-    title: row.title,
-  };
-}
-
-export async function listSentNotifications(
-  accessToken: string,
-): Promise<NotificationBatch[]> {
-  const rows = await apiFetch<
-    Array<{
-      batch_id: string;
-      title: string;
-      body: string;
-      audience: NotificationAudience;
-      created_by: string;
-      recipient_count: number;
-      created_at: string;
-    }>
-  >("/admin/notifications", { accessToken });
-  return rows.map((row) => ({
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    recipientCount: row.recipient_count,
-    createdAt: row.created_at,
-  }));
-}
-
-export async function listMyNotifications(
-  accessToken: string,
-  opts?: { unreadOnly?: boolean; limit?: number },
-): Promise<UserNotification[]> {
-  const params = new URLSearchParams();
-  if (opts?.unreadOnly) params.set("unread_only", "true");
-  if (opts?.limit != null) params.set("limit", String(opts.limit));
-  const qs = params.toString();
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      batch_id: string;
-      title: string;
-      body: string;
-      audience: NotificationAudience;
-      created_by: string;
-      read_at: string | null;
-      created_at: string;
-    }>
-  >(`/api/me/notifications${qs ? `?${qs}` : ""}`, { accessToken });
-  return rows.map((row) => ({
-    id: row.id,
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  }));
-}
-
-export async function getMyUnreadNotificationCount(
-  accessToken: string,
-): Promise<number> {
-  const row = await apiFetch<{ count: number }>(
-    "/api/me/notifications/unread-count",
-    { accessToken },
-  );
-  return row.count;
-}
-
-export async function markNotificationRead(
-  accessToken: string,
-  notificationId: string,
-): Promise<UserNotification> {
-  const row = await apiFetch<{
-    id: string;
-    batch_id: string;
-    title: string;
-    body: string;
-    audience: NotificationAudience;
-    created_by: string;
-    read_at: string | null;
-    created_at: string;
-  }>(`/api/me/notifications/${notificationId}/read`, {
-    accessToken,
-    method: "POST",
-  });
-  return {
-    id: row.id,
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  };
-}
-
-export async function markAllNotificationsRead(
-  accessToken: string,
-): Promise<number> {
-  const row = await apiFetch<{ updated: number }>(
-    "/api/me/notifications/read-all",
-    { accessToken, method: "POST" },
-  );
-  return row.updated;
-}
-
 export type AdminVaultTarget = {
   userId: string;
   displayName: string;
@@ -3310,18 +3174,21 @@ export async function getTrace(
 }
 
 export type UserTraceSummary = TraceSummary & {
+  activityId: string | null;
   sessionTitle: string | null;
   targetName: string | null;
   error: string | null;
 };
 
 export type UserTraceDetail = TraceDetail & {
+  activityId: string | null;
   sessionTitle: string | null;
   targetName: string | null;
   error: string | null;
 };
 
 interface BackendUserTraceSummary extends BackendTraceSummary {
+  activity_id?: string | null;
   session_title: string | null;
   target_name: string | null;
   error: string | null;
@@ -3330,6 +3197,7 @@ interface BackendUserTraceSummary extends BackendTraceSummary {
 function mapUserTrace(row: BackendUserTraceSummary): UserTraceSummary {
   return {
     ...mapTrace(row),
+    activityId: row.activity_id ?? null,
     sessionTitle: row.session_title,
     targetName: row.target_name,
     error: row.error,

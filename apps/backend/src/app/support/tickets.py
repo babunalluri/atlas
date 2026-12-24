@@ -20,7 +20,13 @@ from sqlalchemy import ColumnElement, and_, false, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AuditEvent, ConversationSession, SupportTicket, SupportTicketEvent
+from app.db.models import (
+    AuditEvent,
+    ConversationSession,
+    Role,
+    SupportTicket,
+    SupportTicketEvent,
+)
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id
 
@@ -181,7 +187,46 @@ async def create_ticket(
     session.add(_event(context, ticket, "created", note))
     session.add(_audit(context, "support_ticket.create", ticket))
     await session.flush()
+    await _tell_desk(session, context, ticket, Role.support_l1, f"New ticket #{ticket.number}")
     return ticket
+
+
+async def _tell_desk(
+    session: AsyncSession, context: TenantContext, ticket: SupportTicket, role: Role, title: str
+) -> None:
+    """Tell everyone at this support level that a ticket is waiting for them."""
+    from app.notifications.service import members_with_roles, notify
+
+    people = [p for p in await members_with_roles(session, context, [role]) if p != context.user_id]
+    await notify(
+        session,
+        context,
+        people,
+        type="support",
+        title=title,
+        body=ticket.message or "A ticket is waiting to be picked up.",
+        link=f"/admin/support-tickets/{ticket.id}",
+    )
+
+
+async def _tell_requester(
+    session: AsyncSession, context: TenantContext, ticket: SupportTicket
+) -> None:
+    """Tell the person the ticket was about (and whoever raised it) that it's resolved."""
+    from app.notifications.service import notify
+
+    title = f"Ticket #{ticket.number} resolved"
+    body = ticket.resolution or "Your support ticket was resolved."
+    if ticket.requester_id and ticket.requester_id != context.user_id:
+        await notify(
+            session, context, [ticket.requester_id], type="support", title=title, body=body,
+            activity_id=ticket.session_id,
+        )
+    if ticket.created_by not in (ticket.requester_id, context.user_id):
+        await notify(
+            session, context, [ticket.created_by], type="support", title=title, body=body,
+            link=f"/admin/support-tickets/{ticket.id}",
+        )
 
 
 async def _transition(
@@ -239,7 +284,7 @@ async def start_work(
 async def escalate(
     session: AsyncSession, context: TenantContext, ticket: SupportTicket, note: str | None
 ) -> SupportTicket:
-    return await _transition(
+    ticket = await _transition(
         session,
         context,
         ticket,
@@ -248,13 +293,16 @@ async def escalate(
         kind="escalated",
         note=_clean(note),
     )
+    title = f"Ticket #{ticket.number} escalated"
+    await _tell_desk(session, context, ticket, Role.support_l2, title)
+    return ticket
 
 
 async def resolve(
     session: AsyncSession, context: TenantContext, ticket: SupportTicket, note: str | None
 ) -> SupportTicket:
     cleaned = _clean(note)
-    return await _transition(
+    ticket = await _transition(
         session,
         context,
         ticket,
@@ -268,3 +316,5 @@ async def resolve(
         kind="resolved",
         note=cleaned,
     )
+    await _tell_requester(session, context, ticket)
+    return ticket

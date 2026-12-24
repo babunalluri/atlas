@@ -946,12 +946,52 @@ class UserNotification(Base, TenantScoped, TimestampMixin):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     audience: Mapped[str] = mapped_column(String(16), nullable=False)
+    # One of app.notifications.service.NOTIFICATION_TYPES.
+    type: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    # "admin" (sent by a person) or "system" (sent by Atlas: schedules, tickets, approvals).
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="admin")
+    # The recipient's own activity this is about; opening the notification opens it.
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    # An in-app path to open instead (always starts with "/").
+    link: Mapped[str | None] = mapped_column(String(500))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint("audience IN ('user', 'all')", name="ck_user_notifications_audience"),
         UniqueConstraint("tenant_id", "id", name="uq_user_notifications_tenant_id"),
         Index("ix_user_notifications_user", "tenant_id", "user_id", "created_at"),
         Index("ix_user_notifications_batch", "tenant_id", "batch_id"),
+    )
+
+
+class PushSubscription(Base, TenantScoped, TimestampMixin):
+    """A browser that asked for push notifications for one user (Web Push)."""
+
+    __tablename__ = "push_subscriptions"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # The push service URL. Only known push services are accepted (no SSRF).
+    endpoint: Mapped[str] = mapped_column(String(1000), nullable=False)
+    p256dh: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth: Mapped[str] = mapped_column(String(255), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "endpoint", name="uq_push_subscription_endpoint"),
+        Index("ix_push_subscriptions_user", "tenant_id", "user_id"),
+    )
+
+
+class WebPushKey(Base):
+    """The VAPID key pair push services use to tell Atlas's pushes apart. Global."""
+
+    __tablename__ = "web_push_keys"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    public_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    private_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    key_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 

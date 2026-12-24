@@ -622,7 +622,7 @@ export function AdminShell({
               </button>
             ) : null}
             <ThemeToggle theme={theme} onChange={changeTheme} />
-            <NotificationBell />
+            <NotificationBell surface="admin" />
             <AuthControls />
           </div>
         </div>

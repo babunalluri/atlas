@@ -36,7 +36,39 @@
     "notifications": {
       "copy": "Copy",
       "copied": "Copied",
-      "copyFailed": "Could not copy — select the text and copy manually"
+      "copyFailed": "Could not copy — select the text and copy manually",
+      "label": "Notifications",
+      "labelUnread": "Notifications, {count} unread",
+      "inbox": "Inbox",
+      "markAllRead": "Mark all read",
+      "loading": "Loading…",
+      "empty": "No notifications yet.",
+      "loadFailed": "Could not load notifications",
+      "updateFailed": "Could not update this notification",
+      "delete": "Delete",
+      "open": "Open",
+      "openActivity": "Open activity",
+      "device": {
+        "title": "Notifications on this device",
+        "on": "On: you'll get a push even when Atlas is closed.",
+        "off": "Off: turn on to get a push when Atlas is closed.",
+        "denied": "Blocked in this browser's site settings.",
+        "unsupported": "This browser can't receive push notifications.",
+        "disabled": "Push notifications are turned off for this workspace.",
+        "failed": "Could not change push notifications"
+      },
+      "types": {
+        "general": "General",
+        "announcement": "Announcement",
+        "persona_message": "Wing message",
+        "greeting": "Greeting",
+        "reminder": "Reminder",
+        "schedule": "Schedule",
+        "support": "Support",
+        "alert": "Alert",
+        "approval_request": "Approval",
+        "platform": "Platform"
+      }
     },
     "traces": {
       "open": "Traces",
@@ -55,7 +87,8 @@
       "conversation": "Messages",
       "noMessages": "No messages stored for this run.",
       "user": "You",
-      "assistant": "Assistant"
+      "assistant": "Assistant",
+      "activityMissing": "That activity isn't among your recent runs. Pick a run below."
     },
     "schedules": {
       "title": "Schedules",
