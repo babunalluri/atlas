@@ -161,8 +161,18 @@ async def test_connect_flow_end_to_end(http_db, provider):  # noqa: F811
             headers=mira,
         )
         assert started.status_code == 200, started.text
+        cookie = started.headers["set-cookie"]
+        assert "atlas_int" in cookie and "HttpOnly" in cookie and "Path=/api/integrations" in cookie
         start_url = urlsplit(started.json()["url"])
         assert start_url.path == "/api/integrations/start"
+        # Sent to someone else, the start link does nothing: it opens only in
+        # the browser that asked for it, so nobody can get another person to
+        # link their mailbox to the sender's account.
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as victim:
+            forwarded = await victim.get(f"{start_url.path}?{start_url.query}")
+            assert forwarded.status_code == 302
+            assert "integration_error=browser" in forwarded.headers["location"]
+            assert "accounts.google.com" not in forwarded.headers["location"]
         go = await client.get(f"{start_url.path}?{start_url.query}")
         assert go.status_code == 302
         authorize = urlsplit(go.headers["location"])
@@ -171,7 +181,6 @@ async def test_connect_flow_end_to_end(http_db, provider):  # noqa: F811
         assert query["client_id"] == ["google-client"]
         assert query["code_challenge_method"] == ["S256"]
         assert "openid" in query["scope"][0] and "gmail.send" in query["scope"][0]
-        assert "atlas_int" in go.headers["set-cookie"] and "HttpOnly" in go.headers["set-cookie"]
         # The start link works once.
         again = await client.get(f"{start_url.path}?{start_url.query}")
         assert "integration_error=expired" in again.headers["location"]

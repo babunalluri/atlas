@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  connectIntegration,
   connectResult,
   filterIntegrations,
   parseOrigins,
@@ -83,5 +84,26 @@ describe("scopeLabel", () => {
     expect(scopeLabel(options, "https://www.googleapis.com/auth/gmail.modify")).toBe(
       "gmail.modify",
     );
+  });
+});
+
+describe("connectIntegration", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("lets the API set this browser's cookie, so the start link opens only here", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ url: "http://api.test/api/integrations/start?flow=x" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const url = await connectIntegration("token", "gmail", {});
+    expect(url).toContain("/api/integrations/start");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init?.credentials).toBe("include");
   });
 });

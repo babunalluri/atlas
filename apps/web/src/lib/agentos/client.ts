@@ -217,6 +217,7 @@ async function doApiFetch(
   method: string,
   body: unknown | undefined,
   signal: AbortSignal | undefined,
+  withCookies = false,
 ): Promise<Response> {
   const access = unpackAccessContext(accessToken);
   const platformTenantId = path.startsWith("/admin/platform")
@@ -225,6 +226,7 @@ async function doApiFetch(
   return fetch(agentOsUrl(path), {
     method,
     signal,
+    ...(withCookies ? { credentials: "include" as const } : {}),
     headers: {
       Authorization: `Bearer ${access.token}`,
       Accept: "application/json",
@@ -251,12 +253,14 @@ export async function apiFetch<T>(
     method?: string;
     body?: unknown;
     signal?: AbortSignal;
+    /** Let the API set a cookie on this browser (an app connect flow). */
+    withCookies?: boolean;
   },
 ): Promise<T> {
-  const { accessToken, method = "GET", body, signal } = options;
+  const { accessToken, method = "GET", body, signal, withCookies } = options;
   let response: Response;
   try {
-    response = await doApiFetch(path, accessToken, method, body, signal);
+    response = await doApiFetch(path, accessToken, method, body, signal, withCookies);
   } catch (reason) {
     throw describeFetchFailure(reason, method, path);
   }
@@ -275,7 +279,7 @@ export async function apiFetch<T>(
         : null;
       if (fresh && fresh !== accessToken) {
         try {
-          response = await doApiFetch(path, fresh, method, body, signal);
+          response = await doApiFetch(path, fresh, method, body, signal, withCookies);
         } catch (reason) {
           throw describeFetchFailure(reason, method, path);
         }

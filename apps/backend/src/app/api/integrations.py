@@ -387,11 +387,11 @@ async def my_integrations(context: MeContext, session: TenantSession) -> dict[st
 
 @me_router.post("/{key}/connect")
 async def connect(
-    key: str, body: ConnectIn, context: MeContext, session: TenantSession
+    key: str, body: ConnectIn, context: MeContext, session: TenantSession, response: Response
 ) -> dict[str, str]:
     spec = _spec_or_404(key)
     try:
-        url = await service.begin_flow(
+        started = await service.begin_flow(
             session,
             tenant_id=context.tenant_id,
             user_id=context.user_id,
@@ -403,7 +403,17 @@ async def connect(
         raise HTTPException(status_code=404, detail="Connection not found") from exc
     except IntegrationError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"url": url}
+    # The start link only opens in this browser (see integrations.service).
+    response.set_cookie(
+        BROWSER_COOKIE,
+        started.browser,
+        max_age=int(service.FLOW_TTL.total_seconds()),
+        path=COOKIE_PATH,
+        httponly=True,
+        secure=_secure(get_settings()),
+        samesite="lax",
+    )
+    return {"url": started.url}
 
 
 @me_router.delete("/connections/{connection_id}", status_code=204)
@@ -436,27 +446,20 @@ def _land(url: str, *, key: str = "", error: str | None = None) -> RedirectRespo
 
 
 @flow_router.get("/start")
-async def start(flow: Annotated[str, Query(min_length=20, max_length=200)]) -> Response:
+async def start(
+    request: Request, flow: Annotated[str, Query(min_length=20, max_length=200)]
+) -> Response:
     settings = get_settings()
     home = f"{settings.app_public_url.rstrip('/')}/"
     async with db_session.SessionFactory() as session, session.begin():
         try:
-            browser, url = await service.start_flow(session, flow)
+            url = await service.start_flow(session, flow, request.cookies.get(BROWSER_COOKIE))
         except IntegrationError as exc:
-            reason = str(exc) if str(exc) == "expired" else "failed"
+            reason = str(exc) if str(exc) in {"expired", "browser"} else "failed"
             return _land(home, error=reason)
     response = RedirectResponse(url, status_code=302)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.set_cookie(
-        BROWSER_COOKIE,
-        browser,
-        max_age=int(service.FLOW_TTL.total_seconds()),
-        path=COOKIE_PATH,
-        httponly=True,
-        secure=_secure(settings),
-        samesite="lax",
-    )
     return response
 
 

@@ -271,7 +271,10 @@ export function getMyIntegrations(token: string) {
   return apiFetch<{ items: MyIntegration[] }>("/api/me/integrations", { accessToken: token });
 }
 
-/** The API link that starts the provider sign-in; open it in this window. */
+/**
+ * The API link that starts the provider sign-in; open it in this window.
+ * The answer also sets a cookie on this browser: the link opens nowhere else.
+ */
 export async function connectIntegration(
   token: string,
   key: string,
@@ -282,6 +285,7 @@ export async function connectIntegration(
     {
       accessToken: token,
       method: "POST",
+      withCookies: true,
       body: { instance_id: options.instanceId || null, return_to: options.returnTo ?? null },
     },
   );

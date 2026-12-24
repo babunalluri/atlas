@@ -4,9 +4,13 @@ How a person connects (authorization code flow, PKCE where the provider allows i
 
 1. ``POST /api/me/integrations/{key}/connect`` records a flow and answers a
    one-time *start* link on the API.
-2. The browser opens it (``GET /api/integrations/start``). That sets a
-   browser cookie, picks the OAuth ``state`` and redirects to the provider.
-   Only hashes of the start link, state and cookie are stored.
+   The same answer sets a browser cookie, so the flow belongs to the
+   browser of the person who asked for it.
+2. That browser opens the link (``GET /api/integrations/start``), which only
+   works when the cookie comes with it: a start link sent to someone else is
+   refused, so nobody can get another person to link their mailbox to the
+   sender's account. It picks the OAuth ``state`` and redirects to the
+   provider. Only hashes of the start link, state and cookie are stored.
 3. The provider sends the browser to ``GET /api/integrations/callback``. The
    flow is found by its state, used once, and only counts when the same
    browser's cookie comes back, so nobody can slip their own account into
@@ -538,8 +542,8 @@ async def begin_flow(
     spec: IntegrationSpec,
     instance_id: str | None,
     return_to: str | None,
-) -> str:
-    """Record a connect flow; returns the one-time start link to open in the browser."""
+) -> FlowStart:
+    """Record a connect flow: the one-time start link, and the cookie that goes with it."""
     repo = IntegrationRepository(session, tenant_id)
     if spec.key not in await repo.enabled_keys():
         raise IntegrationError(f"{spec.name} is turned off in this workspace")
@@ -566,7 +570,7 @@ async def begin_flow(
             )
         )
     )
-    start = secrets.token_urlsafe(32)
+    start, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     session.add(
         IntegrationOAuthFlow(
             id=new_id(),
@@ -575,17 +579,28 @@ async def begin_flow(
             integration_key=spec.key,
             instance_id=str(instance.id) if instance else "",
             start_hash=digest(start),
+            browser_hash=digest(browser),
             return_to=target,
             created_at=started,
             expires_at=started + FLOW_TTL,
         )
     )
     await session.flush()
-    return f"{settings.api_public_url.rstrip('/')}/api/integrations/start?flow={start}"
+    return FlowStart(
+        url=f"{settings.api_public_url.rstrip('/')}/api/integrations/start?flow={start}",
+        browser=browser,
+    )
 
 
-async def start_flow(session: AsyncSession, start: str) -> tuple[str, str]:
-    """Open a recorded flow once: returns (browser cookie value, provider URL)."""
+@dataclass(frozen=True, slots=True)
+class FlowStart:
+    url: str
+    # The browser cookie value: the flow only opens in the browser holding it.
+    browser: str
+
+
+async def start_flow(session: AsyncSession, start: str, browser: str | None) -> str:
+    """Open a recorded flow once, in the browser that asked for it: the provider URL."""
     flow = await session.scalar(
         select(IntegrationOAuthFlow)
         .where(IntegrationOAuthFlow.start_hash == digest(start))
@@ -593,6 +608,10 @@ async def start_flow(session: AsyncSession, start: str) -> tuple[str, str]:
     )
     if flow is None or flow.state_hash is not None or expired(flow):
         raise IntegrationError("expired")
+    if not browser or not flow.browser_hash or not secrets.compare_digest(
+        flow.browser_hash, digest(browser)
+    ):
+        raise IntegrationError("browser")
     spec = get_spec(flow.integration_key)
     if spec is None:
         raise IntegrationError("failed")
@@ -601,9 +620,8 @@ async def start_flow(session: AsyncSession, start: str) -> tuple[str, str]:
     instance = await repo.instance(flow.instance_id) if flow.instance_id else None
     client_id, _ = await repo.client_for(spec, instance)
     scopes = clean_scopes(spec, instance.scopes if instance else None)
-    state, browser = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    state = secrets.token_urlsafe(32)
     flow.state_hash = digest(state)
-    flow.browser_hash = digest(browser)
     settings = get_settings()
     params = {
         "response_type": "code",
@@ -620,7 +638,7 @@ async def start_flow(session: AsyncSession, start: str) -> tuple[str, str]:
         flow.key_version = envelope.key_version
         params |= {"code_challenge": challenge, "code_challenge_method": "S256"}
     await session.flush()
-    return browser, f"{endpoint(spec, spec.authorize_url, settings)}?{urlencode(params)}"
+    return f"{endpoint(spec, spec.authorize_url, settings)}?{urlencode(params)}"
 
 
 async def take_flow(
