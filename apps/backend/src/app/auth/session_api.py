@@ -47,7 +47,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.auth import accounts, signup, sso
+from app.auth import accounts, signup, sso, support
 from app.auth.tokens import public_jwks
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
@@ -391,6 +391,58 @@ async def oidc_callback(
     return response
 
 
+# ---- Support Mode links ----------------------------------------------------------------------
+
+
+class SupportLinkIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+@router.post("/support/check")
+async def check_support_link(
+    body: SupportLinkIn,
+    request: Request,
+    x_atlas_auth: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Whom a support link signs in as, without using it (the page asks first)."""
+    _require_csrf_header(x_atlas_auth)
+    await limiter.async_hit(f"auth-support:ip:{_client_ip(request)}", limit=30)
+    async with db_session.SessionFactory() as db:
+        found = await support.peek(db, body.token)
+    return {"valid": True, **found} if found else {"valid": False}
+
+
+@router.post("/support/sign-in")
+async def support_sign_in(
+    body: SupportLinkIn,
+    request: Request,
+    x_atlas_auth: str | None = Header(default=None),
+) -> JSONResponse:
+    """Use a support link: a short session as its person, in this browser."""
+    _require_csrf_header(x_atlas_auth)
+    settings = get_settings()
+    await limiter.async_hit(f"auth-support:ip:{_client_ip(request)}", limit=30)
+    async with db_session.SessionFactory() as db:
+        try:
+            issued, grant = await support.redeem(
+                db,
+                body.token,
+                user_agent=request.headers.get("user-agent"),
+                ip=_client_ip(request),
+            )
+        except support.SupportError as exc:
+            await db.commit()  # a used link stays used
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        payload = await accounts.session_payload(db, issued, settings)
+        await db.commit()
+    logger.info(
+        "auth_login", user_id=str(issued.user.id), method=support.METHOD, grant=str(grant.id)
+    )
+    response = JSONResponse({**payload, "go": "/admin" if grant.target == "admin" else "/"})
+    _set_refresh(response, settings, issued)
+    return response
+
+
 @router.post("/password/forgot", status_code=202)
 async def forgot_password(
     body: ForgotIn,
@@ -464,7 +516,7 @@ async def reset_password(
 # ---- signed-in devices ---------------------------------------------------------------------
 
 
-def _session_out(row: Any, current: str | None) -> dict[str, Any]:
+def _session_out(row: Any, current: str | None, support_by: str | None = None) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "method": row.method,
@@ -474,7 +526,14 @@ def _session_out(row: Any, current: str | None) -> dict[str, Any]:
         "last_seen_at": accounts.aware(row.last_seen_at).isoformat(),
         "expires_at": accounts.aware(row.expires_at).isoformat(),
         "current": str(row.id) == current,
+        # A platform admin signed in as you through Support Mode.
+        "support_by": support_by,
     }
+
+
+def _refuse_in_support(context: TenantContext) -> None:
+    if context.support_session:
+        raise HTTPException(status_code=403, detail=support.REFUSED)
 
 
 def _account_id(context: TenantContext) -> Any:
@@ -490,7 +549,11 @@ async def my_sessions(context: SignedIn) -> list[dict[str, Any]]:
     user_id = _account_id(context)
     async with db_session.SessionFactory() as db:
         rows = await accounts.list_sessions(db, user_id)
-    return [_session_out(row, context.session_id) for row in rows]
+        out = []
+        for row in rows:
+            info = await accounts.support_info(db, row)
+            out.append(_session_out(row, context.session_id, info["by"] if info else None))
+    return out
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
@@ -503,6 +566,9 @@ async def end_session(
     _require_csrf_header(x_atlas_auth)
     user_id = _account_id(context)
     sid = accounts.parse_user_id(session_id)
+    if str(sid) != context.session_id:
+        # Support may end itself, never the person's own devices.
+        _refuse_in_support(context)
     async with db_session.SessionFactory() as db:
         row = await db.get(AuthSession, sid) if sid else None
         if row is None or row.user_id != user_id or row.revoked_at is not None:
@@ -519,6 +585,7 @@ async def end_other_sessions(
 ) -> Response:
     """Sign out everywhere except this device."""
     _require_csrf_header(x_atlas_auth)
+    _refuse_in_support(context)
     user_id = _account_id(context)
     async with db_session.SessionFactory() as db:
         await accounts.revoke_user_sessions(

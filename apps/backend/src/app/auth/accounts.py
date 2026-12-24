@@ -25,6 +25,7 @@ from app.db.models import (
     AuthExternalIdentity,
     AuthRefreshToken,
     AuthSession,
+    AuthSupportGrant,
     AuthUser,
     Membership,
     Role,
@@ -407,7 +408,7 @@ async def session_payload(
         platform_admin=user.platform_admin,
         settings=settings,
     )
-    return {
+    payload: dict[str, Any] = {
         "access_token": token,
         "expires_at": expires_at,
         "user": {
@@ -418,6 +419,27 @@ async def session_payload(
             "org_role": org_role,
             "platform_admin": user.platform_admin,
         },
+    }
+    support = await support_info(db, issued.session)
+    if support is not None:
+        payload["support"] = support
+    return payload
+
+
+async def support_info(db: AsyncSession, session: AuthSession) -> dict[str, Any] | None:
+    """For a Support Mode session: who started it and when it ends (shown in a banner)."""
+    if session.method != "support":
+        return None
+    grant = (
+        await db.get(AuthSupportGrant, session.support_grant_id)
+        if session.support_grant_id
+        else None
+    )
+    expires = aware(session.expires_at)
+    return {
+        "by": grant.admin_email if grant else "",
+        "target": grant.target if grant else "user",
+        "ends_at": expires.isoformat() if expires else None,
     }
 
 

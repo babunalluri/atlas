@@ -21,6 +21,8 @@ class TenantContext:
     api_key_id: uuid.UUID | None = None
     # A read-only key: GET requests only.
     read_only: bool = False
+    # A platform admin signed in as this person through Support Mode.
+    support_session: bool = False
 
     def can_administer(self) -> bool:
         return self.role in {Role.platform_admin, Role.tenant_admin} or self.has_scope(

@@ -304,6 +304,7 @@
       "organizations": "Organizaciones",
       "platformSecrets": "Secretos de la plataforma",
       "agentMail": "AgentMail",
+      "supportMode": "Modo soporte",
       "superAdmin": "Superadmin",
       "superAdminHint": "Inquilinos y auditoría de plataforma",
       "sandboxPackages": "Paquetes sandbox",

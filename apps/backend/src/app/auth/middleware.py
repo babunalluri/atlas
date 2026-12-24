@@ -6,6 +6,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp
 
 from app.auth.dependencies import clear_tenant_context, require_tenant
+from app.auth.support import refusal as support_refusal
 from app.core.settings import get_settings
 from app.tenancy.context import TenantContext
 
@@ -76,7 +77,9 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 settings=settings,
             )
             request.state.tenant = context
-            refusal = api_key_refusal(context, request.method, path)
+            refusal = api_key_refusal(context, request.method, path) or support_refusal(
+                context.support_session, request.method, path
+            )
             if refusal is not None:
                 clear_tenant_context(request)
                 return JSONResponse(status_code=403, content={"detail": refusal})

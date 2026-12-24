@@ -7,7 +7,11 @@
  */
 import { useSyncExternalStore } from "react";
 
-import type { AtlasClientSession, AuthSessionStatus } from "@/lib/auth/auth-session";
+import type {
+  AtlasClientSession,
+  AuthSessionStatus,
+  SupportSessionInfo,
+} from "@/lib/auth/auth-session";
 import { apiUrl, devAuth, devIdentity } from "@/lib/env";
 
 export type ApiSession = {
@@ -21,6 +25,8 @@ export type ApiSession = {
     org_role?: string | null;
     platform_admin?: boolean;
   };
+  /** Only for a Support Mode session. */
+  support?: { by: string; target: "user" | "admin"; ends_at: string | null };
 };
 
 type State = {
@@ -61,6 +67,15 @@ function toClientSession(payload: ApiSession): AtlasClientSession {
     accessToken: payload.access_token,
     orgId: payload.user.org_id ?? undefined,
     orgRole: payload.user.org_role ?? undefined,
+    ...(payload.support
+      ? {
+          support: {
+            by: payload.support.by,
+            target: payload.support.target,
+            endsAt: payload.support.ends_at,
+          },
+        }
+      : {}),
   };
 }
 
@@ -299,6 +314,45 @@ export async function setPasswordFromLink(
   return body.email ?? "";
 }
 
+export type SupportLink =
+  | {
+      valid: true;
+      email: string;
+      name: string;
+      org: string;
+      target: "user" | "admin";
+      by: string;
+    }
+  | { valid: false };
+
+/** Whom a Support Mode link signs in as, without using it. */
+export async function checkSupportLink(token: string): Promise<SupportLink> {
+  const response = await post("support/check", { token });
+  if (response.status === 429) throw new SignInError("rate_limited");
+  if (!response.ok) throw new SignInError("unavailable");
+  return (await response.json()) as SupportLink;
+}
+
+/**
+ * Use a Support Mode link: this window is then signed in as its person (replacing any
+ * sign-in it had). Returns where to go: "/" or "/admin". Null when the link is used up.
+ */
+export async function signInWithSupportLink(token: string): Promise<string | null> {
+  let response: Response;
+  try {
+    response = await post("support/sign-in", { token });
+  } catch {
+    throw new SignInError("unavailable");
+  }
+  if (response.status === 410) return null;
+  if (response.status === 429) throw new SignInError("rate_limited");
+  if (!response.ok) throw new SignInError("unavailable");
+  const body = (await response.json()) as ApiSession & { go?: string };
+  embedRenew = null;
+  adopt(body);
+  return body.go === "/admin" ? "/admin" : "/";
+}
+
 export type SignedInDevice = {
   id: string;
   method: string;
@@ -308,6 +362,8 @@ export type SignedInDevice = {
   last_seen_at: string;
   expires_at: string;
   current: boolean;
+  /** A platform admin signed in as you through Support Mode. */
+  support_by?: string | null;
 };
 
 async function authed(path: string, method = "GET"): Promise<Response> {
@@ -371,6 +427,18 @@ function subscribe(listener: () => void): () => void {
 
 function snapshot(): State {
   return state;
+}
+
+/** Listen without starting a sign-in check (pages that never asked for one stay quiet). */
+function listen(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** The Support Mode details of the signed-in session, if it is one. */
+export function useSupportSession(): SupportSessionInfo | null {
+  const current = useSyncExternalStore(listen, snapshot, snapshot);
+  return current.status === "authenticated" ? (current.data?.support ?? null) : null;
 }
 
 /** Same shape as the old Auth.js hook: `{ data, status }`. */

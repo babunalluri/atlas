@@ -13,6 +13,16 @@ export type AtlasClientSession = {
   orgRole?: string;
   error?: string;
   endSessionUrl?: string;
+  /** Set when a platform admin signed in as this person through Support Mode. */
+  support?: SupportSessionInfo;
+};
+
+export type SupportSessionInfo = {
+  /** The platform admin who started it. */
+  by: string;
+  target: "user" | "admin";
+  /** ISO time the session ends at the latest. */
+  endsAt: string | null;
 };
 
 export function sessionLooksSignedIn(

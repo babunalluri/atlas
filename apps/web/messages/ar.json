@@ -304,6 +304,7 @@
       "organizations": "المؤسسات",
       "platformSecrets": "أسرار المنصة",
       "agentMail": "البريد للوكلاء",
+      "supportMode": "وضع الدعم",
       "superAdmin": "المسؤول الأعلى",
       "superAdminHint": "المستأجرون وتدقيق المنصة",
       "sandboxPackages": "حزم البيئة المعزولة",

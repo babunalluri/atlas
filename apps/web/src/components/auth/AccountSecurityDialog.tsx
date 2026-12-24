@@ -21,6 +21,8 @@ const METHOD_LABEL: Record<string, string> = {
   password: "Password",
   google: "Google",
   microsoft: "Microsoft",
+  support: "Support Mode",
+  embed: "Embedded",
 };
 
 /** A short, readable name for a browser user agent ("Chrome on macOS"). */
@@ -152,7 +154,13 @@ export function AccountSecurityDialog({ onClose }: { onClose: () => void }) {
                   <p className="flex items-center gap-2 text-sm text-ink">
                     {describeDevice(device.user_agent)}
                     {device.current ? <Badge tone="success">this device</Badge> : null}
+                    {device.support_by ? <Badge tone="warning">support</Badge> : null}
                   </p>
+                  {device.support_by ? (
+                    <p className="truncate text-xs text-amber">
+                      Signed in as you by {device.support_by} (platform support)
+                    </p>
+                  ) : null}
                   <p className="truncate text-xs text-slate-muted">
                     {METHOD_LABEL[device.method] ?? device.method}
                     {device.ip ? ` · ${device.ip}` : ""} · active{" "}

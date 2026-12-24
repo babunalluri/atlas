@@ -2532,6 +2532,11 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoke_reason: Mapped[str | None] = mapped_column(String(64))
+    # A support session (method "support"): the link a platform admin used to sign in as
+    # this person. Lets the person, the org and the platform see who it really was.
+    support_grant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("auth_support_grants.id", ondelete="SET NULL"), index=True
+    )
 
 
 class AuthRefreshToken(Base):
@@ -2578,6 +2583,35 @@ class AuthActionToken(Base):
         CheckConstraint(
             "purpose IN ('reset_password', 'invite')", name="ck_auth_action_tokens_purpose"
         ),
+    )
+
+
+class AuthSupportGrant(Base):
+    """Support Mode: a one-time link a platform admin made to sign in as someone.
+
+    Only the SHA-256 hash of the link's token is kept. The link works once, for a few
+    minutes; the session it starts is short and can be ended from either side.
+    """
+
+    __tablename__ = "auth_support_grants"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    admin_user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    admin_email: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("auth_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    target: Mapped[str] = mapped_column(String(8), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("target IN ('user', 'admin')", name="ck_auth_support_grants_target"),
     )
 
 

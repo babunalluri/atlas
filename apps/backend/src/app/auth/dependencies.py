@@ -35,7 +35,9 @@ async def _decode(token: str, settings: Settings) -> dict[str, Any]:
         found = await live_session(session, payload.get("sid"), payload.get("sub"))
     if found is None:
         raise jwt.InvalidTokenError("Session has ended")
-    _, user = found
+    signed_in, user = found
+    # The session row, not the token, says whether this is a support session.
+    payload["support_session"] = signed_in.method == "support"
     # Server-side account state wins over anything the token says.
     payload["platform_admin"] = user.platform_admin
     if user.org_id:
@@ -339,6 +341,7 @@ async def require_tenant(
             resolved_auth_org_id,
             scopes=tuple(claims.scopes),
             session_id=str(payload.get("sid") or "") or None,
+            support_session=payload.get("support_session") is True,
         )
 
     token = set_tenant_context(context)

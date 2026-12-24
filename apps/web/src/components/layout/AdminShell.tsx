@@ -204,6 +204,11 @@ const icons = {
       <path d="m4 7 8 6 8-6" />
     </>,
   ),
+  crown: icon(
+    <>
+      <path d="m3 8 4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" />
+    </>,
+  ),
   integrations: icon(
     <>
       <path d="M8 3v5" />
@@ -379,6 +384,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
           item("/admin/organizations", "organizations", icons.platform),
           item("/admin/platform-secrets", "platformSecrets", icons.secrets),
           item("/admin/agent-mail", "agentMail", icons.mail),
+          item("/admin/support-mode", "supportMode", icons.crown),
           item(
             "/admin/platform/sandbox-packages",
             "sandboxPackages",

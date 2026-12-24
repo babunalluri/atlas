@@ -494,6 +494,38 @@ AgentMail (`/admin/agent-mail`, platform admins only) gives an org's agents an e
 - **Not verified:** the real AgentMail service. Tests and local checks use a mock, and the key check calls AgentMail only when you press it.
 - Migration 0027 adds `agentmail_inboxes` (tenant-scoped, RLS), `agentmail_events`, and the `agentmail` tool kind.
 
+## Support Mode
+
+Support Mode (`/admin/support-mode`, platform admins only) lets a platform admin sign in as someone in an organization, to see what they see.
+
+- **The form:**
+  - **Select Organization:** each active org, with how many of its people can be chosen.
+  - **Select User:** disabled until an org is picked.
+  - **Target Application:** **User UI** (`/`, the default) or **Admin UI** (`/admin`). Admin UI is only offered for people whose role opens the admin console (admin, builder, support L1/L2).
+  - **Reason:** required. It goes in the platform audit log and in the org's own audit log.
+  - **Generate Login URL (for Incognito)** makes the link.
+- **The link:**
+  - Looks like `{APP_PUBLIC_URL}/support-sign-in#token=…`. The token is in the fragment, so it never reaches a server log.
+  - Works once, for 10 minutes. Only its SHA-256 hash is stored.
+  - The page asks before signing in. A link preview can't use it up, and the page warns that signing in replaces any sign-in in that window.
+- **The session:**
+  - Lasts at most an hour. The person's last sign-in time is left alone.
+  - A banner stays on screen with the person, the admin and the end time, plus **End support session**.
+  - The person sees it among their signed-in devices ("Signed in as you by …") and can end it.
+  - The admin can end it, or cancel an unused link, from **Support sessions** (the last 7 days).
+- **Who can be chosen:** active members of an active org, in their home org. Never a platform admin (Support Mode can't give more power than the admin has), and not the admin themselves. The person is checked again when the link is used.
+- **What a support session can't do:**
+  - make anything that outlives it: API keys, service accounts, connected accounts, push devices;
+  - change the person's own sign-in or secrets: password, personal vault, signing out their other devices.
+  - These are refused on the server (`app.auth.support.SUPPORT_REFUSED_PREFIXES`). Everything else works as the person, with their permissions.
+- **Audit:** `support.link`, `support.sign_in`, `support.ended` and `support.cancelled` are in the platform audit log. `support.sign_in` is also in the org's audit log, with the admin and the reason.
+- **Differences from Command:**
+  - The reason is required.
+  - The link is one-time and short-lived.
+  - The session is capped and shows a banner.
+  - The guards above.
+- Migration 0028 adds `auth_support_grants` and `auth_sessions.support_grant_id`. A downgrade ends open support sessions.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

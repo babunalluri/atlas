@@ -360,6 +360,7 @@
       "organizations": "Organizations",
       "platformSecrets": "Platform Secrets",
       "agentMail": "AgentMail",
+      "supportMode": "Support Mode",
       "superAdmin": "Super admin",
       "superAdminHint": "Tenants and platform audit",
       "sandboxPackages": "Sandbox packages",
