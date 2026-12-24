@@ -295,6 +295,19 @@ async def rotate_refresh(
         )
         if claimed.rowcount != 1:
             raise SessionEndedError()
+        # A token reused inside the grace window got a sibling of its own. Redeeming any
+        # token uses up the others, so the session keeps one chain: a sibling that turns
+        # up later (a copy taken while two tabs refreshed) counts as reuse and ends it.
+        await db.execute(
+            update(AuthRefreshToken)
+            .where(
+                AuthRefreshToken.session_id == session.id,
+                AuthRefreshToken.id != row.id,
+                AuthRefreshToken.used_at.is_(None),
+            )
+            .values(used_at=at)
+            .execution_options(synchronize_session=False)
+        )
     plain, fresh = _new_refresh(session)
     db.add(fresh)
     session.last_seen_at = at

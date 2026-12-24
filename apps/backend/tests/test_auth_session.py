@@ -412,3 +412,30 @@ async def test_unreadable_membership_stops_the_request(own_auth, monkeypatch):
         )
         response = await client.get("/admin/workspace", headers=_bearer(access))
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_grace_window_reuse_does_not_leave_a_second_chain(own_auth, monkeypatch):
+    """A copy of a refresh token replayed while the owner refreshed gets a sibling token;
+    the owner's next refresh uses it up, and its later use ends the session."""
+    await _make_user(own_auth)
+    async with _client() as client:
+        first = await _login(client)
+        token = first.cookies["atlas_rt"]
+        assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 200
+        owners = client.cookies["atlas_rt"]
+        client.cookies.set("atlas_rt", token, domain="api.example.test", path="/auth")
+        assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 200
+        copy = client.cookies["atlas_rt"]
+        assert copy != owners
+        # The owner refreshes on.
+        client.cookies.set("atlas_rt", owners, domain="api.example.test", path="/auth")
+        assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 200
+        latest = client.cookies["atlas_rt"]
+        # Later, the copy's chain is tried: it was used up, so this is reuse.
+        monkeypatch.setattr(accounts, "REFRESH_REUSE_GRACE_SECONDS", 0)
+        await asyncio.sleep(0.01)
+        client.cookies.set("atlas_rt", copy, domain="api.example.test", path="/auth")
+        assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 401
+        client.cookies.set("atlas_rt", latest, domain="api.example.test", path="/auth")
+        assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 401
