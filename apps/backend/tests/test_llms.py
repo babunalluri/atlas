@@ -450,3 +450,21 @@ def test_helpers():
     warnings: list[str] = []
     assert _imported_model("openai:gpt-4.1", warnings) == "openai:gpt-4.1" and not warnings
     assert _imported_model(f"llm:{uuid.uuid4()}", warnings) is None and warnings
+
+
+def test_workspace_model_servers_are_not_followed_through_redirects():
+    from app.llms.providers import build_model
+
+    gateway = build_model(
+        "openai_compatible",
+        model_name="qwen",
+        api_key="k",
+        base_url="https://llm.example.net/v1",
+        extra={},
+        temperature=None,
+    )
+    assert gateway.http_client.follow_redirects is False
+    hosted = build_model(
+        "groq", model_name="llama", api_key="k", base_url=None, extra={}, temperature=None
+    )
+    assert getattr(hosted, "http_client", None) is None

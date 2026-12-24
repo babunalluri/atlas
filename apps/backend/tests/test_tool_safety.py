@@ -221,3 +221,23 @@ def test_atlas_web_toolkits_match_the_catalog_list():
     from app.tools.toolkit_catalog import ATLAS_WEB_TOOLKITS
 
     assert set(SAFE_WEB_TOOLKITS) == ATLAS_WEB_TOOLKITS
+
+
+@pytest.mark.parametrize("transport", ["streamable-http", "sse"])
+def test_mcp_calls_do_not_follow_redirects(transport):
+    """The server's address is checked when saved; a redirect must not take the call,
+    and its headers, anywhere else."""
+    from dataclasses import asdict
+
+    from app.tools.providers import MCPConfig, no_redirect_mcp_client
+
+    config = MCPConfig.model_validate(
+        {"url": "https://mcp.example.com/mcp", "transport": transport, "include_tools": ["x"]}
+    )
+    toolkit = MCPProvider()._toolkit(config, {"Authorization": "Bearer t"}, "")
+    # Agno hands these to the SDK's client as keyword arguments.
+    sent = asdict(toolkit.server_params)
+    assert sent["httpx_client_factory"] is no_redirect_mcp_client
+    assert sent["url"] == "https://mcp.example.com/mcp"
+    client = no_redirect_mcp_client(headers={"a": "b"})
+    assert client.follow_redirects is False

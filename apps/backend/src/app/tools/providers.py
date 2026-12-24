@@ -1180,6 +1180,35 @@ def _alias_mcp_error() -> None:
 _alias_mcp_error()
 
 
+def no_redirect_mcp_client(
+    headers: dict[str, str] | None = None,
+    timeout: Any = None,
+    auth: Any = None,
+) -> Any:
+    """The MCP SDK's HTTP client, minus redirects: the server's address was checked when
+    the tool was saved, and a redirect would send the call (and its headers) elsewhere,
+    an internal address included."""
+    import httpx
+
+    return httpx.AsyncClient(
+        headers=headers,
+        timeout=timeout or httpx.Timeout(30.0, read=300.0),
+        auth=auth,
+        follow_redirects=False,
+    )
+
+
+def _without_redirects(params_class: Any) -> Any:
+    """Agno's MCP parameters with the SDK's ``httpx_client_factory`` set to ours."""
+    from dataclasses import field, make_dataclass
+
+    return make_dataclass(
+        f"NoRedirect{params_class.__name__}",
+        [("httpx_client_factory", Any, field(default=no_redirect_mcp_client))],
+        bases=(params_class,),
+    )
+
+
 class MCPProvider(BaseProvider):
     key = "mcp"
     label = "MCP Server"
@@ -1196,7 +1225,7 @@ class MCPProvider(BaseProvider):
 
         params: Any
         if parsed.transport == "sse":
-            params = SSEClientParams(
+            params = _without_redirects(SSEClientParams)(
                 url=parsed.url,
                 headers=headers,
                 timeout=float(parsed.timeout_seconds),
@@ -1206,7 +1235,7 @@ class MCPProvider(BaseProvider):
             from datetime import timedelta
 
             timeout = timedelta(seconds=parsed.timeout_seconds)
-            params = StreamableHTTPClientParams(
+            params = _without_redirects(StreamableHTTPClientParams)(
                 url=parsed.url,
                 headers=headers,
                 timeout=timeout,

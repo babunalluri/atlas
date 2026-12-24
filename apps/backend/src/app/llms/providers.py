@@ -229,6 +229,14 @@ def build_model(
         values.update(base_url=base_url, api_key=api_key or "not-needed")
     else:
         values["api_key"] = api_key
+    if provider.needs_base_url:
+        # The workspace's own server, checked when saved: the OpenAI SDK would follow a
+        # redirect from it anywhere, an internal address included, with the key attached.
+        import httpx
+
+        values["http_client"] = httpx.AsyncClient(
+            follow_redirects=False, timeout=httpx.Timeout(600.0, connect=10.0)
+        )
     return cls(**_supported_kwargs(cls, values))
 
 
