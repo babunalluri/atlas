@@ -62,5 +62,8 @@ describe("web push helpers", () => {
     expect(safePath("//evil.test")).toBe("/");
     expect(safePath("https://evil.test")).toBe("/");
     expect(safePath(undefined)).toBe("/");
+    // Browsers read "\\" as "/" and drop tabs: both would leave Atlas.
+    expect(safePath("/\\evil.test")).toBe("/");
+    expect(safePath("/\t/evil.test")).toBe("/");
   });
 });

@@ -7,8 +7,14 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 function safePath(value) {
-  // Only paths inside Atlas: never another site.
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
+  // Only paths inside Atlas: never another site. Browsers read "\\" as "/" and drop
+  // tabs and newlines, so "/\\evil.com" would leave like "//evil.com".
+  return typeof value === "string" &&
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.includes("\\") &&
+    // eslint-disable-next-line no-control-regex
+    !/[\u0000-\u001f\u007f]/.test(value)
     ? value
     : "/";
 }

@@ -47,11 +47,14 @@ MAX_DEVICES_PER_USER = 10
 
 
 def safe_link(link: str | None) -> str | None:
-    """Only in-app paths: "/admin/…", never "//host" or "https://…"."""
+    """Only in-app paths: "/admin/…", never "//host" or "https://…". Browsers read "\\"
+    as "/" and drop tabs and newlines, so those would turn "/\\host" into "//host"."""
     if not link:
         return None
     link = link.strip()
     if not link.startswith("/") or link.startswith("//") or "\\" in link:
+        return None
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in link):
         return None
     return link[:500]
 
