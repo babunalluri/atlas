@@ -12,6 +12,17 @@ import {
   type ChannelProvider,
   type CredentialSummary,
 } from "@/lib/api/admin";
+import {
+  listChannelPeople,
+  peopleMode,
+  personStatusLabel,
+  personStatusTone,
+  SLACK_PEOPLE_MODES,
+  updateChannelBindingConfig,
+  withPeopleMode,
+  type ChannelPerson,
+  type SlackPeopleMode,
+} from "@/lib/api/channel-people";
 import { useAgentOsToken } from "@/lib/auth/token";
 
 type TargetOption = { id: string; name: string; slug: string };
@@ -36,6 +47,11 @@ export function ChannelBindingsPanel({
   const [targetType, setTargetType] = useState<"team" | "workflow">("team");
   const [targetConfigId, setTargetConfigId] = useState("");
   const [externalJson, setExternalJson] = useState("{}");
+  const [people, setPeople] = useState<SlackPeopleMode>("guests");
+  // Slack people per binding, loaded when an admin opens them.
+  const [shown, setShown] = useState<
+    Record<string, ChannelPerson[] | "loading">
+  >({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,9 +64,15 @@ export function ChannelBindingsPanel({
     try {
       let externalConfig: Record<string, unknown> = {};
       try {
-        externalConfig = JSON.parse(externalJson || "{}") as Record<string, unknown>;
+        externalConfig = JSON.parse(externalJson || "{}") as Record<
+          string,
+          unknown
+        >;
       } catch {
         throw new Error("external_config must be valid JSON");
+      }
+      if (provider === "slack") {
+        externalConfig = withPeopleMode(externalConfig, people);
       }
       if (!credentialId || !targetConfigId) {
         throw new Error("Credential and target are required");
@@ -64,10 +86,45 @@ export function ChannelBindingsPanel({
       });
       setItems((current) => [created, ...current]);
       setExternalJson("{}");
+      setPeople("guests");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Create failed");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function onPeopleMode(item: ChannelBinding, mode: SlackPeopleMode) {
+    setError(null);
+    try {
+      const updated = await updateChannelBindingConfig(
+        await getAccessToken(),
+        item.id,
+        withPeopleMode(item.externalConfig, mode),
+      );
+      setItems((current) =>
+        current.map((row) => (row.id === item.id ? updated : row)),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Update failed");
+    }
+  }
+
+  async function togglePeople(id: string) {
+    if (shown[id]) {
+      setShown(({ [id]: _closed, ...rest }) => rest);
+      return;
+    }
+    setError(null);
+    setShown((current) => ({ ...current, [id]: "loading" }));
+    try {
+      const rows = await listChannelPeople(await getAccessToken(), id);
+      setShown((current) => ({ ...current, [id]: rows }));
+    } catch (reason) {
+      setShown(({ [id]: _failed, ...rest }) => rest);
+      setError(
+        reason instanceof Error ? reason.message : "Could not load people",
+      );
     }
   }
 
@@ -88,8 +145,7 @@ export function ChannelBindingsPanel({
           <h2 className="text-sm font-semibold">Messaging channels</h2>
           <p className="mt-1 text-xs text-slate-muted">
             Bind Slack / Telegram / WhatsApp credentials to a published team or
-            workflow. Webhooks:{" "}
-            <span className="mono-cell">{webhookHint}</span>
+            workflow. Webhooks: <span className="mono-cell">{webhookHint}</span>
           </p>
         </div>
         <Badge tone="info">{items.length}</Badge>
@@ -156,6 +212,28 @@ export function ChannelBindingsPanel({
             }))}
           />
         </div>
+        {provider === "slack" ? (
+          <div className="md:col-span-2 lg:col-span-3">
+            <Label htmlFor="channel-people">Slack people</Label>
+            <Select
+              id="channel-people"
+              value={people}
+              onChange={(e) => setPeople(e.target.value as SlackPeopleMode)}
+            >
+              {SLACK_PEOPLE_MODES.map((mode) => (
+                <option key={mode.value} value={mode.value}>
+                  {mode.label}
+                </option>
+              ))}
+            </Select>
+            <p className="mt-1 text-xs text-slate-muted">
+              {SLACK_PEOPLE_MODES.find((mode) => mode.value === people)?.hint}
+              {people !== "guests"
+                ? " The bot token needs the users:read and users:read.email scopes; set team_id below to your workspace (T…)."
+                : null}
+            </p>
+          </div>
+        ) : null}
         <div className="md:col-span-2 lg:col-span-3">
           <Label htmlFor="channel-external">external_config JSON</Label>
           <Input
@@ -178,37 +256,75 @@ export function ChannelBindingsPanel({
       </div>
 
       <ul className="mt-4 space-y-2">
-        {items.map((item) => (
-          <li
-            key={item.id}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line px-3 py-2"
-          >
-            <div className="min-w-0">
-              <p className="text-sm font-medium">
-                {item.provider} → {item.targetType}{" "}
-                <span className="mono-cell text-slate-muted">
-                  {item.targetConfigId}
-                </span>
-              </p>
-              <p className="mono-cell truncate text-xs text-slate-muted">
-                {JSON.stringify(item.externalConfig)}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge tone={item.active ? "success" : "neutral"}>
-                {item.active ? "active" : "inactive"}
-              </Badge>
-              <Button
-                size="sm"
-                variant="danger"
-                icon={<TrashIcon />}
-                onClick={() => void onDelete(item.id)}
-              >
-                Delete
-              </Button>
-            </div>
-          </li>
-        ))}
+        {items.map((item) => {
+          const open = shown[item.id];
+          return (
+            <li
+              key={item.id}
+              className="rounded-md border border-line px-3 py-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">
+                    {item.provider} → {item.targetType}{" "}
+                    <span className="mono-cell text-slate-muted">
+                      {item.targetConfigId}
+                    </span>
+                  </p>
+                  <p className="mono-cell truncate text-xs text-slate-muted">
+                    {JSON.stringify(item.externalConfig)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {item.provider === "slack" ? (
+                    <>
+                      <Select
+                        aria-label="Slack people"
+                        className="!w-auto py-1.5"
+                        value={peopleMode(item.externalConfig)}
+                        onChange={(e) =>
+                          void onPeopleMode(
+                            item,
+                            e.target.value as SlackPeopleMode,
+                          )
+                        }
+                      >
+                        {SLACK_PEOPLE_MODES.map((mode) => (
+                          <option key={mode.value} value={mode.value}>
+                            {mode.label}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void togglePeople(item.id)}
+                      >
+                        {open ? "Hide people" : "People"}
+                      </Button>
+                    </>
+                  ) : null}
+                  <Badge tone={item.active ? "success" : "neutral"}>
+                    {item.active ? "active" : "inactive"}
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    icon={<TrashIcon />}
+                    onClick={() => void onDelete(item.id)}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              </div>
+              {open === "loading" ? (
+                <p className="mt-2 text-xs text-slate-muted">Loading people…</p>
+              ) : open ? (
+                <ChannelPeopleList people={open} />
+              ) : null}
+            </li>
+          );
+        })}
         {items.length === 0 ? (
           <li className="py-6 text-center text-sm text-slate-muted">
             No channel bindings yet.
@@ -216,5 +332,47 @@ export function ChannelBindingsPanel({
         ) : null}
       </ul>
     </section>
+  );
+}
+
+function ChannelPeopleList({ people }: { people: ChannelPerson[] }) {
+  if (people.length === 0) {
+    return (
+      <p className="mt-2 text-xs text-slate-muted">
+        Nobody has been matched yet. People appear here after they message the
+        bot (in &ldquo;match&rdquo; mode, in a direct message).
+      </p>
+    );
+  }
+  return (
+    <ul
+      className="mt-2 divide-y divide-line border-t border-line"
+      aria-label="Slack people"
+    >
+      {people.map((person) => (
+        <li
+          key={person.slackUser}
+          className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs"
+        >
+          <span className="min-w-0">
+            <span className="font-medium">
+              {person.name || person.slackUser}
+            </span>{" "}
+            <span className="mono-cell text-slate-muted">
+              {person.slackUser}
+            </span>
+            {person.email ? (
+              <span className="text-slate-muted"> · {person.email}</span>
+            ) : null}
+            {person.memberName ? (
+              <span className="text-slate-muted"> → {person.memberName}</span>
+            ) : null}
+          </span>
+          <Badge tone={personStatusTone(person.status)}>
+            {personStatusLabel(person.status)}
+          </Badge>
+        </li>
+      ))}
+    </ul>
   );
 }

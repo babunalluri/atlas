@@ -7,11 +7,16 @@ import hmac
 import json
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+import httpx
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 
+from app import slack_people
 from app.agent_runtime.factory import (
     AgentFactoryService,
     TeamFactoryService,
@@ -25,7 +30,7 @@ from app.api.public_email import _collect_run_text
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.core.settings import get_settings
-from app.db.models import Role
+from app.db.models import ChannelEvent, Role
 from app.db.repositories import (
     ChannelBindingRepository,
     CredentialRepository,
@@ -39,6 +44,10 @@ from app.tenancy.context import TenantContext, set_tenant_context
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/public", tags=["public-channels"])
+
+# How long a Slack event id is remembered, so a retry is not answered twice.
+EVENT_DAYS = 7
+SORRY = "Sorry — we could not complete your request. Please try again later."
 
 BindingIdQuery = Annotated[uuid.UUID | None, Query()]
 TenantSlugQuery = Annotated[str, Query(min_length=1)]
@@ -134,10 +143,16 @@ async def _run_binding(
     guest_user_id: str,
     session_id: str,
     client_host: str,
+    member: slack_people.Member | None = None,
 ) -> tuple[str, bool]:
     settings = get_settings()
     acquired = False
-    async with _public_run_context(tenant_slug, guest_user_id=guest_user_id) as (
+    as_member = (
+        (lambda tenant: slack_people.member_context(tenant, member)) if member else None
+    )
+    async with _public_run_context(
+        tenant_slug, guest_user_id=guest_user_id, as_member=as_member
+    ) as (
         session,
         tenant,
         context,
@@ -145,7 +160,7 @@ async def _run_binding(
         try:
             await _rate_limit_public_chat(
                 tenant_id=tenant.id,
-                guest_user_id=guest_user_id,
+                guest_user_id=context.user_id,
                 client_host=client_host,
             )
             acquired = True
@@ -219,10 +234,7 @@ async def _run_binding(
                 )
             except Exception as exc:
                 logger.exception("public_channel_run_failed", error=str(exc))
-                return (
-                    "Sorry — we could not complete your request. Please try again later.",
-                    False,
-                )
+                return SORRY, False
         finally:
             if acquired:
                 await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
@@ -261,6 +273,7 @@ def _verify_slack_signature(*, body: bytes, headers: dict[str, str], secret: str
 async def slack_webhook(
     request: Request,
     tenant: TenantSlugQuery,
+    background: BackgroundTasks,
     binding_id: BindingIdQuery = None,
 ) -> Response:
     body = await request.body()
@@ -268,6 +281,8 @@ async def slack_webhook(
         payload = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
 
     if payload.get("type") == "url_verification":
         return JSONResponse({"challenge": payload.get("challenge")})
@@ -290,42 +305,123 @@ async def slack_webhook(
     signing_secret = secret.split("|", 1)[0].strip()
     _verify_slack_signature(body=body, headers=headers, secret=signing_secret)
 
-    event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
-    if event.get("bot_id") or event.get("subtype") == "bot_message":
+    raw_event = payload.get("event")
+    event: dict[str, Any] = raw_event if isinstance(raw_event, dict) else {}
+    # Edits, deletions, joins and the bot's own messages come as subtypes: never answer them.
+    if event.get("bot_id") or event.get("subtype"):
         return JSONResponse({"ok": True, "ignored": "bot"})
+    if event.get("type") not in {"message", "app_mention"}:
+        return JSONResponse({"ok": True, "ignored": "event"})
     text = str(event.get("text") or "").strip()
     if not text:
         return JSONResponse({"ok": True, "ignored": "empty"})
-    user = str(event.get("user") or "unknown")
-    channel = str(event.get("channel") or event.get("user") or "dm")
-    guest = guest_user_id_for_channel(provider="slack", external_user=user)
-    session_id = session_id_for_channel(provider="slack", external_user=user, thread=channel)
-    host = request.client.host if request.client else "anon"
-    reply, paused = await _run_binding(
+    user = str(event.get("user") or "").strip()
+    if not user:
+        return JSONResponse({"ok": True, "ignored": "no_user"})
+
+    # Slack sends an event again when the answer takes over 3 seconds: take it once,
+    # answer in the background, and tell Slack at once that it arrived.
+    event_id = str(payload.get("event_id") or "").strip()
+    if event_id and not await _first_time(
+        context.tenant_id, f"slack:{payload.get('api_app_id') or ''}:{event_id}"[:255]
+    ):
+        return JSONResponse({"ok": True, "duplicate": True})
+
+    background.add_task(
+        _answer_slack,
         tenant_slug=tenant,
         binding=binding,
-        message=text,
-        guest_user_id=guest,
-        session_id=session_id,
-        client_host=host,
+        secret=secret,
+        text=text,
+        user=user,
+        channel=str(event.get("channel") or user),
+        direct=event.get("channel_type") == "im",
+        workspace=str(payload.get("team_id") or event.get("team") or ""),
+        client_host=request.client.host if request.client else "anon",
     )
-    if paused:
-        reply = "Your request is waiting for staff approval."
-    # Best-effort reply via chat.postMessage when a bot token is present.
-    bot_token = secret.split("|", 1)[1].strip() if "|" in secret else secret
-    if bot_token.startswith("xoxb-") and channel:
-        try:
-            import httpx
+    return JSONResponse({"ok": True, "queued": True})
 
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                await client.post(
-                    "https://slack.com/api/chat.postMessage",
-                    headers={"Authorization": f"Bearer {bot_token}"},
-                    json={"channel": channel, "text": reply},
-                )
-        except Exception:
-            logger.warning("slack_reply_failed")
-    return JSONResponse({"ok": True, "replied": True})
+
+async def _first_time(tenant_id: uuid.UUID, event_key: str) -> bool:
+    """Remember a Slack event; False if it was already taken."""
+    now = datetime.now(UTC)
+    async with SessionFactory() as session:
+        await session.execute(
+            delete(ChannelEvent).where(ChannelEvent.received_at < now - timedelta(days=EVENT_DAYS))
+        )
+        try:
+            async with session.begin_nested():
+                session.add(ChannelEvent(event_key=event_key, tenant_id=tenant_id, received_at=now))
+        except IntegrityError:
+            await session.commit()
+            return False
+        await session.commit()
+    return True
+
+
+async def _answer_slack(
+    *,
+    tenant_slug: str,
+    binding: Any,
+    secret: str,
+    text: str,
+    user: str,
+    channel: str,
+    direct: bool,
+    workspace: str,
+    client_host: str,
+) -> None:
+    """Run the team or flow for one Slack message and post the answer. Never raises."""
+    bot_token = secret.split("|", 1)[1].strip() if "|" in secret else secret
+    try:
+        async with SessionFactory() as session:
+            tenant = await TenantAdminRepository(session).get_by_slug(tenant_slug)
+            if tenant is None or not tenant.is_active:
+                return
+            await apply_tenant_guc(session, tenant.id)
+            session.info["tenant_id"] = tenant.id
+            decision = await slack_people.decide(
+                session,
+                tenant=tenant,
+                binding=binding,
+                slack_user=user,
+                workspace=workspace,
+                direct=direct,
+                bot_token=bot_token,
+            )
+        if decision.refuse:
+            reply = slack_people.MEMBERS_ONLY
+        else:
+            member = decision.member
+            # A member's own conversation never mixes with what they wrote as a guest.
+            who = f"member:{member.user_id}" if member else user
+            reply, paused = await _run_binding(
+                tenant_slug=tenant_slug,
+                binding=binding,
+                message=text,
+                guest_user_id=guest_user_id_for_channel(provider="slack", external_user=user),
+                session_id=session_id_for_channel(
+                    provider="slack", external_user=who, thread=channel
+                ),
+                client_host=client_host,
+                member=member,
+            )
+            if paused:
+                reply = "Your request is waiting for staff approval."
+    except Exception as exc:  # noqa: BLE001 - background work must log, not raise
+        logger.exception("slack_answer_failed", error=str(exc))
+        reply = SORRY
+    if not bot_token.startswith("xoxb-") or not channel:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=15.0, transport=slack_people._transport) as client:  # noqa: SLF001
+            await client.post(
+                f"{slack_people.SLACK_API}/chat.postMessage",
+                headers={"Authorization": f"Bearer {bot_token}"},
+                json={"channel": channel, "text": reply},
+            )
+    except Exception:  # noqa: BLE001
+        logger.warning("slack_reply_failed")
 
 
 @router.post("/webhooks/telegram")

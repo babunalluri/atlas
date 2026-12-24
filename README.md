@@ -175,6 +175,28 @@ Integrations (`/admin/integrations`, **Connected apps** tab) let each person lin
   - Sending email, creating events and posting always ask for approval, whatever the tool's own setting.
 - **Disconnecting.** People disconnect their own connections, and admins can disconnect anyone's under **People**. The tokens are deleted, then Google and LinkedIn are asked to revoke them after commit. Microsoft has no revocation endpoint. Every enable, scoped-connection change, connect and disconnect is audited.
 
+### Slack people
+
+A Slack binding (**Channels** tab) can match the people who message it to the organization's members. Each binding sets **Slack people** (`external_config.people`):
+
+| Mode | Direct message, member with access | Direct message, anyone else | Shared channel |
+| --- | --- | --- | --- |
+| `guests` (default) | guest | guest | guest |
+| `match` | runs as the member | guest | guest |
+| `members` | runs as the member | told it is for members | members answered as guests; everyone else is told it is for members |
+
+- **Matching.** Atlas asks Slack `users.info` with the bot token. That call needs the `users:read` and `users:read.email` scopes. The Slack user must:
+  - have a confirmed email;
+  - not be deleted or a bot;
+  - belong to the workspace the event came from, and to `external_config.team_id` when it is set. People from other companies in a Slack Connect channel never match.
+
+  The email must belong to an active Atlas account whose home organization is this one, with an active membership.
+- **Running as a member.** The member runs with member rights only, even if they are an admin: Slack is not an Atlas sign-in. The team or flow must be assigned to them, directly or through a wing. Their history, memory, connected apps, rate limits and traces are their own. Their Slack conversation is kept apart from what they wrote as a guest.
+- **Shared channels.** Replies in a shared channel are seen by everyone there, so a member's own data never goes into one: messages in a channel always run as guests.
+- **Caching and turning people off.** Only Slack's answer (the email, or why there is none) is kept, in `channel_identities` (row-level security). It is kept for 24 hours, or 15 minutes after a problem. Membership and access are checked again on every message, so turning a member off or taking a team away takes effect at once.
+- **Admin view.** **People** on a Slack binding lists who wrote to it and who each one runs as today: *runs as member*, *member without access*, *not a member*, or why Slack gave no email (for example, the bot lacks `users:read.email`).
+- **Delivery.** Slack events are acknowledged at once and answered in the background, so Slack doesn't retry slow answers. Each `event_id` is handled once, even when Slack retries it (`channel_events`, kept 7 days). Edits, deletions and other message subtypes are ignored.
+
 ## Training
 
 Training (`/admin/training`, admins only) teaches agents and teams from their own conversations. An admin reviews what was learned, and the approved examples guide later runs on similar questions. Flows learn through their agents and teams.

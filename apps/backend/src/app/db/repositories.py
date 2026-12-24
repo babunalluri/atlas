@@ -2289,6 +2289,8 @@ class ChannelBindingRepository(TenantRepository):
         if active is not None:
             row.active = active
         await self.session.flush()
+        # updated_at is set by the database: load it here, not lazily outside the session.
+        await self.session.refresh(row)
         return row
 
     async def delete(self, binding_id: uuid.UUID) -> bool:

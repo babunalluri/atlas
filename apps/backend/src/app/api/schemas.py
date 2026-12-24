@@ -452,6 +452,17 @@ class ChannelBindingOut(BaseModel):
     updated_at: datetime
 
 
+class ChannelPersonOut(BaseModel):
+    slack_user: str
+    name: str
+    email: str | None
+    # member, no_access, not_a_member, or why Slack gave no email (missing_scope, …)
+    status: str
+    member_name: str | None
+    checked_at: datetime
+    last_seen_at: datetime
+
+
 class TeamCreateIn(BaseModel):
     slug: str
     name: str = Field(min_length=1, max_length=255)

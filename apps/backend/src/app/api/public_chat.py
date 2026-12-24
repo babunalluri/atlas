@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -111,7 +111,9 @@ async def _public_run_context(
     tenant_slug: str,
     *,
     guest_user_id: str,
+    as_member: Callable[[Tenant], TenantContext] | None = None,
 ) -> AsyncIterator[tuple[Any, Tenant, TenantContext]]:
+    """A run as a guest, or (``as_member``) as a member a channel has already checked."""
     async with SessionFactory() as session:
         tenant = await TenantAdminRepository(session).get_by_slug(tenant_slug)
         if tenant is None or not tenant.is_active:
@@ -124,12 +126,16 @@ async def _public_run_context(
                 {"tenant_id": str(tenant.id)},
             )
         session.info["tenant_id"] = tenant.id
-        context = TenantContext(
-            tenant_id=tenant.id,
-            user_id=guest_user_id,
-            role=Role.end_user,
-            auth_org_id=tenant.auth_org_id,
-            principal_type="guest",
+        context = (
+            as_member(tenant)
+            if as_member is not None
+            else TenantContext(
+                tenant_id=tenant.id,
+                user_id=guest_user_id,
+                role=Role.end_user,
+                auth_org_id=tenant.auth_org_id,
+                principal_type="guest",
+            )
         )
         set_tenant_context(context)
         yield session, tenant, context

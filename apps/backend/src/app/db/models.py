@@ -1743,6 +1743,41 @@ class ChannelBinding(Base, TenantScoped, TimestampMixin):
     )
 
 
+class ChannelIdentity(Base, TenantScoped):
+    """What Slack said about one of its users, for matching them to a member.
+
+    Only Slack's answer is kept (the email, or why there is none), for a day. Whether
+    that email belongs to an active member is checked again on every message.
+    """
+
+    __tablename__ = "channel_identities"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    binding_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("channel_bindings.id", ondelete="CASCADE"), nullable=False
+    )
+    # Slack's user id (U…) and the workspace (T…) the message came from.
+    external_user: Mapped[str] = mapped_column(String(64), nullable=False)
+    workspace: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    display_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    email: Mapped[str | None] = mapped_column(String(320))
+    # Why there is no email: missing_scope, other_workspace, unconfirmed_email, bot, …
+    problem: Mapped[str | None] = mapped_column(String(64))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("binding_id", "external_user", name="uq_channel_identity_user"),
+    )
+
+
+class ChannelEvent(Base):
+    """Slack events already taken (Slack sends one again when the answer is slow)."""
+
+    __tablename__ = "channel_events"
+    event_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class ServiceAccount(Base, TenantScoped, TimestampMixin):
     """A non-person account (an integration, a job). It has no sign-in and acts only
     through its API keys, which keep working when people leave. Turning it off stops
