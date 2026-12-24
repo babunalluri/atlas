@@ -714,3 +714,31 @@ async def test_changing_the_idp_forgets_old_links_and_home_org_stays_on(own_auth
         off = await client.patch(base, json={"is_active": False}, headers=selected)
         assert off.status_code == 409, off.text
     assert admin.org_id == "org_demo_acme"
+
+
+@pytest.mark.asyncio
+async def test_embed_id_token_needs_oidc_on_and_a_fresh_token(own_auth, fake_idp):
+    del fake_idp  # serves the signing keys
+    user = await _make_user(own_auth, "ada@acme.test")
+    await _add(own_auth, _embed_row(token_signin=False, id_token_signin=True))
+    await _add(own_auth, _oidc_row(enabled=False))
+
+    async def sign_in(token: str):
+        async with _client() as client:
+            return await client.post(
+                "/auth/embed/acme/sign-in", json={"token": token, "kind": "id_token"}, headers=AUTH
+            )
+
+    fresh = _id_token("", nonce=DROP)
+    # OIDC turned off for the organization: ID tokens no longer sign anyone in.
+    assert (await sign_in(fresh)).status_code == 404
+    async with own_auth() as db:
+        row = await db.scalar(select(OrgOidcSettings))
+        row.enabled = True
+        await db.commit()
+    signed = await sign_in(fresh)
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["user"]["id"] == str(user.id)
+    # Still valid, but issued long ago (say, copied from the host's logs): refused.
+    old = _id_token("", nonce=DROP, iat=int(time.time()) - 3600, exp=int(time.time()) + 600)
+    assert (await sign_in(old)).status_code == 403

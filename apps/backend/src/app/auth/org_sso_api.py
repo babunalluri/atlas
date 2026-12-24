@@ -576,10 +576,17 @@ async def embed_sign_in(
     return JSONResponse({**payload, "org": tenant.slug})
 
 
+# Atlas didn't ask for the host's ID token, so it carries no nonce of Atlas's to check.
+# It must at least be new: one that leaked from the host (a log, a proxy) stops working
+# minutes after it was issued, not when it expires.
+EMBED_ID_TOKEN_MAX_AGE = 600
+
+
 async def _id_token_user(db: AsyncSession, tenant: Tenant, token: str) -> str | None:
     row = await _settings_row(db, OrgOidcSettings, tenant)
-    if row is None:
-        raise embedding.EmbedError("OIDC is not set up for this organization")
+    # Turning OIDC sign-in off turns it off here too.
+    if row is None or not row.enabled:
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         ends = await oidc.endpoints(row)
         claims = await oidc.verify_id_token(
@@ -588,6 +595,10 @@ async def _id_token_user(db: AsyncSession, tenant: Tenant, token: str) -> str | 
         person = oidc.person_from_claims(row, claims)
     except (oidc.OidcError, FetchFailed, UnsafeUrl) as exc:
         logger.info("auth_embed_id_token_refused", error=str(exc)[:200])
+        return None
+    issued = claims.get("iat")
+    if not isinstance(issued, (int, float)) or issued < time.time() - EMBED_ID_TOKEN_MAX_AGE:
+        logger.info("auth_embed_id_token_refused", error="issued too long ago")
         return None
     # Existing members only: a linked account first, else the email the IdP vouches for.
     linked = await accounts.user_for_identity(db, oidc_provider(tenant), person.subject)
