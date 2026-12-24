@@ -27,6 +27,7 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from app.core.addresses import is_public_address
 from app.core.logging import get_logger
 from app.knowledge.extract import FORMATS, ExtractionError, extract, html_text
 
@@ -128,7 +129,7 @@ class SafeFetcher:
         if not addresses:
             raise FetchFailed(f"{host} could not be found")
         for address in addresses:
-            if not ipaddress.ip_address(address).is_global:
+            if not is_public_address(address):
                 raise UnsafeUrl("That address points at a private or internal network")
         return sorted(addresses)
 

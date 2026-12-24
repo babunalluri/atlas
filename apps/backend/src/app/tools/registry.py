@@ -1,6 +1,5 @@
 import asyncio
 import inspect
-import ipaddress
 import json
 import re
 import socket
@@ -11,6 +10,8 @@ from urllib.parse import quote, urlencode, urlparse
 import httpx
 from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema import validate as validate_json
+
+from app.core.addresses import is_public_address
 
 try:
     from agno.approval.decorator import approval as agno_approval
@@ -112,8 +113,7 @@ class SafeRestClient:
         if not addresses:
             raise UnsafeOutboundRequest("Host could not be resolved")
         for address in addresses:
-            ip = ipaddress.ip_address(address)
-            if not ip.is_global:
+            if not is_public_address(address):
                 raise UnsafeOutboundRequest("Private or non-global addresses are forbidden")
         return addresses
 
