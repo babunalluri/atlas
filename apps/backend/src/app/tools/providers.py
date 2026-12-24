@@ -846,12 +846,31 @@ def _nonempty_vault_value(value: Any) -> bool:
     return bool(str(value).strip())
 
 
+_ROUTING_NAMES = frozenset(
+    {"url", "base", "base_url", "api_base", "host", "endpoint", "server", "server_url", "domain"}
+)
+
+
+def is_routing_key(key: str) -> bool:
+    """A setting that says where the tool connects (it carries the org's credential)."""
+    name = key.strip().lower()
+    return name in _ROUTING_NAMES or name.endswith(
+        ("_url", "_uri", "_host", "_endpoint", "_domain")
+    )
+
+
 def merge_user_vault_into_settings(
     settings: Mapping[str, Any],
     user_vault: Mapping[str, str] | None,
+    *,
+    shared_credential: bool = False,
 ) -> dict[str, Any]:
-    """Overlay per-user vault keys onto sandbox settings (user wins).
+    """Overlay per-user vault keys onto sandbox settings (the person's token wins).
 
+    A person may bring their own token or setting, but may not change where the
+    tool connects when the organization set that address or a shared credential
+    rides along (the host-side proxy attaches it to the tool's calls), or a
+    personal ``base_url`` could send the organization's secrets anywhere.
     Empty or whitespace-only vault values are ignored so a blank key does not
     wipe a tenant tool credential used as a single-admin fallback.
     """
@@ -860,6 +879,8 @@ def merge_user_vault_into_settings(
         return merged
     for key, value in user_vault.items():
         if not _nonempty_vault_value(value):
+            continue
+        if is_routing_key(str(key)) and (shared_credential or str(key) in settings):
             continue
         merged[str(key)] = value
     return merged
@@ -877,7 +898,12 @@ def resolve_tenant_python_runtime_settings(
     for that key.
     """
     merged, use_bearer = merge_tenant_python_settings(settings, credential_value)
-    return merge_user_vault_into_settings(merged, user_vault), use_bearer
+    return (
+        merge_user_vault_into_settings(
+            merged, user_vault, shared_credential=bool(credential_value)
+        ),
+        use_bearer,
+    )
 
 
 def merge_tenant_python_settings(
@@ -993,8 +1019,23 @@ class TenantPythonProvider(BaseProvider):
             if key != TOOL_ACCESS_KEY
             and (key not in org_values or _nonempty_vault_value(value))
         )
-        merged_settings, use_bearer = resolve_tenant_python_runtime_settings(
-            guest_settings, context.credential_value, context.user_vault
+        # The person's vault entries this code names, or that replace a setting
+        # it already gets (their own token for the shared one) — not all of them.
+        known, _ = merge_tenant_python_settings(guest_settings, context.credential_value)
+        named_vault = values_named_in(parsed.source_code, context.user_vault)
+        personal = {
+            key: value
+            for key, value in (context.user_vault or {}).items()
+            if key in named_vault or key in known
+        }
+        base_settings, use_bearer = merge_tenant_python_settings(
+            guest_settings, context.credential_value
+        )
+        # No personal addresses when org secrets or a shared credential ride along.
+        merged_settings = merge_user_vault_into_settings(
+            base_settings,
+            personal,
+            shared_credential=bool(context.credential_value or org_values),
         )
         proxy_headers = dict(context.headers)
         if (

@@ -301,10 +301,9 @@ class AgentFactoryService:
         return self._org_values
 
     async def _attach_session_state(self, component: Any) -> None:
-        from app.vault import session_state_for_user
-
-        vault = await self._user_vault_map()
-        component._saas_session_state = session_state_for_user(self.context, vault)
+        # Never the person's vault: Agno stores session_state in plain text
+        # (see app.vault.session_state_for_user).
+        component._saas_session_state = None
 
     async def create(self, request: RuntimeRequest) -> Any:
         allow_draft = request.preview and self.context.can_build()
