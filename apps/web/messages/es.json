@@ -302,6 +302,7 @@
       "mcpServer": "Servidor MCP",
       "mcpServerHint": "Endpoint de Model Context Protocol",
       "organizations": "Organizaciones",
+      "platformSecrets": "Secretos de la plataforma",
       "superAdmin": "Superadmin",
       "superAdminHint": "Inquilinos y auditoría de plataforma",
       "sandboxPackages": "Paquetes sandbox",

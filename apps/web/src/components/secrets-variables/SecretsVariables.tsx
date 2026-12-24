@@ -42,7 +42,9 @@ function initialTab(): Tab {
   return TABS.some((tab) => tab.key === wanted) ? (wanted as Tab) : "secret";
 }
 
-type Draft = { mode: "create"; kind: ValueKind; name?: string } | { mode: "edit"; row: OrgValue };
+type Draft =
+  | { mode: "create"; kind: ValueKind; name?: string; orgOverride?: boolean }
+  | { mode: "edit"; row: OrgValue };
 
 /** The org's secrets and variables for its Python tools, and the platform's shared ones. */
 export function SecretsVariables({
@@ -162,7 +164,14 @@ export function SecretsVariables({
         {tab === "platform" ? (
           <PlatformTable
             rows={platform}
-            onOverride={(item) => setDraft({ mode: "create", kind: item.kind, name: item.name })}
+            onOverride={(item) =>
+              setDraft({
+                mode: "create",
+                kind: item.kind,
+                name: item.name,
+                orgOverride: item.orgOverride,
+              })
+            }
             onEditOverride={editOverride}
           />
         ) : (
@@ -304,7 +313,16 @@ function PlatformTable({
                 <p className="text-xs text-slate-muted">{KIND_LABEL[row.kind]}</p>
               </div>
               <p className="text-sm text-slate-muted">{row.description || "—"}</p>
-              <p className="text-xs">{EXPOSURE_LABEL[row.exposure]}</p>
+              <p className="text-xs">
+                {EXPOSURE_LABEL[row.exposure]}
+                {row.overridden ? (
+                  <span className="block text-slate-muted">
+                    {row.orgOverride
+                      ? "Platform tools use your value too"
+                      : "Platform tools keep the platform's value"}
+                  </span>
+                ) : null}
+              </p>
               <p className="text-xs text-slate-muted" title="Managed by the platform">
                 {MASK} · managed by the platform
               </p>
@@ -395,7 +413,9 @@ function ValueDialog({
             ? `Enter a new value for ${editing.name}. The current one stays hidden.`
             : `Change the value of ${editing.name}.`
           : fixedName
-            ? `This org's own value replaces the platform's for your tools.`
+            ? draft.mode === "create" && draft.orgOverride
+              ? `This org's own value replaces the platform's for your tools and the platform's tools.`
+              : `This org's own value replaces the platform's for your tools. Platform tools keep the platform's value.`
             : `Tools read it as ${codeFor(name.trim() || "NAME")}.`
       }
       titleId="value-dialog-title"

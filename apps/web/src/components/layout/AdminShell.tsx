@@ -371,6 +371,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
         label: t("groups.platform"),
         items: [
           item("/admin/organizations", "organizations", icons.platform),
+          item("/admin/platform-secrets", "platformSecrets", icons.secrets),
           item(
             "/admin/platform/sandbox-packages",
             "sandboxPackages",

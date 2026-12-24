@@ -302,6 +302,7 @@
       "mcpServer": "خادم MCP",
       "mcpServerHint": "نقطة نهاية Model Context Protocol",
       "organizations": "المؤسسات",
+      "platformSecrets": "أسرار المنصة",
       "superAdmin": "المسؤول الأعلى",
       "superAdminHint": "المستأجرون وتدقيق المنصة",
       "sandboxPackages": "حزم البيئة المعزولة",

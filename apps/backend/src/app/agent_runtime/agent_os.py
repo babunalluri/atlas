@@ -65,6 +65,7 @@ from app.api import notifications as notifications_api
 from app.api import onboarding as onboarding_api
 from app.api import organizations as organizations_api
 from app.api import platform as platform_api
+from app.api import platform_secrets as platform_secrets_api
 from app.api import public as public_api
 from app.api import public_channels as public_channels_api
 from app.api import public_chat as public_chat_api
@@ -689,6 +690,7 @@ def create_app() -> FastAPI:
     base_app.include_router(api_keys_api.router)
     base_app.include_router(secrets_variables_api.router)
     base_app.include_router(organizations_api.router)
+    base_app.include_router(platform_secrets_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

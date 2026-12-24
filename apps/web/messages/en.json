@@ -358,6 +358,7 @@
       "mcpServer": "MCP server",
       "mcpServerHint": "Model Context Protocol endpoint",
       "organizations": "Organizations",
+      "platformSecrets": "Platform Secrets",
       "superAdmin": "Super admin",
       "superAdminHint": "Tenants and platform audit",
       "sandboxPackages": "Sandbox packages",

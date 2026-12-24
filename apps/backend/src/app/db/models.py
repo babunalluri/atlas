@@ -1040,6 +1040,10 @@ class PlatformVariable(Base, TimestampMixin):
     exposure: Mapped[str] = mapped_column(String(32), default="platform_tools", nullable=False)
     # Built-in tools it is limited to; empty means every built-in tool.
     tools: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # Whether an org's own value with this name replaces it for platform tools too. Off by
+    # default: an org could otherwise point a platform tool (and the platform's other
+    # secrets it sends) at a server of its choosing.
+    org_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
     __table_args__ = (

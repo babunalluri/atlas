@@ -264,6 +264,11 @@ class AgentFactoryService:
 
         return await feature_on(self.context.tenant_id, key)
 
+    async def _platform_values_map(self, tool_key: str) -> dict[str, str]:
+        from app.variables.platform import load_platform_tool_values
+
+        return await load_platform_tool_values(self.session, self.context, tool_key)
+
     async def _org_values_map(self) -> dict[str, str]:
         if self._org_values is None:
             from app.variables import load_tool_values
@@ -697,6 +702,11 @@ class AgentFactoryService:
                         else None,
                         org_values=await self._org_values_map()
                         if provider_key == "tenant_python"
+                        else None,
+                        platform_values=await self._platform_values_map(
+                            str(config.get("custom_tool", ""))
+                        )
+                        if provider_key == "custom_python"
                         else None,
                         integration_access=PersonAccess(
                             self.context.tenant_id,

@@ -25,6 +25,8 @@ export interface PlatformValue {
   kind: ValueKind;
   description: string;
   exposure: "platform_tools" | "all_tools";
+  /** Whether this org's own value also replaces it for platform tools. */
+  orgOverride: boolean;
   overridden: boolean;
   overrideId: string | null;
   updatedAt: string;
@@ -90,6 +92,7 @@ export async function listPlatformValues(accessToken: string): Promise<PlatformV
       kind: ValueKind;
       description: string;
       exposure: PlatformValue["exposure"];
+      org_override: boolean;
       overridden: boolean;
       override_id: string | null;
       updated_at: string;
@@ -100,6 +103,7 @@ export async function listPlatformValues(accessToken: string): Promise<PlatformV
     kind: row.kind,
     description: row.description,
     exposure: row.exposure,
+    orgOverride: row.org_override,
     overridden: row.overridden,
     overrideId: row.override_id,
     updatedAt: row.updated_at,

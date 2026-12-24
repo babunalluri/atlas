@@ -53,6 +53,8 @@ class PlatformValueOut(BaseModel):
     kind: Kind
     description: str
     exposure: Literal["platform_tools", "all_tools"]
+    # Whether this org's own value also replaces it for platform tools.
+    org_override: bool
     overridden: bool
     override_id: uuid.UUID | None = None
     updated_at: datetime
@@ -116,6 +118,7 @@ async def list_platform_values(
             kind=row.kind,
             description=row.description,
             exposure=row.exposure,
+            org_override=row.org_override,
             overridden=row.name in own,
             override_id=own.get(row.name),
             updated_at=row.updated_at,

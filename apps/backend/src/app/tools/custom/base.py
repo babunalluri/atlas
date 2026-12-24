@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel
@@ -28,6 +28,8 @@ class CustomToolContext:
     client: SafeRestClient
     settings: BaseModel
     credential_value: str | None
+    # Platform Secrets this tool may read, by name (read-only).
+    pv: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

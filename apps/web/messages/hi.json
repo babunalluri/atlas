@@ -302,6 +302,7 @@
       "mcpServer": "MCP सर्वर",
       "mcpServerHint": "Model Context Protocol एंडपॉइंट",
       "organizations": "संगठन",
+      "platformSecrets": "प्लेटफ़ॉर्म सीक्रेट",
       "superAdmin": "सुपर एडमिन",
       "superAdminHint": "टेनेंट और प्लेटफ़ॉर्म ऑडिट",
       "sandboxPackages": "सैंडबॉक्स पैकेज",

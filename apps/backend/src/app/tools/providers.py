@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
+from types import MappingProxyType
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -359,6 +360,8 @@ class ProviderBuildContext:
     user_vault: dict[str, str] | None = None
     # The org's secrets and variables (and platform values shared with org code).
     org_values: dict[str, str] | None = None
+    # For the platform's own (source-controlled) tools: the Platform Secrets they receive.
+    platform_values: dict[str, str] | None = None
     # For "integration" tools: fetches the running person's token when a tool runs.
     integration_access: Any = None
     # Who is running the tool, and which tool (for editable Python's self.storage).
@@ -708,6 +711,7 @@ class CustomPythonProvider(BaseProvider):
                 client=context.client,
                 settings=settings,
                 credential_value=context.credential_value,
+                pv=MappingProxyType(dict(context.platform_values or {})),
             )
         )
         functions: list[Any] = []

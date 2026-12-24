@@ -372,7 +372,7 @@ Secrets & Variables (`/admin/secrets-variables`, for admins and builders) are th
   - Platform values exposed to *platform tools only* never reach the org's code.
   - This applies wherever a tool is built: agent and team runs, the Test Tool panel and direct tool calls.
 - **Isolation and audit.** Org values sit under row-level security, so one org can't read or write another's. Every create, change and delete is audited by name, never with the value.
-- **Platform values** sit in a table shared by every org. Super admins will manage them, with exposure and tool scope, in the Platform Secrets module. Until then there is no page for them.
+- **Platform values** sit in a table shared by every org. Platform admins manage them on the Platform Secrets page (see below).
 - Migration 0024 adds both tables.
 
 ## Organizations
@@ -432,6 +432,35 @@ Organizations (`/admin/organizations`, platform admins only) is where the platfo
   - The embed page is the only page that may be framed: nginx sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` everywhere else.
 - **Isolation and audit.** SSO and embed settings sit in their own tables under row-level security. Every change made here is in the platform audit log, without secrets.
 - Migration 0025 adds the tables.
+
+## Platform Secrets
+
+Platform Secrets (`/admin/platform-secrets`, platform admins only) are the secrets and variables the platform shares with every org.
+
+- **Tabs:** Secrets and Variables.
+- **Columns:**
+  - name and description;
+  - exposure;
+  - tools;
+  - **Overridden** (how many orgs keep their own value under the name);
+  - last updated, and by whom;
+  - edit and delete.
+- **New platform secret / variable:**
+  - Name, value and description. Names follow the org rule and can't differ from another only by case.
+  - **Exposure:**
+    - **Platform tools only:** only the platform's own tools receive it. Org code never sees it.
+    - **All tools, including org custom code:** org Python tools that name it receive it too.
+  - **Platform tools:** limit it to some of the platform's own tools; none ticked means all of them.
+  - **Let an org's own value replace it for platform tools:** off by default.
+- **Platform tools** are the source-controlled Python tools in `app/tools/custom` (today: Signed REST API). The registry is the list, so a stray entry such as `__pycache__` can't appear. A platform tool reads its values from `context.pv["NAME"]`, a read-only mapping that holds only the values in its scope.
+- **Org values with the same name:**
+  - The org's own code always reads the org's value.
+  - Platform tools keep the platform's value unless the value allows org overrides. Otherwise an org could point a platform tool, and the platform secrets it sends along, at a server of its choosing.
+  - The org's Platform tab shows which rule applies.
+- **Secrets are write-only:** stored encrypted (local Fernet or AWS KMS) and never sent back. An edit that leaves the value empty keeps the current one.
+- **Audit:** every change is in the platform audit log, by name and settings, never with the value.
+- **Not done:** `{{pv.NAME}}` templating in HTTP tool headers. Tool configs refuse secret-bearing headers by design.
+- Migration 0026 adds the override setting.
 
 ## Isolation model
 
