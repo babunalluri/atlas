@@ -11,6 +11,42 @@
     "language": "Idioma",
     "backToWorkspace": "Voltar ao espaço de trabalho",
     "exitTenant": "Sair",
+    "integrations": {
+      "title": "Apps conectados",
+      "hint": "Conecte suas próprias contas para que os agentes trabalhem com elas por você, como ler ou enviar seus e-mails. Os agentes usam sua conexão só quando você os executa e pedem aprovação antes de enviar ou publicar.",
+      "loading": "Carregando…",
+      "none": "Ainda não há apps disponíveis neste espaço.",
+      "connect": "Conectar",
+      "opening": "Abrindo…",
+      "connectWith": "Conectar {app} com",
+      "default": "Padrão",
+      "notReady": "Ainda não configurado. Fale com um administrador.",
+      "lastUsed": "Último uso {when}",
+      "notUsed": "Ainda não usado",
+      "connected": "Conectado",
+      "needsReconnect": "Reconectar",
+      "disconnect": "Desconectar",
+      "confirmDisconnect": "Desconectar {account} de {app}?",
+      "disconnected": "Desconectado.",
+      "loadFailed": "Não foi possível carregar os apps conectados",
+      "connectFailed": "Não foi possível iniciar a conexão",
+      "disconnectFailed": "Não foi possível desconectar",
+      "tools": "Os agentes podem usar: {tools}",
+      "result": {
+        "connected": "Conectado. Os agentes que você executar já podem usá-lo.",
+        "expired": "O link de conexão expirou. Tente de novo.",
+        "browser": "A conexão precisa terminar no mesmo navegador em que começou. Tente aqui.",
+        "denied": "A conexão foi cancelada.",
+        "not_member": "Você não é mais membro deste espaço.",
+        "disabled": "Este app foi desativado enquanto você conectava.",
+        "exchange": "O provedor não aceitou o login. Tente de novo.",
+        "invalid_grant": "O provedor não aceitou o login. Tente de novo.",
+        "unreachable": "O provedor está inacessível agora. Tente mais tarde.",
+        "identity": "O provedor não informou qual conta foi conectada.",
+        "not_configured": "Este app ainda não está configurado no Atlas. Fale com um administrador.",
+        "failed": "Não foi possível conectar. Tente de novo."
+      }
+    },
     "schedules": {
       "title": "Agendamentos",
       "hint": "Execute uma equipe ou fluxo que você usa em horários definidos. Cada execução é feita em seu nome e o resultado aparece nos seus rastros.",
@@ -224,7 +260,10 @@
       "superAdminHint": "Inquilinos e auditoria da plataforma",
       "sandboxPackages": "Pacotes sandbox",
       "sandboxPackagesHint": "Pacotes Python permitidos",
-      "alerts": "Alertas"
+      "alerts": "Alertas",
+      "alertsHint": "Avisos de saldo baixo",
+      "integrations": "Integrações",
+      "integrationsHint": "Apps conectados, toolkits e canais"
     }
   },
   "home": {

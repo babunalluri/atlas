@@ -190,7 +190,9 @@ export interface ToolDefinition {
     | "python_toolkit"
     | "custom_python"
     | "tenant_python"
-    | "mcp";
+    | "mcp"
+    /** A connected app's tools; managed on the Integrations page. */
+    | "integration";
   httpMethod: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | null;
   baseUrl: string | null;
   path: string | null;

@@ -1,4 +1,6 @@
 import { ChannelBindingsPanel } from "@/components/integrations/ChannelBindingsPanel";
+import { ConnectedAppsPanel } from "@/components/integrations/ConnectedAppsPanel";
+import { IntegrationsTabs } from "@/components/integrations/IntegrationsTabs";
 import { ToolkitIntegrations } from "@/components/integrations/ToolkitIntegrations";
 import {
   getWorkspaceInfo,
@@ -9,11 +11,13 @@ import {
   listToolkitCatalog,
   listWorkflowCatalog,
 } from "@/lib/api/admin";
+import { getIntegrationsAdmin } from "@/lib/api/integrations";
 import { AdminView } from "@/components/layout/AdminView";
 
 async function render(token: string) {
-  const [catalog, credentials, tools, bindings, teamsPage, workflowsPage, workspace] =
+  const [apps, catalog, credentials, tools, bindings, teamsPage, workflowsPage, workspace] =
     await Promise.all([
+      getIntegrationsAdmin(token),
       listToolkitCatalog(token),
       listCredentials(token),
       listToolDefinitions(token),
@@ -27,28 +31,35 @@ async function render(token: string) {
       getWorkspaceInfo(token).catch(() => null),
     ]);
   return (
-    <div className="space-y-4">
-      <ChannelBindingsPanel
-        initialBindings={bindings}
-        credentials={credentials}
-        teams={teamsPage.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          slug: item.slug,
-        }))}
-        workflows={workflowsPage.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          slug: item.slug,
-        }))}
-        tenantSlug={workspace?.slug ?? "workspace"}
-      />
-      <ToolkitIntegrations
-        catalog={catalog}
-        initialCredentials={credentials}
-        initialTools={tools}
-      />
-    </div>
+    <IntegrationsTabs
+      panels={{
+        apps: <ConnectedAppsPanel initial={apps} />,
+        toolkits: (
+          <ToolkitIntegrations
+            catalog={catalog}
+            initialCredentials={credentials}
+            initialTools={tools}
+          />
+        ),
+        channels: (
+          <ChannelBindingsPanel
+            initialBindings={bindings}
+            credentials={credentials}
+            teams={teamsPage.items.map((item) => ({
+              id: item.id,
+              name: item.name,
+              slug: item.slug,
+            }))}
+            workflows={workflowsPage.items.map((item) => ({
+              id: item.id,
+              name: item.name,
+              slug: item.slug,
+            }))}
+            tenantSlug={workspace?.slug ?? "workspace"}
+          />
+        ),
+      }}
+    />
   );
 }
 

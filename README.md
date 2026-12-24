@@ -148,6 +148,33 @@ Low-credit alerts (`/admin/alerts`) warn a workspace before its credits run out.
 
 The page shows the remaining credits, the alerts fired this cycle, the re-arm mode, the active thresholds, how many people receive alerts, and recent alerts. The platform list is shown as a count only, never as addresses.
 
+## Integrations
+
+Integrations (`/admin/integrations`, **Connected apps** tab) let each person link their own Gmail, Outlook or LinkedIn account so agents can work with it for them. The page's other tabs are the Agno toolkit catalogue and the messaging channels.
+
+- **Catalogue.** It lives in code (`app/integrations/catalog.py`), so endpoints and API hosts are fixed and no setting can point a token at another host.
+  - Gmail: search, read, send.
+  - Outlook (Microsoft Graph): mail, calendar events, OneDrive files.
+  - LinkedIn: profile, posts as the person or a company page.
+- **Turning an app on.** Admins switch each app on per workspace. People see only the apps that are on. Turning an app on adds a managed tool (`integration-<key>`, kind `integration`) that agents can be given. Turning it off takes those tools away from agents without breaking them. The managed tool can't be edited, cloned or deleted in Tools.
+- **Scoped connections.** Up to 10 per app. Each has its own permissions (scopes, with presets) and, optionally, the workspace's own OAuth client id and secret. The secret is stored encrypted and never shown again. People pick one when they connect.
+- **Shared apps.** Without a scoped connection, the shared platform apps are used:
+  - Google and Microsoft reuse `AUTH_GOOGLE_*` and `AUTH_MICROSOFT_*`. Outlook signs in through `INTEGRATIONS_MICROSOFT_TENANT`, default `common`.
+  - LinkedIn uses `INTEGRATIONS_LINKEDIN_CLIENT_ID` and `INTEGRATIONS_LINKEDIN_CLIENT_SECRET`.
+  - Register `{API_PUBLIC_URL}/api/integrations/callback` as the redirect URI in each app. **Connect settings** shows it.
+- **Connecting** (Settings → Connected apps) is an authorization code flow, with PKCE for Google and Microsoft.
+  1. Atlas records the flow and answers a one-time start link on the API.
+  2. Opening the link sets an HttpOnly, SameSite=Lax cookie and redirects to the provider.
+  3. The callback is found by its `state`. It is used once and counts only in the same browser (the cookie must match), so nobody can slip their account into someone else's session.
+  4. Flows expire after 10 minutes. Only hashes of the start link, state and cookie are stored.
+  5. Failures come back as a short reason code, never details.
+  6. People return to the Atlas app, or to an origin listed under **Allowed redirect origins** (scheme and host, https except localhost). Any other return address is ignored.
+- **Tokens.** Access and refresh tokens are stored encrypted and never returned by any API, to admins either.
+  - Tools fetch a token when they run, with the running person's own connection, and refresh it just before it expires.
+  - If the provider refuses a refresh, or rejects a token even after a refresh, the connection is marked *needs reconnect* and the agent is told to ask the person to reconnect.
+  - Sending email, creating events and posting always ask for approval, whatever the tool's own setting.
+- **Disconnecting.** People disconnect their own connections, and admins can disconnect anyone's under **People**. The tokens are deleted, then Google and LinkedIn are asked to revoke them after commit. Microsoft has no revocation endpoint. Every enable, scoped-connection change, connect and disconnect is audited.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

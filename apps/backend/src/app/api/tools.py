@@ -474,6 +474,15 @@ async def list_tool_functions(
     return {"id": str(row.id), "slug": row.slug, "name": row.name, "functions": functions}
 
 
+def _not_managed(row: ToolDefinition) -> None:
+    """A connected app's tool belongs to the Integrations page."""
+    if row.kind == "integration":
+        raise HTTPException(
+            status_code=409,
+            detail="This tool comes from Integrations: turn the app on or off there",
+        )
+
+
 @router.post("/{tool_id}/clone", response_model=ToolDefinitionOut, status_code=201)
 async def clone_tool(
     tool_id: uuid.UUID,
@@ -485,6 +494,7 @@ async def clone_tool(
     source = await repo.get(tool_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Tool not found")
+    _not_managed(source)
 
     async def slug_taken(slug: str) -> bool:
         return await repo.get_by_slug(slug) is not None
@@ -527,6 +537,7 @@ async def update_tool(
     current = await repo.get(tool_id)
     if current is None:
         raise HTTPException(status_code=404, detail="Tool not found")
+    _not_managed(current)
     changes = body.model_dump(exclude_unset=True)
     merged = ToolDefinitionBase.model_validate(_row_values(current) | changes)
     await _validate_targets(merged.kind, merged.config, settings)
@@ -813,6 +824,9 @@ async def enumerate_tool_capabilities(
 async def delete_tool(
     tool_id: uuid.UUID, context: AdminContext, session: TenantSession
 ) -> Response:
+    existing = await ToolDefinitionRepository(session, context).get(tool_id)
+    if existing is not None:
+        _not_managed(existing)
     try:
         deleted = await ToolDefinitionRepository(session, context).delete(tool_id)
     except ValueError as exc:

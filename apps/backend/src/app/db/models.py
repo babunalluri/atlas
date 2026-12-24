@@ -1031,6 +1031,99 @@ class CreditAlertEvent(Base, TenantScoped):
     )
 
 
+class IntegrationSettings(Base, TenantScoped, TimestampMixin):
+    """Which connected apps (app.integrations.catalog) a workspace offers its people."""
+
+    __tablename__ = "integration_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    enabled_keys: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # Origins (scheme://host[:port]) a connect flow may return to besides the Atlas app.
+    redirect_origins: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_integration_settings_tenant"),)
+
+
+class IntegrationInstance(Base, TenantScoped, TimestampMixin):
+    """A scoped connection: its own scopes and, optionally, the workspace's own OAuth app."""
+
+    __tablename__ = "integration_instances"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    integration_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # Empty means the platform's shared app.
+    client_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    client_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_version: Mapped[str] = mapped_column(String(32), default="local-v1", nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "integration_key", "name", name="uq_integration_instance_name"
+        ),
+    )
+
+
+class IntegrationConnection(Base, TenantScoped, TimestampMixin):
+    """One person's linked account: encrypted tokens, never shown back to anyone."""
+
+    __tablename__ = "integration_connections"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    integration_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    # IntegrationInstance id, or "" for the integration's default connection.
+    instance_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    account_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    account_label: Mapped[str] = mapped_column(String(320), nullable=False, default="")
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    access_token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    refresh_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    key_version: Mapped[str] = mapped_column(String(32), default="local-v1", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # active | needs_reconnect
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(200))
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "integration_key",
+            "instance_id",
+            name="uq_integration_connection_slot",
+        ),
+        Index("ix_integration_connections_key", "tenant_id", "integration_key"),
+    )
+
+
+class IntegrationOAuthFlow(Base):
+    """A connect flow in progress: one use, ten minutes.
+
+    Not row-level secured: the provider's callback arrives with no signed-in
+    workspace, so it is found by the hash of its ``state``. It holds no token,
+    only the PKCE verifier (encrypted), and is deleted when used.
+    """
+
+    __tablename__ = "integration_oauth_flows"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    integration_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    instance_id: Mapped[str] = mapped_column(String(36), nullable=False, default="")
+    # Hash of the one-time link the browser opens to start (it sets the browser cookie).
+    start_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    # Set when the browser starts: the provider's state and the browser cookie, hashed.
+    state_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    browser_hash: Mapped[str | None] = mapped_column(String(64))
+    verifier_encrypted: Mapped[str | None] = mapped_column(Text)
+    key_version: Mapped[str] = mapped_column(String(32), default="local-v1", nullable=False)
+    return_to: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (Index("ix_integration_oauth_flows_expires", "expires_at"),)
+
+
 class ChannelBinding(Base, TenantScoped, TimestampMixin):
     """Maps an external messaging channel to a published team or workflow."""
 

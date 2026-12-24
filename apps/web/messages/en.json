@@ -90,6 +90,42 @@
       "assistant": "Assistant",
       "activityMissing": "That activity isn't among your recent runs. Pick a run below."
     },
+    "integrations": {
+      "title": "Connected apps",
+      "hint": "Connect your own accounts so agents can work with them for you, like reading or sending your email. Agents use your connection only when you run them, and ask before they send or post anything.",
+      "loading": "Loading…",
+      "none": "No apps are available in this workspace yet.",
+      "connect": "Connect",
+      "opening": "Opening…",
+      "connectWith": "Connect {app} with",
+      "default": "Default",
+      "notReady": "Not set up yet. Ask an admin.",
+      "lastUsed": "Last used {when}",
+      "notUsed": "Not used yet",
+      "connected": "Connected",
+      "needsReconnect": "Needs reconnect",
+      "disconnect": "Disconnect",
+      "confirmDisconnect": "Disconnect {account} from {app}?",
+      "disconnected": "Disconnected.",
+      "loadFailed": "Could not load connected apps",
+      "connectFailed": "Could not start connecting",
+      "disconnectFailed": "Could not disconnect",
+      "tools": "Agents can use: {tools}",
+      "result": {
+        "connected": "Connected. Agents you run can now use it.",
+        "expired": "The connect link expired. Try again.",
+        "browser": "Connecting has to finish in the browser it started in. Try again here.",
+        "denied": "Connecting was cancelled.",
+        "not_member": "You're no longer a member of this workspace.",
+        "disabled": "This app was turned off while you were connecting.",
+        "exchange": "The provider didn't accept the sign-in. Try again.",
+        "invalid_grant": "The provider didn't accept the sign-in. Try again.",
+        "unreachable": "The provider can't be reached right now. Try again later.",
+        "identity": "The provider didn't say which account was connected.",
+        "not_configured": "This app isn't set up on this Atlas yet. Ask an admin.",
+        "failed": "Connecting didn't work. Try again."
+      }
+    },
     "schedules": {
       "title": "Schedules",
       "hint": "Run a team or flow you use on a timer. Each run happens as you, and its result shows up in your traces.",
@@ -280,7 +316,10 @@
       "superAdminHint": "Tenants and platform audit",
       "sandboxPackages": "Sandbox packages",
       "sandboxPackagesHint": "Allowed Python packages",
-      "alerts": "Alerts"
+      "alerts": "Alerts",
+      "alertsHint": "Low-credit warnings",
+      "integrations": "Integrations",
+      "integrationsHint": "Connected apps, toolkits and channels"
     }
   },
   "home": {

@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { PlusIcon, RefreshIcon, TrashIcon } from "@/components/ui/icons";
+import { Switch } from "@/components/ui/Switch";
 import { formatApiError } from "@/lib/agentos/client";
 import {
   MAX_THRESHOLDS,
@@ -27,40 +28,6 @@ const SUGGESTED = [10_000, 2_000, 500, 100, 50, 10];
 function nextThreshold(rows: Threshold[]): number {
   const taken = new Set(rows.map((row) => row.threshold));
   return SUGGESTED.find((value) => !taken.has(value)) ?? 0;
-}
-
-function Switch({
-  checked,
-  onChange,
-  label,
-  disabled,
-}: {
-  checked: boolean;
-  onChange: (value: boolean) => void;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "relative h-5 w-9 shrink-0 rounded-full transition disabled:opacity-50",
-        checked ? "bg-teal" : "bg-line-strong",
-      )}
-    >
-      <span
-        className={cn(
-          "absolute top-0.5 size-4 rounded-full bg-canvas shadow transition-all",
-          checked ? "left-[18px]" : "left-0.5",
-        )}
-      />
-    </button>
-  );
 }
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {

@@ -284,6 +284,24 @@ class Settings(BaseSettings):
         validation_alias="WEB_PUSH_ENABLED",
         description="Send notifications to browsers that turned on push (Web Push / VAPID).",
     )
+    integrations_linkedin_client_id: str = Field(
+        default="",
+        validation_alias="INTEGRATIONS_LINKEDIN_CLIENT_ID",
+        description=(
+            "Shared LinkedIn app for the LinkedIn integration (workspaces may bring their own)."
+        ),
+    )
+    integrations_linkedin_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias="INTEGRATIONS_LINKEDIN_CLIENT_SECRET"
+    )
+    integrations_microsoft_tenant: str = Field(
+        default="common",
+        validation_alias="INTEGRATIONS_MICROSOFT_TENANT",
+        description=(
+            "Entra tenant for the Outlook integration: common (work and personal accounts), "
+            "organizations, consumers or a tenant id. Uses the AUTH_MICROSOFT_* app."
+        ),
+    )
     alert_emails: Annotated[list[str], NoDecode] = Field(
         default_factory=list,
         validation_alias="ALERT_EMAILS",

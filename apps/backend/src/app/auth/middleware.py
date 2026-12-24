@@ -73,6 +73,8 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
             or path.startswith("/admin/onboarding")
             or path.startswith("/internal/sandbox/")
             or path.startswith("/auth/")
+            # The browser's OAuth leg for connected apps: checked by flow, state and cookie.
+            or path in {"/api/integrations/start", "/api/integrations/callback"}
         ):
             return await call_next(request)
 

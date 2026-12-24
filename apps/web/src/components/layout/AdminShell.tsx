@@ -266,7 +266,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
           item("/admin/agents", "agents", icons.agents),
           item("/admin/tools", "tools", icons.tools),
           item("/admin/llms", "llms", icons.llms),
-          item("/admin/integrations", "toolkitCatalog", icons.integrations),
+          item("/admin/integrations", "integrations", icons.integrations),
         ],
       },
       {

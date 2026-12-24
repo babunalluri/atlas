@@ -11,6 +11,42 @@
     "language": "Idioma",
     "backToWorkspace": "Volver al espacio de trabajo",
     "exitTenant": "Salir",
+    "integrations": {
+      "title": "Apps conectadas",
+      "hint": "Conecta tus propias cuentas para que los agentes trabajen con ellas por ti, como leer o enviar tu correo. Los agentes usan tu conexión solo cuando tú los ejecutas y piden aprobación antes de enviar o publicar.",
+      "loading": "Cargando…",
+      "none": "Aún no hay apps disponibles en este espacio.",
+      "connect": "Conectar",
+      "opening": "Abriendo…",
+      "connectWith": "Conectar {app} con",
+      "default": "Predeterminada",
+      "notReady": "Aún no está configurada. Pregunta a un administrador.",
+      "lastUsed": "Último uso {when}",
+      "notUsed": "Sin usar todavía",
+      "connected": "Conectada",
+      "needsReconnect": "Reconectar",
+      "disconnect": "Desconectar",
+      "confirmDisconnect": "¿Desconectar {account} de {app}?",
+      "disconnected": "Desconectada.",
+      "loadFailed": "No se pudieron cargar las apps conectadas",
+      "connectFailed": "No se pudo iniciar la conexión",
+      "disconnectFailed": "No se pudo desconectar",
+      "tools": "Los agentes pueden usar: {tools}",
+      "result": {
+        "connected": "Conectada. Los agentes que ejecutes ya pueden usarla.",
+        "expired": "El enlace de conexión caducó. Inténtalo de nuevo.",
+        "browser": "La conexión debe terminar en el mismo navegador donde empezó. Inténtalo aquí.",
+        "denied": "Se canceló la conexión.",
+        "not_member": "Ya no eres miembro de este espacio.",
+        "disabled": "Esta app se desactivó mientras conectabas.",
+        "exchange": "El proveedor no aceptó el inicio de sesión. Inténtalo de nuevo.",
+        "invalid_grant": "El proveedor no aceptó el inicio de sesión. Inténtalo de nuevo.",
+        "unreachable": "No se puede contactar con el proveedor ahora. Inténtalo más tarde.",
+        "identity": "El proveedor no indicó qué cuenta se conectó.",
+        "not_configured": "Esta app aún no está configurada en Atlas. Pregunta a un administrador.",
+        "failed": "No se pudo conectar. Inténtalo de nuevo."
+      }
+    },
     "schedules": {
       "title": "Programaciones",
       "hint": "Ejecuta un equipo o flujo que usas de forma programada. Cada ejecución se hace en tu nombre y el resultado aparece en tus trazas.",
@@ -224,7 +260,10 @@
       "superAdminHint": "Inquilinos y auditoría de plataforma",
       "sandboxPackages": "Paquetes sandbox",
       "sandboxPackagesHint": "Paquetes de Python permitidos",
-      "alerts": "Alertas"
+      "alerts": "Alertas",
+      "alertsHint": "Avisos de saldo bajo",
+      "integrations": "Integraciones",
+      "integrationsHint": "Apps conectadas, toolkits y canales"
     }
   },
   "home": {

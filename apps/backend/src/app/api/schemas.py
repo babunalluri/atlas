@@ -146,6 +146,8 @@ class ToolDefinitionBase(BaseModel):
         "mcp",
         "rest",
         "webhook",
+        # Made and managed by the Integrations page; never created here.
+        "integration",
     ] = "http"
     # Legacy HTTP fields remain accepted during the compatibility window.
     http_method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] | None = None
@@ -212,7 +214,11 @@ class ToolDefinitionBase(BaseModel):
 
 
 class ToolDefinitionCreateIn(ToolDefinitionBase):
-    pass
+    @model_validator(mode="after")
+    def not_an_integration(self) -> "ToolDefinitionCreateIn":
+        if self.kind == "integration":
+            raise ValueError("Connected apps' tools come from Integrations: turn the app on there")
+        return self
 
 
 class ToolDefinitionUpdateIn(BaseModel):

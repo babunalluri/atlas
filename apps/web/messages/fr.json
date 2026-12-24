@@ -11,6 +11,42 @@
     "language": "Langue",
     "backToWorkspace": "Retour à l'espace de travail",
     "exitTenant": "Quitter",
+    "integrations": {
+      "title": "Apps connectées",
+      "hint": "Connectez vos propres comptes pour que les agents s'en servent pour vous, par exemple lire ou envoyer vos e-mails. Les agents n'utilisent votre connexion que lorsque vous les lancez, et demandent avant d'envoyer ou de publier.",
+      "loading": "Chargement…",
+      "none": "Aucune app n'est encore disponible dans cet espace.",
+      "connect": "Connecter",
+      "opening": "Ouverture…",
+      "connectWith": "Connecter {app} avec",
+      "default": "Par défaut",
+      "notReady": "Pas encore configurée. Demandez à un administrateur.",
+      "lastUsed": "Utilisée {when}",
+      "notUsed": "Pas encore utilisée",
+      "connected": "Connectée",
+      "needsReconnect": "À reconnecter",
+      "disconnect": "Déconnecter",
+      "confirmDisconnect": "Déconnecter {account} de {app} ?",
+      "disconnected": "Déconnectée.",
+      "loadFailed": "Impossible de charger les apps connectées",
+      "connectFailed": "Impossible de lancer la connexion",
+      "disconnectFailed": "Impossible de déconnecter",
+      "tools": "Les agents peuvent utiliser : {tools}",
+      "result": {
+        "connected": "Connectée. Les agents que vous lancez peuvent maintenant l'utiliser.",
+        "expired": "Le lien de connexion a expiré. Réessayez.",
+        "browser": "La connexion doit se terminer dans le navigateur où elle a commencé. Réessayez ici.",
+        "denied": "La connexion a été annulée.",
+        "not_member": "Vous n'êtes plus membre de cet espace.",
+        "disabled": "Cette app a été désactivée pendant la connexion.",
+        "exchange": "Le fournisseur n'a pas accepté la connexion. Réessayez.",
+        "invalid_grant": "Le fournisseur n'a pas accepté la connexion. Réessayez.",
+        "unreachable": "Le fournisseur est injoignable pour le moment. Réessayez plus tard.",
+        "identity": "Le fournisseur n'a pas indiqué quel compte a été connecté.",
+        "not_configured": "Cette app n'est pas encore configurée sur Atlas. Demandez à un administrateur.",
+        "failed": "La connexion a échoué. Réessayez."
+      }
+    },
     "schedules": {
       "title": "Planifications",
       "hint": "Exécutez une équipe ou un flux que vous utilisez selon un horaire. Chaque exécution se fait en votre nom et son résultat apparaît dans vos traces.",
@@ -224,7 +260,10 @@
       "superAdminHint": "Locataires et audit de la plateforme",
       "sandboxPackages": "Paquets sandbox",
       "sandboxPackagesHint": "Paquets Python autorisés",
-      "alerts": "Alertes"
+      "alerts": "Alertes",
+      "alertsHint": "Alertes de crédit bas",
+      "integrations": "Intégrations",
+      "integrationsHint": "Apps connectées, toolkits et canaux"
     }
   },
   "home": {

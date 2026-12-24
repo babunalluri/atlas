@@ -10,7 +10,6 @@
 export const PLATFORM_ADMIN_ONLY_NAV_KEYS = [
   "superAdmin",
   "sandboxPackages",
-  "toolkitCatalog",
   "evaluations",
   "memories",
   "learnings",

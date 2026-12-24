@@ -33,6 +33,7 @@ from app.db.repositories import (
     ToolDefinitionVersionRepository,
     WorkflowRepository,
 )
+from app.integrations.service import PersonAccess
 from app.knowledge import build_tenant_knowledge_store
 from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
@@ -541,6 +542,11 @@ class AgentFactoryService:
         """
         if binding.tool_definition_id is not None:
             definition = await self.tool_definitions.get(binding.tool_definition_id)
+            if definition is not None and definition.kind == "integration" and (
+                not definition.active
+            ):
+                # An admin turned the connected app off: its tools just go away.
+                return []
             if definition is None or not definition.active:
                 raise ValueError("Active tool definition was not found for tenant")
             provider_key = "http" if definition.kind in {"rest", "webhook"} else definition.kind
@@ -617,6 +623,13 @@ class AgentFactoryService:
                         tenant_id=str(self.context.tenant_id),
                         user_vault=await self._user_vault_map()
                         if provider_key == "tenant_python"
+                        else None,
+                        integration_access=PersonAccess(
+                            self.context.tenant_id,
+                            self.context.user_id,
+                            str(config.get("integration", "")),
+                        )
+                        if provider_key == "integration"
                         else None,
                     ),
                 )

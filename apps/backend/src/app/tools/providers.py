@@ -306,6 +306,21 @@ class MCPConfig(BaseModel):
         return self
 
 
+class IntegrationConfig(BaseModel):
+    """A connected app's tools (app.integrations); managed by the Integrations page."""
+
+    integration: str = Field(max_length=32)
+
+    @field_validator("integration")
+    @classmethod
+    def known_integration(cls, value: str) -> str:
+        from app.integrations.catalog import get_spec
+
+        if get_spec(value) is None:
+            raise ValueError(f"Unknown integration: {value}")
+        return value
+
+
 PROVIDER_CONFIG_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "http": TypeAdapter(HttpConfig),
     "openapi": TypeAdapter(OpenAPIConfig),
@@ -313,6 +328,7 @@ PROVIDER_CONFIG_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "custom_python": TypeAdapter(CustomPythonConfig),
     "tenant_python": TypeAdapter(TenantPythonConfig),
     "mcp": TypeAdapter(MCPConfig),
+    "integration": TypeAdapter(IntegrationConfig),
 }
 
 
@@ -341,6 +357,8 @@ class ProviderBuildContext:
     credential_value: str | None = None
     tenant_id: str | None = None
     user_vault: dict[str, str] | None = None
+    # For "integration" tools: fetches the running person's token when a tool runs.
+    integration_access: Any = None
 
 
 class ToolProvider(Protocol):
@@ -1105,6 +1123,45 @@ class MCPProvider(BaseProvider):
         return [toolkit]
 
 
+class IntegrationProvider(BaseProvider):
+    key = "integration"
+    label = "Connected app"
+
+    async def enumerate_tools(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> list[Capability]:
+        from app.integrations.catalog import get_spec
+
+        spec = get_spec(IntegrationConfig.model_validate(config).integration)
+        assert spec is not None
+        return [
+            Capability(
+                name=tool.name, description=tool.description, approval_required=tool.approval
+            )
+            for tool in spec.tools
+        ]
+
+    async def test_connection(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> ConnectionResult:
+        return ConnectionResult(
+            ok=True,
+            message="Runs with each person's own connection (Settings → Integrations)",
+            capabilities=await self.enumerate_tools(config, client, headers),
+        )
+
+    async def build_tools(
+        self, config: Mapping[str, Any], context: ProviderBuildContext
+    ) -> list[Any]:
+        from app.integrations import tools as integration_tools
+        from app.integrations.catalog import get_spec
+
+        spec = get_spec(IntegrationConfig.model_validate(config).integration)
+        if spec is None or context.integration_access is None:
+            raise ProviderValidationError("Integration tools need a signed-in person")
+        return integration_tools.build(spec, context.integration_access)
+
+
 PROVIDERS: dict[str, ToolProvider] = {
     provider.key: provider
     for provider in (
@@ -1114,6 +1171,7 @@ PROVIDERS: dict[str, ToolProvider] = {
         CustomPythonProvider(),
         TenantPythonProvider(),
         MCPProvider(),
+        IntegrationProvider(),
     )
 }
 
@@ -1127,6 +1185,8 @@ def provider_catalog() -> list[dict[str, Any]]:
             "remote": provider.key in {"http", "openapi", "mcp", "tenant_python"},
         }
         for provider in PROVIDERS.values()
+        # Connected apps' tools come from the Integrations page, not the tool builder.
+        if provider.key != "integration"
     ]
 
 

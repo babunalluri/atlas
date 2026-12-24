@@ -11,6 +11,42 @@
     "language": "语言",
     "backToWorkspace": "返回工作区",
     "exitTenant": "退出",
+    "integrations": {
+      "title": "已连接应用",
+      "hint": "连接你自己的账号，让智能体替你使用它们，例如读取或发送邮件。只有你运行智能体时才会使用你的连接，发送或发布前会先征求你的同意。",
+      "loading": "加载中…",
+      "none": "此工作区暂无可用应用。",
+      "connect": "连接",
+      "opening": "正在打开…",
+      "connectWith": "连接 {app} 的方式",
+      "default": "默认",
+      "notReady": "尚未配置，请联系管理员。",
+      "lastUsed": "上次使用 {when}",
+      "notUsed": "尚未使用",
+      "connected": "已连接",
+      "needsReconnect": "需要重新连接",
+      "disconnect": "断开连接",
+      "confirmDisconnect": "要断开 {app} 中的 {account} 吗？",
+      "disconnected": "已断开连接。",
+      "loadFailed": "无法加载已连接应用",
+      "connectFailed": "无法开始连接",
+      "disconnectFailed": "无法断开连接",
+      "tools": "智能体可使用：{tools}",
+      "result": {
+        "connected": "已连接。你运行的智能体现在可以使用它了。",
+        "expired": "连接链接已过期，请重试。",
+        "browser": "连接必须在开始时的同一浏览器中完成，请在此重试。",
+        "denied": "连接已取消。",
+        "not_member": "你已不再是此工作区的成员。",
+        "disabled": "连接过程中该应用已被关闭。",
+        "exchange": "服务提供方未接受登录，请重试。",
+        "invalid_grant": "服务提供方未接受登录，请重试。",
+        "unreachable": "暂时无法连接服务提供方，请稍后重试。",
+        "identity": "服务提供方未说明连接的是哪个账号。",
+        "not_configured": "此应用尚未在 Atlas 上配置，请联系管理员。",
+        "failed": "连接失败，请重试。"
+      }
+    },
     "schedules": {
       "title": "定时任务",
       "hint": "按时间表运行你使用的团队或流程。每次运行都以你的身份进行，结果会显示在你的追踪记录中。",
@@ -224,7 +260,10 @@
       "superAdminHint": "租户与平台审计",
       "sandboxPackages": "沙箱软件包",
       "sandboxPackagesHint": "允许的 Python 软件包",
-      "alerts": "警报"
+      "alerts": "警报",
+      "alertsHint": "余额不足提醒",
+      "integrations": "集成",
+      "integrationsHint": "已连接应用、工具包和渠道"
     }
   },
   "home": {
