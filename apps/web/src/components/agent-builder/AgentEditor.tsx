@@ -16,6 +16,7 @@ import type { WorkspaceLLM } from "@/lib/api/llms";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { PlayIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
+import { StorageAccessSection } from "@/components/storages/StoragePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import { AssistedTextField } from "@/components/team-builder/TeamTaskSettings";
 import {
@@ -489,6 +490,13 @@ export function AgentEditor({
             value={form.knowledgeBaseIds}
             onChange={(ids) => update("knowledgeBaseIds", ids)}
             description="The agent looks these up before it answers and cites what it used."
+          />
+
+          <StorageAccessSection
+            id="agent-storage"
+            value={form.settings}
+            onChange={(storage) => update("settings", { ...form.settings, ...storage })}
+            description="Records the agent can look up, and change if you allow it."
           />
       </div>
       {testing ? (

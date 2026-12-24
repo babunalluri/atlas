@@ -26,6 +26,7 @@ from app.db.models import Role, ToolDefinition
 from app.db.repositories import AgentRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids, ids_from_config
+from app.storages import service as storages_service
 from app.tenancy.context import TenantContext
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,21 @@ async def _knowledge_ids(
         raise HTTPException(status_code=422, detail="Knowledge base not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _check_storages(session: AsyncSession, context: TenantContext, settings: Any) -> None:
+    """Every storage an agent uses must be this workspace's."""
+    if settings is None or not settings.storage_ids:
+        return
+    try:
+        settings.storage_ids = await storages_service.check_ids(
+            session, context, settings.storage_ids
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Storage not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 @router.get("/catalog", response_model=AgentCatalogPageOut)
 async def list_agent_catalog(
@@ -257,6 +273,7 @@ async def create_agent(
     knowledge_base_ids = await _knowledge_ids(
         session, context, body.knowledge_base_ids, body.knowledge_base_id
     )
+    await _check_storages(session, context, body.settings)
     try:
         await repo.create_draft(
             config_id=config.id,
@@ -353,6 +370,7 @@ async def update_agent(
     )
     if config is None:
         raise HTTPException(status_code=404, detail="Agent not found")
+    await _check_storages(session, context, body.settings)
     version_fields = {
         "instructions": body.instructions,
         "model_id": body.model_id,

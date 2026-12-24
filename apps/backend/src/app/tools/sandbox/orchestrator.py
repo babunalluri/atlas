@@ -107,6 +107,8 @@ class SandboxRunRequest:
     timeout_seconds: int = DEFAULT_WALL_SECONDS
     # When False, HttpProxy may only issue safe methods (GET/HEAD).
     mutating: bool = False
+    # The tool's self.storage access (app.storages.tools.StorageAccess.to_dict()), or None.
+    storage: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -215,6 +217,8 @@ class SandboxOrchestrator:
             # Non-sensitive guest headers only (never Authorization / API keys).
             "public_headers": _public_headers(request.headers),
             "mutating": bool(request.mutating),
+            # Which storages self.storage may use (ids and flags, nothing secret).
+            "storage": request.storage,
         }
         sealed = _seal_sensitive_headers(request.headers)
         if sealed:
@@ -487,3 +491,15 @@ async def resolve_proxy_handler(
     )
     stub = SandboxOrchestrator(manager_url="", client=rest)
     return stub, request, meta
+
+
+async def storage_for_run(run_id: str) -> tuple[bool, dict[str, Any] | None]:
+    """(known run, its self.storage access) from this process or the run's Redis record."""
+    request = _RUN_REQUESTS.get(run_id)
+    if request is not None:
+        return True, request.storage
+    meta = await _load_meta_from_redis(run_id)
+    if meta is None:
+        return False, None
+    storage = meta.get("storage")
+    return True, storage if isinstance(storage, dict) else None

@@ -312,6 +312,8 @@
       "knowledgeHint": "Documents and websites agents look things up in",
       "impressions": "Impressions",
       "impressionsHint": "What agents learn about each person",
+      "storages": "Storages",
+      "storagesHint": "Records your agents and tools keep",
       "memories": "Memories",
       "memoriesHint": "Persistent user memory rows",
       "learnings": "Learnings",

@@ -256,6 +256,8 @@
       "knowledgeHint": "Documents et sites web consultés par les agents",
       "impressions": "Impressions",
       "impressionsHint": "Ce que les agents apprennent de chaque personne",
+      "storages": "Stockages",
+      "storagesHint": "Les enregistrements que gardent vos agents et outils",
       "memories": "Mémoires",
       "memoriesHint": "Lignes de mémoire utilisateur persistantes",
       "learnings": "Apprentissages",

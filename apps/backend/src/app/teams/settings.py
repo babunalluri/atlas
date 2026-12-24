@@ -47,6 +47,12 @@ class TeamSettings(BaseModel):
     knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
     # Learn an impression of each person and use it in their later runs (app.impressions).
     impressions: bool = False
+    # Storage tools (app.storages): on/off, every storage in the workspace or only
+    # storage_ids, and whether the team may write. Python tools have their own access.
+    storage: bool = False
+    storage_scope: Literal["all", "selected"] = "all"
+    storage_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    storage_write: bool = False
 
     @field_validator("timezone")
     @classmethod

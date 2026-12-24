@@ -23,6 +23,7 @@ from app.db.models import Role, TeamConfig, TeamVersion
 from app.db.repositories import AgentRepository, TeamRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids
+from app.storages import service as storages_service
 from app.teams.settings import TeamSettings, parse_settings
 from app.tenancy.context import TenantContext
 
@@ -96,15 +97,23 @@ async def team_config_out(repo: TeamRepository, config: TeamConfig) -> TeamConfi
 async def _check_knowledge(
     session: AsyncSession, context: TenantContext, settings: TeamSettings | None
 ) -> None:
-    """Every knowledge base a team searches must be this workspace's."""
-    if settings is None or not settings.knowledge_base_ids:
+    """Every knowledge base a team searches, and storage it uses, must be this workspace's."""
+    if settings is None:
         return
-    try:
-        settings.knowledge_base_ids = await check_ids(
-            session, context, settings.knowledge_base_ids
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=422, detail="Knowledge base not found") from exc
+    if settings.knowledge_base_ids:
+        try:
+            settings.knowledge_base_ids = await check_ids(
+                session, context, settings.knowledge_base_ids
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=422, detail="Knowledge base not found") from exc
+    if settings.storage_ids:
+        try:
+            settings.storage_ids = await storages_service.check_ids(
+                session, context, settings.storage_ids
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=422, detail="Storage not found") from exc
 
 @router.get("/catalog", response_model=TeamCatalogPageOut)
 async def list_team_catalog(

@@ -86,6 +86,10 @@ export const agentDraftSchema = z.object({
     outputSchema: z.record(z.unknown()).nullable(),
     learning: z.boolean(),
     impressions: z.boolean(),
+    storage: z.boolean(),
+    storageScope: z.enum(["all", "selected"]),
+    storageIds: z.array(z.string()).max(10, "Choose at most 10 storages"),
+    storageWrite: z.boolean(),
   })
     .default({ ...DEFAULT_AGENT_SETTINGS }),
 });

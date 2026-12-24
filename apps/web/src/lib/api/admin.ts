@@ -75,6 +75,10 @@ interface BackendAgentSettings {
   output_schema?: Record<string, unknown> | null;
   learning?: boolean;
   impressions?: boolean;
+  storage?: boolean;
+  storage_scope?: "all" | "selected";
+  storage_ids?: string[];
+  storage_write?: boolean;
 }
 
 export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): AgentSettings {
@@ -85,6 +89,10 @@ export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): 
     outputSchema: raw?.output_schema ?? null,
     learning: Boolean(raw?.learning),
     impressions: Boolean(raw?.impressions),
+    storage: Boolean(raw?.storage),
+    storageScope: raw?.storage_scope === "selected" ? "selected" : "all",
+    storageIds: raw?.storage_ids ?? [],
+    storageWrite: Boolean(raw?.storage_write),
   };
 }
 
@@ -96,6 +104,10 @@ export function backendAgentSettings(settings: AgentSettings): BackendAgentSetti
     output_schema: settings.outputSchema,
     learning: settings.learning,
     impressions: settings.impressions,
+    storage: settings.storage,
+    storage_scope: settings.storageScope,
+    storage_ids: settings.storageIds,
+    storage_write: settings.storageWrite,
   };
 }
 
@@ -181,11 +193,15 @@ export interface BackendTeamSettings {
   }>;
   knowledge_base_ids?: string[];
   impressions?: boolean;
+  storage?: boolean;
+  storage_scope?: "all" | "selected";
+  storage_ids?: string[];
+  storage_write?: boolean;
 }
 
 export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
   const d = DEFAULT_TEAM_SETTINGS;
-  if (!raw) return { ...d, suggestiveActions: [], knowledgeBaseIds: [] };
+  if (!raw) return { ...d, suggestiveActions: [], knowledgeBaseIds: [], storageIds: [] };
   return {
     expectedOutput: raw.expected_output ?? d.expectedOutput,
     successCriteria: raw.success_criteria ?? d.successCriteria,
@@ -205,6 +221,10 @@ export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): Te
     })),
     knowledgeBaseIds: raw.knowledge_base_ids ?? [],
     impressions: Boolean(raw.impressions),
+    storage: Boolean(raw.storage),
+    storageScope: raw.storage_scope === "selected" ? "selected" : "all",
+    storageIds: raw.storage_ids ?? [],
+    storageWrite: Boolean(raw.storage_write),
   };
 }
 
@@ -228,6 +248,10 @@ export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings
     })),
     knowledge_base_ids: settings.knowledgeBaseIds,
     impressions: settings.impressions,
+    storage: settings.storage,
+    storage_scope: settings.storageScope,
+    storage_ids: settings.storageIds,
+    storage_write: settings.storageWrite,
   };
 }
 

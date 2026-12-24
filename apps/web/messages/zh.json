@@ -256,6 +256,8 @@
       "knowledgeHint": "智能体查阅的文档和网站",
       "impressions": "印象",
       "impressionsHint": "智能体对每个人的了解",
+      "storages": "存储",
+      "storagesHint": "智能体和工具保存的记录",
       "memories": "记忆",
       "memoriesHint": "持久化用户记忆记录",
       "learnings": "学习记录",

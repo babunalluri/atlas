@@ -80,6 +80,13 @@ export interface TeamSettings {
   knowledgeBaseIds: string[];
   /** Learn an impression of each person and use it in their later runs. */
   impressions: boolean;
+  /** Give it tools to read (and, with storageWrite, change) records in storages. */
+  storage: boolean;
+  /** "all" storages in the workspace, or only storageIds. */
+  storageScope: "all" | "selected";
+  /** At most 10, used when storageScope is "selected". */
+  storageIds: string[];
+  storageWrite: boolean;
 }
 
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
@@ -96,6 +103,10 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   suggestiveActions: [],
   knowledgeBaseIds: [],
   impressions: false,
+  storage: false,
+  storageScope: "all",
+  storageIds: [],
+  storageWrite: false,
 };
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
@@ -274,6 +285,13 @@ export interface AgentSettings {
   learning: boolean;
   /** Learn an impression of each person and use it in their later runs. */
   impressions: boolean;
+  /** Give it tools to read (and, with storageWrite, change) records in storages. */
+  storage: boolean;
+  /** "all" storages in the workspace, or only storageIds. */
+  storageScope: "all" | "selected";
+  /** At most 10, used when storageScope is "selected". */
+  storageIds: string[];
+  storageWrite: boolean;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
@@ -283,6 +301,10 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   outputSchema: null,
   learning: false,
   impressions: false,
+  storage: false,
+  storageScope: "all",
+  storageIds: [],
+  storageWrite: false,
 };
 
 export interface CatalogPage<T> {

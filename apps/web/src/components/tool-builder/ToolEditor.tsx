@@ -1,6 +1,7 @@
 import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useState } from "react";
 
+import { ToolStorageAccessField } from "@/components/storages/StoragePicker";
 import { PythonCodeEditor } from "@/components/tool-builder/PythonCodeEditor";
 import { PythonToolGenerateDialog } from "@/components/tool-builder/PythonToolGenerateDialog";
 import { ToolTestDialog } from "@/components/tool-builder/ToolTestDialog";
@@ -32,6 +33,7 @@ import {
   validateTenantPythonSource,
   validateToolDefinition,
 } from "@/lib/api/admin";
+import { toolStorageSettings, withToolStorageSettings } from "@/lib/api/storages";
 import type { ToolCapability, ToolDefinition } from "@/lib/api/types";
 import { formatApiError } from "@/lib/agentos/client";
 import { useAgentOsToken } from "@/lib/auth/token";
@@ -1101,6 +1103,23 @@ export function ToolEditor({
                         </p>
                       </fieldset>
                     ) : null}
+                    <div className="mt-3">
+                      <ToolStorageAccessField
+                        id="tenant-python-storage"
+                        value={toolStorageSettings(
+                          form.config.settings as Record<string, unknown> | undefined,
+                        )}
+                        onChange={(storage) =>
+                          updateConfig(
+                            "settings",
+                            withToolStorageSettings(
+                              (form.config.settings as Record<string, unknown> | undefined) ?? {},
+                              storage,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
                   </div>
                 </>
               ) : null}

@@ -18,6 +18,8 @@ class BaseToolkit:
         self.tools: list[Any] = list(tools or [])
         self.pv: dict[str, Any] = {}
         self.settings: dict[str, Any] = {}
+        # Set by the runner: the workspace storages this tool may use.
+        self.storage: Any = None
         self._extra = kwargs
 
     def register(self, func: Any) -> Any:

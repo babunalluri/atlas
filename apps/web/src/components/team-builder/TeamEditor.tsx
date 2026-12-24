@@ -20,6 +20,7 @@ import {
   TrashIcon,
 } from "@/components/ui/icons";
 import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
+import { StorageAccessSection } from "@/components/storages/StoragePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import {
   AdvancedSettings,
@@ -456,6 +457,17 @@ export function TeamEditor({
           form.mode === "lite"
             ? "The team looks these up before it answers."
             : "The team leader looks these up before answering (member agents keep their own)."
+        }
+      />
+
+      <StorageAccessSection
+        id="team-storage"
+        value={form.settings}
+        onChange={(storage) => update("settings", { ...form.settings, ...storage })}
+        description={
+          form.mode === "lite"
+            ? "Records the team can look up, and change if you allow it."
+            : "Records the team leader can look up, and change if you allow it."
         }
       />
 

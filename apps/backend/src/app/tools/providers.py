@@ -359,6 +359,9 @@ class ProviderBuildContext:
     user_vault: dict[str, str] | None = None
     # For "integration" tools: fetches the running person's token when a tool runs.
     integration_access: Any = None
+    # Who is running the tool, and which tool (for editable Python's self.storage).
+    tool_id: str | None = None
+    user_id: str | None = None
 
 
 class ToolProvider(Protocol):
@@ -872,8 +875,19 @@ class TenantPythonProvider(BaseProvider):
             image=settings.sandbox_python_image,
             tenant_key=str(context.tenant_id or "default"),
         )
+        from app.storages.tools import TOOL_ACCESS_KEY, tool_access
+
+        # self.storage: the tool's own storage access, decided here and never by the guest.
+        storage = tool_access(
+            parsed.settings,
+            tenant_id=context.tenant_id,
+            actor=f"tool:{context.tool_id or context.prefix}/{context.user_id or ''}",
+        )
+        guest_settings = {
+            key: value for key, value in parsed.settings.items() if key != TOOL_ACCESS_KEY
+        }
         merged_settings, use_bearer = resolve_tenant_python_runtime_settings(
-            parsed.settings, context.credential_value, context.user_vault
+            guest_settings, context.credential_value, context.user_vault
         )
         proxy_headers = dict(context.headers)
         if (
@@ -892,6 +906,7 @@ class TenantPythonProvider(BaseProvider):
                 force_approval=context.approval_required,
                 wall_seconds=settings.sandbox_wall_seconds,
                 runtime_settings=merged_settings,
+                storage=storage.to_dict() if storage is not None else None,
             )
             for capability in parsed.capabilities
         ]
@@ -906,6 +921,7 @@ class TenantPythonProvider(BaseProvider):
         force_approval: bool,
         wall_seconds: int,
         runtime_settings: dict[str, Any] | None = None,
+        storage: dict[str, Any] | None = None,
     ) -> Any:
         from app.tools.sandbox.orchestrator import SandboxRunRequest
 
@@ -923,6 +939,7 @@ class TenantPythonProvider(BaseProvider):
                     headers=headers,
                     timeout_seconds=wall_seconds,
                     mutating=bool(force_approval or capability.mutating),
+                    storage=storage,
                 )
             )
             if not result.ok:

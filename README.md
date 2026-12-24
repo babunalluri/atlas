@@ -242,6 +242,34 @@ Impressions (`/admin/impressions`, admins only) are what one agent or team has l
 - **The person's own view.** Workspace **Settings → What agents remember about you** lists each impression about the person. They can make an agent forget everything or drop a single fact. Nobody else's impressions are reachable there.
 - Impressions and facts are tenant-scoped under RLS, and deleting an impression removes its facts. Creating, editing, learning, fact changes, deletes and forgets are audited.
 
+## Storages
+
+Storages (`/admin/storages`, admins only) are small databases a workspace creates by name, for agents, teams and Python tools to keep records in. They live in Atlas's own Postgres as JSONB, so there is no extra database to run or licence. SurrealDB was considered and dropped because its BSL forbids offering it as a database service.
+
+- **A storage** has a name (`crm`, `orders-2027`), a display name, a schema type for new tables (schemaless or schemafull), a quota (1–10,240 MB, 100 MB by default) and an Active switch. A workspace can have up to 50.
+- **Tables** are created on first write in a schemaless storage. In a schemafull storage they must be defined first. Each table can have:
+  - typed fields (`string`, `int`, `float`, `number`, `bool`, `datetime`, `object`, `array<…>`, `option<…>`, `any`) with defaults;
+  - indexes, which can be unique;
+  - up to 200 tables per storage, 100 fields and 20 indexes per table, and records of up to 1 MB.
+- **Records** are JSON objects with an id like `leads:l1`. Admins can browse, add, edit and delete them on a table's **Data** tab.
+- **Queries** use a small SurrealQL-like language:
+  - `SELECT` (fields, `count()`, `VALUE`, `WHERE`, `ORDER BY`, `LIMIT`/`START`, `FROM table:id`), `CREATE`, `INSERT INTO`, `UPSERT`, `UPDATE … SET/+=/-=/MERGE/CONTENT`, `DELETE`;
+  - `DEFINE`/`REMOVE` `TABLE`/`FIELD`/`INDEX`, and `INFO FOR DB/TABLE`;
+  - operators `= != < <= > >= ~ !~ CONTAINS CONTAINSNOT CONTAINSALL CONTAINSANY IN NOT IN IS [NOT] NONE`;
+  - `$params`, `time::now()` and `rand::uuid()`.
+  - Query text is parsed and compiled to parameterised SQL scoped to the one storage. It is never sent to the database as written. Each run is capped at 10 seconds, and a bulk change at 10,000 records.
+- **Agents and teams.** **Storage** in an agent's or team's settings is off by default. Once on:
+  - it reaches every storage in the workspace, or only chosen ones (at most 10);
+  - with **Can write** it can also save and delete records.
+  - It gets `list_storages` and `query_storage`, plus `save_record` and `delete_record` with write.
+  - Agents can't define or remove tables. They can't change or delete without an id or `WHERE`, and they see at most 100 rows a query.
+- **Python tools** use storages directly through `self.storage` (or `ctx.storage`): `list()`, `query(storage, text, params)`, `get`, `save`, `delete`, `use(name)`.
+  - Access is set on the tool itself (**Storage access**: none, read, or read and write; all storages or chosen ones). The default is read, all storages.
+  - It works with no agent involved: direct tool calls (`POST /v1/wings/{wing}/tools/{tool}/call`), the Wing dashboard bridge, flow tool steps and **Test**.
+  - The sandbox has no network. Calls go over the sandbox's IPC to an internal endpoint that checks the run's access.
+- **Space.** Every write is charged against the quota atomically, and removing records or tables frees space. Unique indexes are enforced under a per-table advisory lock.
+- Storages, tables and records are tenant-scoped under RLS, with a GIN index on record data. Admin changes and changing queries are audited. Workspace members get 403 from the admin API.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

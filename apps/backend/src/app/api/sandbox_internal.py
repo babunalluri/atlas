@@ -8,13 +8,16 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core.logging import get_logger
 from app.core.settings import get_settings
 from app.tools.sandbox.orchestrator import (
     _forward_proxy_to_owner,
     _instance_url,
     resolve_proxy_handler,
+    storage_for_run,
 )
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/internal/sandbox", tags=["internal-sandbox"])
 
 
@@ -108,3 +111,41 @@ async def sandbox_http_proxy(
             form_body=body.form_body,
         )
     raise HTTPException(status_code=404, detail="Sandbox run is not owned by this instance")
+
+
+class StorageCallBody(BaseModel):
+    op: str = Field(min_length=1, max_length=20)
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/storage/{run_id}")
+async def sandbox_storage(
+    run_id: str,
+    body: StorageCallBody,
+    x_sandbox_internal_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Answer a Python tool's ``self.storage`` call with the tool's own storage access.
+
+    The access was fixed by the host when the run started (from the tool's
+    published settings); nothing the guest sends can widen it.
+    """
+    from app.storages.tools import StorageAccess, StorageUnavailable
+
+    _require_internal_token(x_sandbox_internal_token)
+    known, raw = await storage_for_run(run_id)
+    if not known:
+        raise HTTPException(status_code=404, detail="Unknown sandbox run")
+    if raw is None:
+        return {
+            "ok": False,
+            "error": "This tool has no storage access (set Storage access in the tool's settings).",
+        }
+    try:
+        access = StorageAccess.from_dict(raw)
+        value = await access.handle(body.op, body.args)
+    except StorageUnavailable as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception:  # noqa: BLE001 - the guest gets words, the log gets the details
+        logger.exception("sandbox storage call failed run_id=%s", run_id)
+        return {"ok": False, "error": "The storage couldn't be reached just now."}
+    return {"ok": True, "value": value}

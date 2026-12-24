@@ -163,6 +163,13 @@ const icons = {
       <path d="M15.5 4.5h5v4h-2l-1.5 1.5v-1.5h-1.5z" />
     </>,
   ),
+  storages: icon(
+    <>
+      <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+      <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" />
+      <path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+    </>,
+  ),
   training: icon(
     <>
       <path d="M3 9l9-5 9 5-9 5-9-5Z" />
@@ -299,6 +306,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
         items: [
           item("/admin/knowledge", "knowledge", icons.knowledge),
           item("/admin/impressions", "impressions", icons.impressions),
+          item("/admin/storages", "storages", icons.storages),
           item("/admin/memories", "memories", icons.memories),
           item("/admin/learnings", "learnings", icons.learnings),
           item("/admin/training", "training", icons.training),

@@ -19,6 +19,7 @@ class BaseToolkit:
         self.tools: list[Any] = list(tools or [])
         self.pv: dict[str, Any] = {}
         self.settings: dict[str, Any] = {}
+        self.storage: Any = None
         self._extra = {"args": args, "kwargs": kwargs}
 
     def register(self, func: Any) -> Any:

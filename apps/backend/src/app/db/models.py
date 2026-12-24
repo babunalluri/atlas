@@ -24,6 +24,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import func
 
@@ -1282,6 +1283,90 @@ class ImpressionFact(Base, TenantScoped, TimestampMixin):
         ),
         CheckConstraint("origin IN ('learned', 'manual')", name="ck_impression_fact_origin"),
         Index("ix_impression_facts_impression", "tenant_id", "impression_id"),
+    )
+
+
+# JSON documents: JSONB on Postgres (indexable, compared by value), plain JSON elsewhere.
+StorageJSON = JSON().with_variant(JSONB(), "postgresql")
+
+
+class Storage(Base, TenantScoped, TimestampMixin):
+    """A workspace database that agents, teams and admins keep records in (app.storages).
+
+    Tables and records live in storage_tables and storage_records. Agents name
+    the storage (``name``) to use it; ``used_bytes`` is kept against the quota.
+    """
+
+    __tablename__ = "storages"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # How new tables start: schemaless (any record) or schemafull (defined fields only).
+    schema_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="schemaless")
+    quota_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    used_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_storage_tenant_id"),
+        UniqueConstraint("tenant_id", "name", name="uq_storage_name"),
+        CheckConstraint("schema_mode IN ('schemaless', 'schemafull')", name="ck_storage_mode"),
+        CheckConstraint("quota_mb BETWEEN 1 AND 10240", name="ck_storage_quota"),
+    )
+
+
+class StorageTable(Base, TenantScoped, TimestampMixin):
+    """A table in a storage: its schema mode, defined fields and indexes."""
+
+    __tablename__ = "storage_tables"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    storage_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    schema_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="schemaless")
+    # [{"name": "address.city", "type": "option<string>", "default": ...}]
+    fields: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    # [{"name": "by_email", "fields": ["email"], "unique": true}]
+    indexes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    record_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    used_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_storage_table_tenant_id"),
+        UniqueConstraint("tenant_id", "storage_id", "name", name="uq_storage_table_name"),
+        ForeignKeyConstraint(
+            ["tenant_id", "storage_id"],
+            ["storages.tenant_id", "storages.id"],
+            ondelete="CASCADE",
+            name="fk_storage_table_storage",
+        ),
+        CheckConstraint(
+            "schema_mode IN ('schemaless', 'schemafull')", name="ck_storage_table_mode"
+        ),
+    )
+
+
+class StorageRecord(Base, TenantScoped, TimestampMixin):
+    """One record (a JSON object) in a storage table, found by ``key`` (``table:key``)."""
+
+    __tablename__ = "storage_records"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    storage_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    table_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    key: Mapped[str] = mapped_column(String(128), nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(StorageJSON, default=dict, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "table_id", "key", name="uq_storage_record_key"),
+        ForeignKeyConstraint(
+            ["tenant_id", "table_id"],
+            ["storage_tables.tenant_id", "storage_tables.id"],
+            ondelete="CASCADE",
+            name="fk_storage_record_table",
+        ),
+        Index("ix_storage_records_table", "tenant_id", "table_id", "created_at"),
     )
 
 

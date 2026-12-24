@@ -124,6 +124,27 @@ async def _validate_targets(kind: str, config: dict[str, Any], settings: Setting
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+async def _validate_storage_access(
+    kind: str, config: dict[str, Any], session: AsyncSession, context: TenantContext
+) -> None:
+    """A Python tool's Storage access must be valid and name only this workspace's storages."""
+    from pydantic import ValidationError
+
+    from app.storages.service import check_ids
+    from app.storages.tools import TOOL_ACCESS_KEY, ToolStorageSettings
+
+    raw = (config.get("settings") or {}).get(TOOL_ACCESS_KEY)
+    if kind != "tenant_python" or raw is None:
+        return
+    try:
+        parsed = ToolStorageSettings.model_validate(raw)
+        await check_ids(session, context, parsed.storage_ids)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Storage access is not valid") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Storage not found") from exc
+
+
 async def _validate_tenant_python_deps(
     kind: str, config: dict[str, Any], session: AsyncSession
 ) -> None:
@@ -424,6 +445,7 @@ async def create_tool(
 ) -> ToolDefinitionOut:
     await _validate_targets(body.kind, body.config, settings)
     await _validate_tenant_python_deps(body.kind, body.config, session)
+    await _validate_storage_access(body.kind, body.config, session, context)
     await _validate_python_toolkit_credential(
         body.kind, body.config, body.credential_id, context, session
     )
@@ -542,6 +564,7 @@ async def update_tool(
     merged = ToolDefinitionBase.model_validate(_row_values(current) | changes)
     await _validate_targets(merged.kind, merged.config, settings)
     await _validate_tenant_python_deps(merged.kind, merged.config, session)
+    await _validate_storage_access(merged.kind, merged.config, session, context)
     await _validate_python_toolkit_credential(
         merged.kind, merged.config, merged.credential_id, context, session
     )

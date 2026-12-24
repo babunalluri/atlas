@@ -79,6 +79,8 @@ async def _invoke_capability(
     # Ozonetel/supertools-style toolkits read settings from .pv; also set .settings.
     instance.pv = settings
     instance.settings = settings
+    # The workspace storages this tool may use (see atlas_sdk.StorageClient).
+    instance.storage = ctx.storage
     bound = getattr(instance, capability)
     return await _call_maybe_async(bound, None, arguments)
 

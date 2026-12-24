@@ -299,6 +299,11 @@ async def _pump_ipc(
                 reply = {"jsonrpc": "2.0", "id": msg_id, "result": result}
                 process.stdin.write((json.dumps(reply) + "\n").encode())
                 await process.stdin.drain()
+            elif method == "StorageCall":
+                result = await _storage_call(http, body.proxy_base_url, params)
+                reply = {"jsonrpc": "2.0", "id": msg_id, "result": result}
+                process.stdin.write((json.dumps(reply) + "\n").encode())
+                await process.stdin.drain()
             elif method == "RunResult":
                 reply = {"jsonrpc": "2.0", "id": msg_id, "result": {"ack": True}}
                 process.stdin.write((json.dumps(reply) + "\n").encode())
@@ -344,6 +349,31 @@ async def _proxy(
         return response.json()
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc), "status_code": 502}
+
+
+async def _storage_call(
+    http: httpx.AsyncClient, proxy_base_url: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Relay a guest self.storage call to the backend, next to its HttpProxy route."""
+    if "/internal/sandbox/proxy/" not in proxy_base_url:
+        return {"ok": False, "error": "Storage is unavailable in this sandbox"}
+    url = proxy_base_url.replace("/internal/sandbox/proxy/", "/internal/sandbox/storage/", 1)
+    headers = {"X-Sandbox-Internal-Token": os.environ.get("SANDBOX_INTERNAL_TOKEN", "")}
+    args = params.get("args")
+    try:
+        response = await http.post(
+            url,
+            headers=headers,
+            json={
+                "op": str(params.get("op", ""))[:20],
+                "args": args if isinstance(args, dict) else {},
+            },
+        )
+        if response.status_code >= 400:
+            return {"ok": False, "error": f"Storage callback HTTP {response.status_code}"}
+        return response.json()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
 
 
 @app.get("/v1/diagnose")

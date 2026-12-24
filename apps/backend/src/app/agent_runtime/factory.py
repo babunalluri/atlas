@@ -41,6 +41,7 @@ from app.knowledge.attach import ids_from_config
 from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
 from app.observability.tracing import trace_metadata
+from app.storages.tools import access_for, storage_tools
 from app.teams.settings import (
     parse_settings,
     plan_tool,
@@ -301,6 +302,19 @@ class AgentFactoryService:
         )
         pre_hooks = _guardrails_from_team_config(version.team_config)
         agent_settings = parse_agent_settings(version.settings)
+        # Storages the agent may use by name (app.storages).
+        extra_tools, storage_note = await storage_tools(
+            self.session,
+            access_for(
+                self.context,
+                enabled=agent_settings.storage,
+                scope=agent_settings.storage_scope,
+                storage_ids=agent_settings.storage_ids,
+                write=agent_settings.storage_write,
+                actor=f"agent:{version.agent_config_id}/{self.context.user_id}",
+            ),
+        )
+        tools = [*tools, *extra_tools]
 
         values = {
             "id": str(version.agent_config_id),
@@ -336,6 +350,10 @@ class AgentFactoryService:
                 await impression_context(
                     self.session, self.context, "agent", version.agent_config_id
                 ),
+            )
+        if storage_note:
+            values["additional_context"] = join_context(
+                values.get("additional_context"), storage_note
             )
         agent = Agent(**_supported_kwargs(Agent, values))
         if hasattr(agent, "initialize_agent"):
@@ -645,6 +663,8 @@ class AgentFactoryService:
                         credential_provider=credential_provider,
                         credential_value=credential_value,
                         tenant_id=str(self.context.tenant_id),
+                        tool_id=str(definition.id),
+                        user_id=self.context.user_id,
                         user_vault=await self._user_vault_map()
                         if provider_key == "tenant_python"
                         else None,
@@ -768,6 +788,19 @@ class TeamFactoryService:
         plan = plan_tool(settings)
         if plan is not None:
             tools = [*tools, plan]
+        # Storages the team may use by name (app.storages).
+        extra_tools, storage_note = await storage_tools(
+            self.agent_factory.session,
+            access_for(
+                self.agent_factory.context,
+                enabled=settings.storage,
+                scope=settings.storage_scope,
+                storage_ids=settings.storage_ids,
+                write=settings.storage_write,
+                actor=f"team:{version.team_config_id}/{self.agent_factory.context.user_id}",
+            ),
+        )
+        tools = [*tools, *extra_tools]
         instructions = planning_instructions(
             _with_skipped_mcp_note(version.instructions, skipped_mcp), settings
         )
@@ -823,7 +856,7 @@ class TeamFactoryService:
                 **runtime_kwargs(settings),
             }
             agent_values["additional_context"] = join_context(
-                agent_values.get("additional_context"), about_person
+                agent_values.get("additional_context"), about_person, storage_note
             )
             agent = Agent(**_supported_kwargs(Agent, agent_values))
             if hasattr(agent, "initialize_agent"):
@@ -849,7 +882,9 @@ class TeamFactoryService:
             **guidance,
             **runtime_kwargs(settings),
         }
-        values["additional_context"] = join_context(values.get("additional_context"), about_person)
+        values["additional_context"] = join_context(
+            values.get("additional_context"), about_person, storage_note
+        )
         team = Team(**_supported_kwargs(Team, values))
         if hasattr(team, "initialize_team"):
             team.initialize_team()

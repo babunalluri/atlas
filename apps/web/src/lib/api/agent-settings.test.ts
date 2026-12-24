@@ -20,6 +20,10 @@ describe("agent settings mapping", () => {
       outputSchema: schema,
       learning: true,
       impressions: true,
+      storage: true,
+      storageScope: "selected" as const,
+      storageIds: ["s-1"],
+      storageWrite: true,
     };
     const wire = backendAgentSettings(settings);
     expect(wire).toEqual({
@@ -29,6 +33,10 @@ describe("agent settings mapping", () => {
       output_schema: schema,
       learning: true,
       impressions: true,
+      storage: true,
+      storage_scope: "selected",
+      storage_ids: ["s-1"],
+      storage_write: true,
     });
     expect(mapAgentSettings(wire)).toEqual({ ...settings, goal: "Answer refunds" });
   });
