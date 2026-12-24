@@ -10,10 +10,12 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api.public_chat import _guest_user_id, _public_run_context
+from app.core.logging import get_logger
 from app.core.rate_limit import limiter
 from app.core.settings import get_settings
 from app.identity.service import IdentityService
 
+logger = get_logger(__name__)
 router = APIRouter(prefix="/public", tags=["public-identity"])
 
 
@@ -87,7 +89,11 @@ async def request_identity_challenge(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            # Why the code couldn't be sent (mail set-up, the provider) is for the logs.
+            logger.warning("identity_challenge_unavailable", reason=str(exc)[:300])
+            raise HTTPException(
+                status_code=503, detail="A code can't be sent right now; try again later"
+            ) from exc
         return ChallengeOut(
             email=result.email,
             expires_at=result.expires_at,

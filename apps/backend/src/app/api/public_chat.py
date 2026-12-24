@@ -185,6 +185,20 @@ async def _public_run_context(
         yield session, tenant, context
 
 
+def _public_failure(exc: Exception) -> HTTPException:
+    """What an anonymous caller is told when a published team or flow can't start.
+
+    The reason (a missing credential, a model not allowed, a tool's setup) is for the
+    organization's admins, in the log; the caller gets only the kind of failure.
+    """
+    logger.info("public_run_refused", kind=type(exc).__name__, reason=str(exc)[:300])
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail="Not found")
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=403, detail="Not allowed")
+    return HTTPException(status_code=400, detail="This assistant is not available right now")
+
+
 def _streaming_response(
     event_stream: AsyncIterator[bytes],
     *,
@@ -294,12 +308,8 @@ async def run_public_team(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -431,12 +441,8 @@ async def run_public_workflow(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -568,12 +574,8 @@ async def resume_public_team(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -660,12 +662,8 @@ async def resume_public_workflow(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -736,12 +734,8 @@ async def cancel_public_team(
                     preview=False,
                 )
             )
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (LookupError, PermissionError, ValueError) as exc:
+            raise _public_failure(exc) from exc
 
         cancelled = await cancel_component_run(
             team, run_id, session_id=runtime_session_id(context, session_id)
@@ -804,12 +798,8 @@ async def cancel_public_workflow(
                     preview=False,
                 )
             )
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (LookupError, PermissionError, ValueError) as exc:
+            raise _public_failure(exc) from exc
 
         cancelled = await cancel_component_run(
             workflow, run_id, session_id=runtime_session_id(context, session_id)

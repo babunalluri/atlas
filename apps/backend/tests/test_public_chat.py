@@ -300,3 +300,49 @@ async def test_public_resume_requires_existing_session(public_db):
             headers={"X-Guest-Id": "guestuser123456"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_anonymous_callers_get_no_internal_reasons(public_db, monkeypatch):
+    """Why a public team can't start (a credential's name, a model, a tool's set-up) is
+    for the organization's admins, not for whoever calls the public link."""
+    factory = public_db["factory"]
+    tenant_a = public_db["tenant_a"]
+    agent = await _published_agent(factory, tenant_a, "member-x")
+    async with factory() as session:
+        session.info["tenant_id"] = tenant_a.tenant_id
+        teams = TeamRepository(session, tenant_a)
+        team = await teams.create_config(slug="helpdesk", name="Helpdesk")
+        draft = await teams.create_draft(
+            config_id=team.id,
+            instructions="Help",
+            mode="coordinate",
+            model_id="openai:gpt-4.1-mini",
+            temperature=0.2,
+            member_config_ids=[agent.id],
+        )
+        await teams.publish(draft.id)
+        team.public_access = True
+        await session.commit()
+
+    reasons = {
+        ValueError: "Credential 'stripe-live-key' is missing for tool billing-refunds",
+        PermissionError: "Agent payroll-bot is restricted to finance@acme.test",
+        LookupError: "Agent version 7f3c… not found in tenant 1111",
+    }
+    for kind, reason in reasons.items():
+
+        async def broken(self, *_args, _kind=kind, _reason=reason, **_kwargs):
+            raise _kind(_reason)
+
+        monkeypatch.setattr("app.api.public_chat.TeamFactoryService.create", broken)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            run = await client.post(
+                "/public/t/acme/teams/helpdesk/runs",
+                data={"message": "hi", "session_id": f"guest-{kind.__name__}"},
+                headers={"X-Guest-Id": "guestabcdef12"},
+            )
+        assert run.status_code in (400, 403, 404)
+        detail = run.json()["detail"]
+        for secret in ("stripe", "finance@", "7f3c", "payroll", "tenant 1111"):
+            assert secret not in detail
