@@ -12,5 +12,6 @@ export default defineConfig({
   },
   server: { port: 3000, host: true },
   preview: { port: 3000, host: true },
-  build: { sourcemap: true },
+  // No source maps in the bundle served to browsers: they would publish the source.
+  build: { sourcemap: false },
 });

@@ -26,9 +26,12 @@ export function appUrl(): string {
   return typeof window === "undefined" ? "http://localhost:3000" : window.location.origin;
 }
 
-/** Development only: skip sign-in and send x-dev-* headers instead. */
+/**
+ * Development only: skip sign-in and send x-dev-* headers instead. Only the dev server
+ * (`import.meta.env.DEV`) honours it: no built bundle does, whatever its --mode.
+ */
 export function devAuth(): boolean {
-  return read("VITE_DEV_AUTH") === "true" && import.meta.env.MODE !== "production";
+  return read("VITE_DEV_AUTH") === "true" && import.meta.env.DEV === true;
 }
 
 export function devIdentity(): { tenantId: string; userId: string; role: string } {

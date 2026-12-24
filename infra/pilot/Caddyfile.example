@@ -3,10 +3,17 @@
 	email you@example.com
 }
 
+# Browsers that have been here once refuse plain HTTP for a year.
+(hsts) {
+	header Strict-Transport-Security "max-age=31536000"
+}
+
 pilot.example.com {
+	import hsts
 	reverse_proxy web:3000
 }
 
 api.pilot.example.com {
+	import hsts
 	reverse_proxy backend:7777
 }
