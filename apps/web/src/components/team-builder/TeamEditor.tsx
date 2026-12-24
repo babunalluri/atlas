@@ -19,6 +19,7 @@ import {
   SaveIcon,
   TrashIcon,
 } from "@/components/ui/icons";
+import { PublicAccessSwitch } from "@/components/access/PublicAccessSwitch";
 import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
 import { MemorySettingsSection } from "@/components/memory/MemorySettingsSection";
 import { StorageAccessSection } from "@/components/storages/StoragePicker";
@@ -317,6 +318,14 @@ export function TeamEditor({
           </Button>
         </EditorActions>
       </header>
+
+      <PublicAccessSwitch
+        kind="teams"
+        id={initial.id}
+        slug={form.slug}
+        initial={initial.publicAccess}
+        published={Boolean(publishedVersion)}
+      />
 
       {banner ? (
         <p className="rounded-md border border-teal/30 bg-teal/10 px-3 py-1.5 text-sm">

@@ -147,6 +147,7 @@ async def workflow_config_out(
         name=config.name,
         description=config.description,
         published_version_id=config.published_version_id,
+        public_access=bool(config.public_access),
         updated_at=config.updated_at,
         draft=await _version_out(repo, draft) if draft else None,
         published=await _version_out(repo, published) if published else None,
@@ -336,11 +337,18 @@ async def update_workflow(
     session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
+    if body.public_access is not None and not context.can_administer():
+        raise HTTPException(
+            status_code=403, detail="Only workspace admins can open a flow to the public"
+        )
     config = await repo.update_config(
         workflow_id, name=body.name, description=body.description
     )
     if config is None:
         raise HTTPException(status_code=404, detail="Workflow not found")
+    if body.public_access is not None:
+        config.public_access = body.public_access
+        await session.flush()
     if body.mode is not None or body.steps is not None:
         editable = await repo.get_latest_draft(workflow_id)
         if editable is None and config.published_version_id:

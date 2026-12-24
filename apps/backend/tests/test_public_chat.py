@@ -178,6 +178,19 @@ async def test_public_team_and_workflow_surfaces_published_only(public_db):
             ],
         )
         await workflows.publish(wf_draft.id)
+        team.public_access = True
+        workflow.public_access = True
+        # Published, but not opened to the public.
+        internal = await teams.create_config(slug="payroll", name="Payroll")
+        internal_draft = await teams.create_draft(
+            config_id=internal.id,
+            instructions="internal",
+            mode="coordinate",
+            model_id="openai:gpt-4.1-mini",
+            temperature=0.2,
+            member_config_ids=[agent.id, other.id],
+        )
+        await teams.publish(internal_draft.id)
 
         draft_team = await teams.create_config(slug="unreleased", name="Unreleased")
         await teams.create_draft(
@@ -203,6 +216,14 @@ async def test_public_team_and_workflow_surfaces_published_only(public_db):
         assert body["workflow"]["teams"][0]["slug"] == "front-line"
 
         assert (await client.get("/public/t/acme/teams/unreleased")).status_code == 404
+        # A published team that was never opened to the public answers nobody.
+        assert (await client.get("/public/t/acme/teams/payroll")).status_code == 404
+        run = await client.post(
+            "/public/t/acme/teams/payroll/runs",
+            data={"message": "hi", "session_id": "guest-session-1"},
+            headers={"X-Guest-Id": "guestabcdef12"},
+        )
+        assert run.status_code == 404
 
 
 @pytest.mark.asyncio

@@ -79,6 +79,7 @@ async def team_config_out(repo: TeamRepository, config: TeamConfig) -> TeamConfi
         name=config.name,
         description=config.description,
         published_version_id=config.published_version_id,
+        public_access=bool(config.public_access),
         updated_at=config.updated_at,
         tools=[
             ToolBindingIn(
@@ -285,6 +286,10 @@ async def update_team(
     session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
+    if body.public_access is not None and not context.can_administer():
+        raise HTTPException(
+            status_code=403, detail="Only workspace admins can open a team to the public"
+        )
     try:
         config = await repo.update_config(
             team_id, slug=body.slug, name=body.name, description=body.description
@@ -293,6 +298,9 @@ async def update_team(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if config is None:
         raise HTTPException(status_code=404, detail="Team not found")
+    if body.public_access is not None:
+        config.public_access = body.public_access
+        await session.flush()
 
     version_fields = (
         body.instructions,

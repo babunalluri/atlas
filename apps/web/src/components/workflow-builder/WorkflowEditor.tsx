@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 
+import { PublicAccessSwitch } from "@/components/access/PublicAccessSwitch";
 import { BackLink } from "@/components/ui/BackLink";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -309,6 +310,14 @@ export function WorkflowEditor({
           </Button>
         </EditorActions>
       </header>
+
+      <PublicAccessSwitch
+        kind="workflows"
+        id={initial.id}
+        slug={initial.slug}
+        initial={initial.publicAccess}
+        published={Boolean(publishedVersion)}
+      />
 
       {banner ? (
         <p className="rounded-md border border-teal/30 bg-teal/10 px-3 py-1.5 text-sm">{banner}</p>

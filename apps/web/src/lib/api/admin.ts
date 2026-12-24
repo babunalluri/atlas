@@ -279,6 +279,7 @@ interface BackendTeam {
   slug: string;
   description: string | null;
   published_version_id: string | null;
+  public_access?: boolean;
   updated_at: string;
   tools: Array<{
     tool_key: ToolBinding["kind"] | null;
@@ -377,6 +378,7 @@ interface BackendWorkflow {
   slug: string;
   description: string | null;
   published_version_id: string | null;
+  public_access?: boolean;
   updated_at: string;
   draft: BackendWorkflowVersion | null;
   published: BackendWorkflowVersion | null;
@@ -546,6 +548,7 @@ function mapTeam(raw: BackendTeam): TeamConfig {
     })),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 1,
     publishedVersion: raw.published?.version ?? null,
+    publicAccess: Boolean(raw.public_access),
     updatedAt: raw.updated_at,
   };
 }
@@ -562,6 +565,7 @@ function mapWorkflow(raw: BackendWorkflow): WorkflowConfig {
     steps: (editable?.steps ?? []).map(mapWorkflowStep),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 0,
     publishedVersion: raw.published?.version ?? null,
+    publicAccess: Boolean(raw.public_access),
     updatedAt: raw.updated_at,
   };
 }
@@ -4304,4 +4308,21 @@ export async function grantPlatformTenantCredits(
     subscriptionStatus: row.subscription_status,
     planId: row.plan_id,
   };
+}
+
+/**
+ * Open a team or flow to anyone with the link (public chat page, website
+ * embed, inbound email), or close it. Workspace admins only.
+ */
+export async function setPublicAccess(
+  accessToken: string,
+  kind: "teams" | "workflows",
+  id: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const row = await apiFetch<{ public_access?: boolean }>(
+    `/admin/${kind}/${encodeURIComponent(id)}`,
+    { accessToken, method: "PATCH", body: { public_access: enabled } },
+  );
+  return Boolean(row.public_access);
 }

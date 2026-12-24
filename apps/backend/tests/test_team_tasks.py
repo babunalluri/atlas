@@ -284,6 +284,10 @@ async def test_task_settings_templates_and_convert_over_http(http_db):
         assert [row["slug"] for row in admin_view] == ["research"]
         assert [a["label"] for a in admin_view[0]["suggestive_actions"]] == ["Summarise"]
 
+        opened = await client.patch(
+            f"/admin/teams/{team_id}", headers=admin, json={"public_access": True}
+        )
+        assert opened.status_code == 200 and opened.json()["public_access"] is True
         surface = await client.get("/public/t/acme/teams/research")
         assert surface.status_code == 200, surface.text
         assert [a["label"] for a in surface.json()["team"]["suggestedActions"]] == ["Summarise"]

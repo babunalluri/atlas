@@ -22,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -187,6 +188,11 @@ class TeamConfig(Base, TenantScoped, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # Anyone with the link may chat with it (public chat page, embed, inbound
+    # email). Off unless a workspace admin turns it on.
+    public_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     __table_args__ = (
         Index("uq_team_tenant_slug", "tenant_id", "slug", unique=True),
         UniqueConstraint("tenant_id", "id", name="uq_team_config_tenant_id"),
@@ -295,6 +301,11 @@ class WorkflowConfig(Base, TenantScoped, TimestampMixin):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     published_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # Anyone with the link may chat with it (public chat page, embed, inbound
+    # email). Off unless a workspace admin turns it on.
+    public_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     __table_args__ = (
         Index("uq_workflow_tenant_slug", "tenant_id", "slug", unique=True),
         UniqueConstraint("tenant_id", "id", name="uq_workflow_config_tenant_id"),

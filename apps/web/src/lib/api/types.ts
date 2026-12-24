@@ -424,6 +424,8 @@ export interface TeamConfig {
   settings: TeamSettings;
   draftVersion: number;
   publishedVersion: number | null;
+  /** Anyone with the link may chat with it (public page, embed, inbound email). */
+  publicAccess: boolean;
   updatedAt: string;
 }
 
@@ -518,6 +520,8 @@ export interface WorkflowConfig {
   steps: WorkflowStep[];
   draftVersion: number;
   publishedVersion: number | null;
+  /** Anyone with the link may chat with it (public page, embed, inbound email). */
+  publicAccess: boolean;
   updatedAt: string;
 }
 

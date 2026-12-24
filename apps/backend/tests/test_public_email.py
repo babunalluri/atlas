@@ -199,6 +199,7 @@ async def _published_team(factory, tenant: TenantContext, slug: str):
             member_config_ids=[agent.id],
         )
         await teams.publish(draft.id)
+        config.public_access = True
         await session.commit()
         return config
 

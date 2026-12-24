@@ -38,6 +38,7 @@ from app.db.repositories import (
 )
 from app.db.session import SessionFactory
 from app.tenancy.context import TenantContext, set_tenant_context
+from app.public_access import is_public
 
 logger = get_logger(__name__)
 
@@ -227,7 +228,7 @@ async def run_public_team(
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(team_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published team not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is not None:
@@ -365,7 +366,7 @@ async def run_public_workflow(
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(workflow_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published workflow not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is not None:
@@ -508,7 +509,7 @@ async def resume_public_team(
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(team_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published team not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is None:
@@ -595,7 +596,7 @@ async def resume_public_workflow(
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(workflow_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published workflow not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is None:
@@ -677,7 +678,7 @@ async def cancel_public_team(
         session_repo = SessionRepository(session, context)
         try:
             config = await repo.get_config_by_slug(team_slug)
-            if config is None or config.published_version_id is None:
+            if not is_public(config):
                 raise LookupError("Published team not found")
             existing = await session_repo.get_by_external(session_id)
             if existing is None:
@@ -739,7 +740,7 @@ async def cancel_public_workflow(
         session_repo = SessionRepository(session, context)
         try:
             config = await repo.get_config_by_slug(workflow_slug)
-            if config is None or config.published_version_id is None:
+            if not is_public(config):
                 raise LookupError("Published workflow not found")
             existing = await session_repo.get_by_external(session_id)
             if existing is None:

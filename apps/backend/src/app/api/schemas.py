@@ -480,6 +480,8 @@ class TeamCreateIn(BaseModel):
 
 
 class TeamUpdateIn(BaseModel):
+    # Anyone with the link may chat with it; workspace admins only.
+    public_access: bool | None = None
     slug: str | None = Field(
         default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64
     )
@@ -543,6 +545,7 @@ class TeamConfigOut(BaseModel):
     name: str
     description: str | None
     published_version_id: uuid.UUID | None
+    public_access: bool = False
     updated_at: datetime
     tools: list[ToolBindingIn] = Field(default_factory=list)
     draft: TeamVersionOut | None = None
@@ -591,6 +594,8 @@ class WorkflowCreateIn(BaseModel):
 
 
 class WorkflowUpdateIn(BaseModel):
+    # Anyone with the link may chat with it; workspace admins only.
+    public_access: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=4000)
     mode: Literal["sequential", "parallel"] | None = None
@@ -659,6 +664,7 @@ class WorkflowConfigOut(BaseModel):
     name: str
     description: str | None
     published_version_id: uuid.UUID | None
+    public_access: bool = False
     updated_at: datetime
     draft: WorkflowVersionOut | None = None
     published: WorkflowVersionOut | None = None

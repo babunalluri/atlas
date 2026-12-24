@@ -42,6 +42,7 @@ from app.email.resend import (
     send_resend_email,
     verify_svix_signature,
 )
+from app.public_access import is_public
 
 logger = get_logger(__name__)
 
@@ -214,7 +215,7 @@ async def answer_email(
     from app.tenancy.context import TenantContext, set_tenant_context
 
     settings = get_settings()
-    if config is None or config.published_version_id is None:
+    if not is_public(config):
         raise HTTPException(
             status_code=404,
             detail="Published team not found" if kind == "team" else "Published workflow not found",
