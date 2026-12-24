@@ -72,6 +72,8 @@ services:
       context: ./services/sandbox-manager
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD:-atlas-redis-dev}@redis:6379/0
+      # The default token below is accepted only while this says development.
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       SANDBOX_INTERNAL_TOKEN: ${SANDBOX_INTERNAL_TOKEN:-dev-sandbox-internal-token-change-me}
       SANDBOX_ALLOWED_PROXY_PREFIXES: http://backend:7777/
       DOCKER_BIN: docker

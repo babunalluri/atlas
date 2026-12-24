@@ -588,12 +588,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_DISABLED=true is only allowed for development/dev/test/local"
             )
-        if self.is_production:
+        # Anywhere but a developer's machine (an unknown ENVIRONMENT included), the
+        # published default would let anyone who can reach the sandbox run code with it.
+        if not self.is_development:
             token = self.sandbox_internal_token.get_secret_value()
             if not token or token == "dev-sandbox-internal-token-change-me":
                 raise ValueError(
                     "SANDBOX_INTERNAL_TOKEN must be set to a non-default secret "
-                    "when ENVIRONMENT is production/staging"
+                    "outside development"
                 )
         return self
 

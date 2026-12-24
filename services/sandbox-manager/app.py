@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
@@ -31,6 +32,13 @@ ALLOWED_IMAGES = {
 MAX_CONCURRENT = int(os.environ.get("SANDBOX_MAX_CONCURRENT", "8"))
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 INTERNAL_TOKEN = os.environ.get("SANDBOX_INTERNAL_TOKEN", "").strip()
+DEFAULT_TOKEN = "dev-sandbox-internal-token-change-me"  # noqa: S105 - the one to refuse
+DEVELOPMENT = os.environ.get("ENVIRONMENT", "").strip().lower() in {
+    "development",
+    "dev",
+    "test",
+    "local",
+}
 ALLOWED_PROXY_PREFIXES = tuple(
     p.strip()
     for p in os.environ.get(
@@ -139,13 +147,14 @@ async def health() -> dict[str, str]:
 
 
 def _require_inbound_auth(authorization: str | None) -> None:
-    if not INTERNAL_TOKEN:
+    # The published default token only works on a developer's machine.
+    if not INTERNAL_TOKEN or (INTERNAL_TOKEN == DEFAULT_TOKEN and not DEVELOPMENT):
         raise HTTPException(
             status_code=503,
             detail="SANDBOX_INTERNAL_TOKEN is not configured on sandbox-manager",
         )
     expected = f"Bearer {INTERNAL_TOKEN}"
-    if not authorization or authorization != expected:
+    if not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -225,6 +234,9 @@ async def _run_container(body: RunRequest) -> RunResponse:
         "/sandbox/work:rw,noexec,nosuid,size=32m,uid=10001,gid=10001",
         "--security-opt",
         "no-new-privileges",
+        # The code needs no Linux capabilities: drop every one Docker grants by default.
+        "--cap-drop",
+        "ALL",
         "--user",
         "10001:10001",
         body.image,
