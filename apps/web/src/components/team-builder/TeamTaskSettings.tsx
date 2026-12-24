@@ -319,6 +319,13 @@ export function AdvancedSettings({
             checked={settings.hidden}
             onChange={(value) => set("hidden", value)}
           />
+          <Switch
+            id="team-impressions"
+            label="Impressions"
+            hint="Learn how each person likes to work, and use it in their later conversations."
+            checked={settings.impressions}
+            onChange={(value) => set("impressions", value)}
+          />
           {mode === "lite" ? (
             <Switch
               id="team-tool-history"

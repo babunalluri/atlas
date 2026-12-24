@@ -74,6 +74,7 @@ interface BackendAgentSettings {
   tool_call_limit?: number;
   output_schema?: Record<string, unknown> | null;
   learning?: boolean;
+  impressions?: boolean;
 }
 
 export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): AgentSettings {
@@ -83,6 +84,7 @@ export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): 
     toolCallLimit: raw?.tool_call_limit ?? DEFAULT_AGENT_SETTINGS.toolCallLimit,
     outputSchema: raw?.output_schema ?? null,
     learning: Boolean(raw?.learning),
+    impressions: Boolean(raw?.impressions),
   };
 }
 
@@ -93,6 +95,7 @@ export function backendAgentSettings(settings: AgentSettings): BackendAgentSetti
     tool_call_limit: settings.toolCallLimit,
     output_schema: settings.outputSchema,
     learning: settings.learning,
+    impressions: settings.impressions,
   };
 }
 
@@ -177,6 +180,7 @@ export interface BackendTeamSettings {
     active?: boolean;
   }>;
   knowledge_base_ids?: string[];
+  impressions?: boolean;
 }
 
 export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
@@ -200,6 +204,7 @@ export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): Te
       active: action.active ?? true,
     })),
     knowledgeBaseIds: raw.knowledge_base_ids ?? [],
+    impressions: Boolean(raw.impressions),
   };
 }
 
@@ -222,6 +227,7 @@ export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings
       active: action.active,
     })),
     knowledge_base_ids: settings.knowledgeBaseIds,
+    impressions: settings.impressions,
   };
 }
 

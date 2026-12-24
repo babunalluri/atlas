@@ -181,6 +181,16 @@ async def give_feedback(
         existing.rating = body.rating
         existing.comment = comment
     await session.flush()
+    if row.user_id == context.user_id:
+        # Impressions: their feedback is worth learning from straight away.
+        from app.core.after_commit import run_after_commit
+        from app.impressions.service import learn_after_run
+
+        run_after_commit(
+            session,
+            lambda: learn_after_run(context, external_session_id, feedback=True),
+            name="impressions.learn",
+        )
     return {"id": str(existing.id), "run_id": trace.run_id, "rating": existing.rating}
 
 

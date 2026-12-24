@@ -163,6 +163,22 @@
     },
     "traces": {
       "activityMissing": "Essa atividade não está entre suas execuções recentes. Escolha uma abaixo."
+    },
+    "impressions": {
+      "title": "O que os agentes lembram sobre você",
+      "hint": "Agentes e equipes com Impressões ativadas aprendem com suas conversas como você prefere trabalhar e usam isso na próxima vez. Só você e os administradores do espaço veem isto. Esqueça o que não quiser que guardem.",
+      "loading": "Carregando…",
+      "none": "Nenhum agente ou equipe lembra nada sobre você ainda.",
+      "agent": "Agente",
+      "team": "Equipe",
+      "deleted": "Excluído",
+      "feedback": "Seu feedback",
+      "facts": "Fatos",
+      "forget": "Esquecer",
+      "forgetFact": "Esquecer “{fact}”",
+      "confirmForget": "Fazer {name} esquecer tudo o que aprendeu sobre você?",
+      "loadFailed": "Não foi possível carregar o que os agentes lembram",
+      "forgetFailed": "Não foi possível esquecer"
     }
   },
   "auth": {
@@ -238,6 +254,8 @@
       "evaluationsHint": "Suítes de testes de qualidade",
       "knowledge": "Bases de conhecimento",
       "knowledgeHint": "Documentos e sites que os agentes consultam",
+      "impressions": "Impressões",
+      "impressionsHint": "O que os agentes aprendem sobre cada pessoa",
       "memories": "Memórias",
       "memoriesHint": "Linhas de memória persistente do usuário",
       "learnings": "Aprendizados",

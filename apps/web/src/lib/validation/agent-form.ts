@@ -85,6 +85,7 @@ export const agentDraftSchema = z.object({
       .max(50, "Tool call limit must be between 1 and 50"),
     outputSchema: z.record(z.unknown()).nullable(),
     learning: z.boolean(),
+    impressions: z.boolean(),
   })
     .default({ ...DEFAULT_AGENT_SETTINGS }),
 });

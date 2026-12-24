@@ -1231,6 +1231,60 @@ class TrainingAnalysis(Base, TenantScoped):
     )
 
 
+class Impression(Base, TenantScoped, TimestampMixin):
+    """What one agent or team has learned about one person, and their feedback.
+
+    One per (agent or team, person). Facts hang off it (ImpressionFact). Learned
+    after that person's conversations when the agent's or team's Impressions
+    switch is on, and added to the context of their later runs (app.impressions).
+    """
+
+    __tablename__ = "impressions"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    impression: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    feedback: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Where learning last got to: the conversation and how many runs it had then.
+    learned_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    learned_run_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    learned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_impression_tenant_id"),
+        UniqueConstraint(
+            "tenant_id", "target_type", "target_id", "user_id", name="uq_impression_target_user"
+        ),
+        CheckConstraint("target_type IN ('agent', 'team')", name="ck_impression_target"),
+        Index("ix_impressions_user", "tenant_id", "user_id"),
+        Index("ix_impressions_updated", "tenant_id", "updated_at"),
+    )
+
+
+class ImpressionFact(Base, TenantScoped, TimestampMixin):
+    """One thing an agent or team learned about a person (or an admin wrote down)."""
+
+    __tablename__ = "impression_facts"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    impression_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    fact: Mapped[str] = mapped_column(Text, nullable=False)
+    # learned (from a conversation) | manual (written by an admin)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="learned")
+    source_activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "impression_id"],
+            ["impressions.tenant_id", "impressions.id"],
+            ondelete="CASCADE",
+            name="fk_impression_fact_impression",
+        ),
+        CheckConstraint("origin IN ('learned', 'manual')", name="ck_impression_fact_origin"),
+        Index("ix_impression_facts_impression", "tenant_id", "impression_id"),
+    )
+
+
 class ChannelBinding(Base, TenantScoped, TimestampMixin):
     """Maps an external messaging channel to a published team or workflow."""
 

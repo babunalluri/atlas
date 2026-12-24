@@ -220,6 +220,28 @@ Knowledge Bases (`/admin/knowledge`, admins only) are the documents and websites
 - **Test retrieval** shows which passages a question would find, and whether each matched by meaning or by keywords.
 - Bases, documents, passages and crawls are tenant-scoped under RLS. Creating, editing, adding documents, crawling, stopping and deleting are audited.
 
+## Impressions
+
+Impressions (`/admin/impressions`, admins only) are what one agent or team has learned about one person, used the next time that person talks to it.
+
+- **An impression** belongs to one agent or team and one workspace member, with at most one per pair. It holds:
+  - the impression: how the person works and likes answers (up to 1,000 characters);
+  - feedback: what they liked or didn't (up to 1,000 characters);
+  - up to 30 facts of up to 500 characters each.
+  - Each fact is marked learned or added by an admin, and a learned fact links to the activity it came from.
+- **The switch.** Learning and use are off until **Impressions** is turned on in an agent's or team's settings. It applies from the published version. An impression for an agent or team with it off says so and links to its settings.
+- **Learning.** After a run completes, a background job asks the workspace's lite model to update the impression from the last 10 runs of that conversation.
+  - It learns on a conversation's first run, then every 3rd run, and whenever the person leaves feedback, at most once every 30 seconds per impression.
+  - It adds up to 5 new facts per pass, skipping duplicates. It removes a fact it finds outdated only if that fact was learned, never one an admin added.
+  - It skips sensitive data (health, finances, credentials and the like) and other people.
+  - A team learns once per team run, not once per member.
+  - Learning needs credits, never fails the run, and never runs for preview or scheduled runs.
+  - **Learn impression** on an agent or team activity runs it on demand.
+- **Who is remembered.** Only signed-in workspace members. Guests, embed visitors and service accounts are never remembered, and a run only ever sees the impression of the person it is running for.
+- **Use.** At run time the impression and facts are given to the agent or team as context about the person, to tailor replies without reciting them. What the person says now wins over what was learned.
+- **The person's own view.** Workspace **Settings → What agents remember about you** lists each impression about the person. They can make an agent forget everything or drop a single fact. Nobody else's impressions are reachable there.
+- Impressions and facts are tenant-scoped under RLS, and deleting an impression removes its facts. Creating, editing, learning, fact changes, deletes and forgets are audited.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

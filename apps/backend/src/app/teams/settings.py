@@ -45,6 +45,8 @@ class TeamSettings(BaseModel):
     suggestive_actions: list[SuggestiveAction] = Field(default_factory=list, max_length=20)
     # Knowledge bases the team searches for every run (its members keep their own).
     knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
+    # Learn an impression of each person and use it in their later runs (app.impressions).
+    impressions: bool = False
 
     @field_validator("timezone")
     @classmethod

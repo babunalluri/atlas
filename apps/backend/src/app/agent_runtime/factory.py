@@ -34,6 +34,7 @@ from app.db.repositories import (
     ToolDefinitionVersionRepository,
     WorkflowRepository,
 )
+from app.impressions.service import impression_context, join_context
 from app.integrations.service import PersonAccess
 from app.knowledge import build_tenant_knowledge_store
 from app.knowledge.attach import ids_from_config
@@ -299,6 +300,7 @@ class AgentFactoryService:
             await training_retriever(self.session, self.context, "agent", version.agent_config_id),
         )
         pre_hooks = _guardrails_from_team_config(version.team_config)
+        agent_settings = parse_agent_settings(version.settings)
 
         values = {
             "id": str(version.agent_config_id),
@@ -325,8 +327,16 @@ class AgentFactoryService:
             "debug_mode": False,
             "pre_hooks": pre_hooks or None,
             # Goal, expected output, tool call limit, output schema, learning.
-            **agent_runtime_kwargs(parse_agent_settings(version.settings)),
+            **agent_runtime_kwargs(agent_settings),
         }
+        if agent_settings.impressions:
+            # What this agent learned about this person in earlier conversations.
+            values["additional_context"] = join_context(
+                values.get("additional_context"),
+                await impression_context(
+                    self.session, self.context, "agent", version.agent_config_id
+                ),
+            )
         agent = Agent(**_supported_kwargs(Agent, values))
         if hasattr(agent, "initialize_agent"):
             agent.initialize_agent()
@@ -773,6 +783,16 @@ class TeamFactoryService:
                 version.team_config_id,
             ),
         )
+        about_person = (
+            await impression_context(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                "team",
+                version.team_config_id,
+            )
+            if settings.impressions
+            else None
+        )
         guidance = (
             {
                 "knowledge_retriever": examples,
@@ -802,6 +822,9 @@ class TeamFactoryService:
                 **guidance,
                 **runtime_kwargs(settings),
             }
+            agent_values["additional_context"] = join_context(
+                agent_values.get("additional_context"), about_person
+            )
             agent = Agent(**_supported_kwargs(Agent, agent_values))
             if hasattr(agent, "initialize_agent"):
                 agent.initialize_agent()
@@ -826,6 +849,7 @@ class TeamFactoryService:
             **guidance,
             **runtime_kwargs(settings),
         }
+        values["additional_context"] = join_context(values.get("additional_context"), about_person)
         team = Team(**_supported_kwargs(Team, values))
         if hasattr(team, "initialize_team"):
             team.initialize_team()

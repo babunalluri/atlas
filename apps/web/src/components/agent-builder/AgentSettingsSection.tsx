@@ -76,7 +76,7 @@ export function AgentBehaviourSection({
       />
       <FieldError message={errors.settings} />
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         <div>
           <Label htmlFor="agent-output-format">Output format</Label>
           <Select
@@ -114,6 +114,15 @@ export function AgentBehaviourSection({
             hint="Remember what works across runs"
             checked={settings.learning}
             onChange={(learning) => set("learning", learning)}
+          />
+        </div>
+        <div className="flex items-end pb-1">
+          <Switch
+            id="agent-impressions"
+            label="Impressions"
+            hint="Learn how each person likes to work, and use it with them"
+            checked={settings.impressions}
+            onChange={(impressions) => set("impressions", impressions)}
           />
         </div>
       </div>

@@ -163,6 +163,22 @@
     },
     "traces": {
       "activityMissing": "Cette activité ne figure pas parmi vos exécutions récentes. Choisissez-en une ci-dessous."
+    },
+    "impressions": {
+      "title": "Ce que les agents retiennent de vous",
+      "hint": "Les agents et équipes dont les Impressions sont activées apprennent de vos conversations comment vous aimez travailler et s'en servent la fois suivante. Seuls vous et les administrateurs de l'espace le voient. Effacez ce que vous ne voulez pas qu'ils gardent.",
+      "loading": "Chargement…",
+      "none": "Aucun agent ni équipe ne retient encore rien de vous.",
+      "agent": "Agent",
+      "team": "Équipe",
+      "deleted": "Supprimé",
+      "feedback": "Vos retours",
+      "facts": "Faits",
+      "forget": "Oublier",
+      "forgetFact": "Oublier « {fact} »",
+      "confirmForget": "Faire oublier à {name} tout ce qu'il a appris sur vous ?",
+      "loadFailed": "Impossible de charger ce que retiennent les agents",
+      "forgetFailed": "Impossible d'oublier"
     }
   },
   "auth": {
@@ -238,6 +254,8 @@
       "evaluationsHint": "Suites de tests de qualité",
       "knowledge": "Bases de connaissances",
       "knowledgeHint": "Documents et sites web consultés par les agents",
+      "impressions": "Impressions",
+      "impressionsHint": "Ce que les agents apprennent de chaque personne",
       "memories": "Mémoires",
       "memoriesHint": "Lignes de mémoire utilisateur persistantes",
       "learnings": "Apprentissages",

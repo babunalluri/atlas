@@ -28,6 +28,8 @@ class AgentSettings(BaseModel):
     output_schema: dict[str, Any] | None = None
     # Let the agent keep learnings about each user between runs.
     learning: bool = False
+    # Learn an impression of each person and use it in their later runs (app.impressions).
+    impressions: bool = False
 
     @field_validator("output_schema")
     @classmethod

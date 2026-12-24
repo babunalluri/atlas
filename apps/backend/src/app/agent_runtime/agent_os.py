@@ -55,6 +55,7 @@ from app.api import billing as billing_api
 from app.api import billing_webhooks as billing_webhooks_api
 from app.api import alerts as alerts_api
 from app.api import integrations as integrations_api
+from app.api import impressions as impressions_api
 from app.api import training as training_api
 from app.api import notifications as notifications_api
 from app.api import platform as platform_api
@@ -455,6 +456,7 @@ async def _persist_runtime_event(
     from sqlalchemy import text
 
     from app.billing.enforcement import record_run_billing
+    from app.core.after_commit import run_after_commit
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -516,6 +518,18 @@ async def _persist_runtime_event(
                 preview=preview,
                 scheduler=scheduler,
             )
+            if not preview and not scheduler:
+                # Impressions: learn about this person once the run is saved.
+                from app.impressions.service import learn_after_run
+
+                team_event = payload.get("original_event") == "TeamRunCompleted"
+                run_after_commit(
+                    session,
+                    lambda: learn_after_run(
+                        context, external_session_id, team_event=team_event
+                    ),
+                    name="impressions.learn",
+                )
         await session.commit()
     return payload
 
@@ -670,6 +684,8 @@ def create_app() -> FastAPI:
     base_app.include_router(integrations_api.me_router)
     base_app.include_router(integrations_api.flow_router)
     base_app.include_router(training_api.router)
+    base_app.include_router(impressions_api.router)
+    base_app.include_router(impressions_api.me_router)
     base_app.include_router(notifications_api.me_router)
     base_app.include_router(billing_api.admin_router)
     base_app.include_router(billing_api.me_router)

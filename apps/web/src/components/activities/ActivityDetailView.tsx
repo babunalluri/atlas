@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/Button";
 import { CopyIcon, PencilIcon, StopIcon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import { formatApiError } from "@/lib/agentos/client";
+import { learnFromActivity } from "@/lib/api/impressions";
+import { Link } from "@/i18n/navigation";
 import {
   channelLabel,
   exportActivity,
@@ -162,11 +164,13 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [learnedId, setLearnedId] = useState<string | null>(null);
 
   async function run(label: string, work: (token: string) => Promise<void>, failure: string) {
     setBusy(label);
     setError(null);
     setNotice(null);
+    setLearnedId(null);
     try {
       await work(await getAccessToken());
     } catch (reason) {
@@ -205,6 +209,17 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
       "Could not stop the activity",
     );
   };
+
+  const learn = () =>
+    void run(
+      "learn",
+      async (token) => {
+        const impression = await learnFromActivity(token, activity.id);
+        setLearnedId(impression.id);
+        setNotice(`Updated what ${impression.target_name ?? "it"} knows about ${impression.user_label}.`);
+      },
+      "Could not learn from this activity",
+    );
 
   const copy = (text: string) => {
     void navigator.clipboard?.writeText(text).then(
@@ -254,6 +269,16 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
           <Button variant="secondary" icon={<PencilIcon />} disabled={busy !== null} onClick={rename}>
             Edit name
           </Button>
+          {activity.targetType === "agent" || activity.targetType === "team" ? (
+            <Button
+              variant="secondary"
+              disabled={busy !== null}
+              onClick={learn}
+              title="Learn what this person prefers, for this agent or team"
+            >
+              {busy === "learn" ? "Learning…" : "Learn impression"}
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             disabled={busy !== null}
@@ -286,6 +311,14 @@ export function ActivityDetailView({ initial }: { initial: ActivityDetail }) {
       {notice ? (
         <p role="status" className="text-sm text-ink-soft">
           {notice}
+          {learnedId ? (
+            <>
+              {" "}
+              <Link href={`/admin/impressions/${learnedId}`} className="underline">
+                Open the impression
+              </Link>
+            </>
+          ) : null}
         </p>
       ) : null}
 

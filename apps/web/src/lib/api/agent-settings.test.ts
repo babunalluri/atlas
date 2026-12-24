@@ -19,6 +19,7 @@ describe("agent settings mapping", () => {
       toolCallLimit: 7,
       outputSchema: schema,
       learning: true,
+      impressions: true,
     };
     const wire = backendAgentSettings(settings);
     expect(wire).toEqual({
@@ -27,6 +28,7 @@ describe("agent settings mapping", () => {
       tool_call_limit: 7,
       output_schema: schema,
       learning: true,
+      impressions: true,
     });
     expect(mapAgentSettings(wire)).toEqual({ ...settings, goal: "Answer refunds" });
   });

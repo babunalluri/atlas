@@ -205,6 +205,22 @@
         "error": "Failed",
         "skipped": "Skipped"
       }
+    },
+    "impressions": {
+      "title": "What agents remember about you",
+      "hint": "Agents and teams with Impressions on learn how you like to work from your conversations, and use it the next time you talk. Only you and your workspace's admins can see this. Forget anything you don't want them to keep.",
+      "loading": "Loading…",
+      "none": "No agent or team remembers anything about you yet.",
+      "agent": "Agent",
+      "team": "Team",
+      "deleted": "Deleted",
+      "feedback": "Your feedback",
+      "facts": "Facts",
+      "forget": "Forget",
+      "forgetFact": "Forget “{fact}”",
+      "confirmForget": "Make {name} forget everything it learned about you?",
+      "loadFailed": "Could not load what agents remember",
+      "forgetFailed": "Could not forget that"
     }
   },
   "auth": {
@@ -294,6 +310,8 @@
       "evaluationsHint": "Quality test suites",
       "knowledge": "Knowledge Bases",
       "knowledgeHint": "Documents and websites agents look things up in",
+      "impressions": "Impressions",
+      "impressionsHint": "What agents learn about each person",
       "memories": "Memories",
       "memoriesHint": "Persistent user memory rows",
       "learnings": "Learnings",

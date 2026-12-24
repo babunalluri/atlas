@@ -163,6 +163,22 @@
     },
     "traces": {
       "activityMissing": "该活动不在你最近的运行中。请在下方选择一个运行。"
+    },
+    "impressions": {
+      "title": "智能体记得关于你的内容",
+      "hint": "开启了“印象”的智能体和团队会从你的对话中了解你喜欢的工作方式，并在下次交流时使用。只有你和工作区管理员能看到这些。不想让它们保留的内容可以删除。",
+      "loading": "加载中…",
+      "none": "目前还没有智能体或团队记得关于你的内容。",
+      "agent": "智能体",
+      "team": "团队",
+      "deleted": "已删除",
+      "feedback": "你的反馈",
+      "facts": "事实",
+      "forget": "忘记",
+      "forgetFact": "忘记“{fact}”",
+      "confirmForget": "让 {name} 忘记它了解到的关于你的一切？",
+      "loadFailed": "无法加载智能体记得的内容",
+      "forgetFailed": "无法忘记"
     }
   },
   "auth": {
@@ -238,6 +254,8 @@
       "evaluationsHint": "质量测试套件",
       "knowledge": "知识库",
       "knowledgeHint": "智能体查阅的文档和网站",
+      "impressions": "印象",
+      "impressionsHint": "智能体对每个人的了解",
       "memories": "记忆",
       "memoriesHint": "持久化用户记忆记录",
       "learnings": "学习记录",

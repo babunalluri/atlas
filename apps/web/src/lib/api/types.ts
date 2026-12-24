@@ -78,6 +78,8 @@ export interface TeamSettings {
   suggestiveActions: SuggestiveAction[];
   /** Knowledge bases the team searches before answering (at most 10). */
   knowledgeBaseIds: string[];
+  /** Learn an impression of each person and use it in their later runs. */
+  impressions: boolean;
 }
 
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
@@ -93,6 +95,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   includeToolResults: true,
   suggestiveActions: [],
   knowledgeBaseIds: [],
+  impressions: false,
 };
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
@@ -269,6 +272,8 @@ export interface AgentSettings {
   /** A JSON Schema object the reply must follow, or null for free text. */
   outputSchema: Record<string, unknown> | null;
   learning: boolean;
+  /** Learn an impression of each person and use it in their later runs. */
+  impressions: boolean;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
@@ -277,6 +282,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   toolCallLimit: 25,
   outputSchema: null,
   learning: false,
+  impressions: false,
 };
 
 export interface CatalogPage<T> {
