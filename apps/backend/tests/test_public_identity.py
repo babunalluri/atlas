@@ -257,3 +257,40 @@ def test_otp_hash_is_tenant_and_email_scoped():
     c = _hash_code("123456", tenant_id="t1", email="b@x.com")
     assert a != b
     assert a != c
+
+
+@pytest.mark.asyncio
+async def test_wrong_codes_are_counted_and_lock_the_code(identity_db):
+    """Each wrong guess is saved; after five, even the right code is refused."""
+    from sqlalchemy import select
+
+    from app.db.models import VerificationChallenge
+
+    sent: list[str] = []
+
+    async def capture(_self, _email, code):
+        sent.append(code)
+
+    headers = {"X-Guest-Id": "guestabcdef12"}
+    body = {"email": "v@example.com", "session_id": "sess12345"}
+    with patch.object(IdentityService, "_send_otp_email", new=capture):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
+            started = await client.post(
+                "/public/t/acme/identity/challenge", json=body, headers=headers
+            )
+            assert started.status_code == 200, started.text
+            right = sent[-1]
+            wrong = "000000" if right != "000000" else "111111"
+            for _ in range(5):
+                response = await client.post(
+                    "/public/t/acme/identity/verify", json={**body, "code": wrong}, headers=headers
+                )
+                assert response.status_code == 400
+            async with identity_db["factory"]() as session:
+                row = await session.scalar(select(VerificationChallenge))
+                assert row.attempt_count == 5
+            late = await client.post(
+                "/public/t/acme/identity/verify", json={**body, "code": right}, headers=headers
+            )
+    assert late.status_code == 400
+    assert "Too many attempts" in late.json()["detail"]

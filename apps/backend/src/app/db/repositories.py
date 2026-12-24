@@ -3697,7 +3697,10 @@ class VerificationChallengeRepository(TenantRepository):
                     VerificationChallenge.external_session_id == external_session_id,
                     VerificationChallenge.consumed_at.is_(None),
                 )
-                .order_by(VerificationChallenge.created_at.desc()),
+                .order_by(VerificationChallenge.created_at.desc())
+                .limit(1)
+                # Parallel guesses wait their turn, so each one is counted.
+                .with_for_update(),
                 VerificationChallenge,
             )
         )

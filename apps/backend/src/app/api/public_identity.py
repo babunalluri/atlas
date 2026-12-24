@@ -128,6 +128,9 @@ async def verify_identity(
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
+            # Keep the failed attempt: the 5-attempt limit is what makes a
+            # six-digit code hard to guess.
+            await session.commit()
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return VerifyOut(
             verified=True,
