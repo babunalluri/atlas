@@ -284,6 +284,14 @@ class Settings(BaseSettings):
         validation_alias="WEB_PUSH_ENABLED",
         description="Send notifications to browsers that turned on push (Web Push / VAPID).",
     )
+    alert_emails: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        validation_alias="ALERT_EMAILS",
+        description=(
+            "Platform team addresses that get every workspace's low-credit alerts, comma "
+            "separated (workspace admins always get their own)."
+        ),
+    )
     scheduler_max_concurrency: int = Field(
         default=4,
         ge=1,
@@ -446,6 +454,13 @@ class Settings(BaseSettings):
     def split_origins(cls, value: object) -> object:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("alert_emails", mode="before")
+    @classmethod
+    def split_alert_emails(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip().lower() for item in value.split(",") if "@" in item]
         return value
 
     @field_validator("allowed_outbound_hosts", mode="before")

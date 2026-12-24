@@ -223,7 +223,8 @@
       "superAdmin": "超级管理员",
       "superAdminHint": "租户与平台审计",
       "sandboxPackages": "沙箱软件包",
-      "sandboxPackagesHint": "允许的 Python 软件包"
+      "sandboxPackagesHint": "允许的 Python 软件包",
+      "alerts": "警报"
     }
   },
   "home": {

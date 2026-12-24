@@ -53,6 +53,7 @@ from app.api import mcp as mcp_api
 from app.api import metrics as metrics_api
 from app.api import billing as billing_api
 from app.api import billing_webhooks as billing_webhooks_api
+from app.api import alerts as alerts_api
 from app.api import notifications as notifications_api
 from app.api import platform as platform_api
 from app.api import onboarding as onboarding_api
@@ -662,6 +663,7 @@ def create_app() -> FastAPI:
     base_app.include_router(team_access_api.router)
     base_app.include_router(users_api.router)
     base_app.include_router(notifications_api.admin_router)
+    base_app.include_router(alerts_api.router)
     base_app.include_router(notifications_api.me_router)
     base_app.include_router(billing_api.admin_router)
     base_app.include_router(billing_api.me_router)

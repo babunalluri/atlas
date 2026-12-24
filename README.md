@@ -134,6 +134,20 @@ Notifications appear in each person's bell (polled every minute and when the tab
 
 Set `WEB_PUSH_ENABLED=false` to keep notifications in the bell only. Push needs HTTPS in production (browsers allow `localhost` for development), and the VAPID contact is `APP_PUBLIC_URL` when that URL is https.
 
+## Alerts
+
+Low-credit alerts (`/admin/alerts`) warn a workspace before its credits run out. They watch the workspace wallet's *available* credits: the balance plus what's left of this period's allowance.
+
+- **Thresholds.** The defaults are an early heads-up at 5,000 credits, a warning at 1,000, and exhaustion at 0, when runs are blocked. Admins can add up to 10 thresholds of their own, switch each one on or off, or pause all alerts for the workspace.
+- **Firing.** After each run is charged, every enabled threshold the balance has reached fires once. Saving thresholds also checks right away, so a workspace already below a new threshold hears about it immediately.
+  - The workspace admins and the platform list in `ALERT_EMAILS` (comma separated) each get their own email. The exhaustion alert uses its own "out of credits, runs are blocked" message.
+  - Admins also get the alert in their bell and as a push.
+  - Emails go out after commit, through Resend. Without `RESEND_API_KEY`, only the bell and push are used.
+- **Re-arm.** A threshold fires at most once per cycle, and every top-up starts a new cycle: a grant, a credit pack, or a new subscription period. The cycle is the number of top-ups recorded in the billing ledger, so nothing has to remember to re-arm alerts.
+- **No duplicates.** A unique key on (threshold, cycle) means two runs finishing at the same moment still send one alert.
+
+The page shows the remaining credits, the alerts fired this cycle, the re-arm mode, the active thresholds, how many people receive alerts, and recent alerts. The platform list is shown as a count only, never as addresses.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

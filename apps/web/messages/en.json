@@ -279,7 +279,8 @@
       "superAdmin": "Super admin",
       "superAdminHint": "Tenants and platform audit",
       "sandboxPackages": "Sandbox packages",
-      "sandboxPackagesHint": "Allowed Python packages"
+      "sandboxPackagesHint": "Allowed Python packages",
+      "alerts": "Alerts"
     }
   },
   "home": {

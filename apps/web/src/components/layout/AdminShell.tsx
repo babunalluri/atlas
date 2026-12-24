@@ -217,6 +217,13 @@ const icons = {
       <path d="M10 19a2 2 0 0 0 4 0" />
     </>,
   ),
+  alerts: icon(
+    <>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </>,
+  ),
   billing: icon(
     <>
       <rect x="3" y="6" width="18" height="14" rx="2" />
@@ -281,6 +288,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
           item("/admin/learnings", "learnings", icons.learnings),
           item("/admin/users", "users", icons.users),
           item("/admin/notifications", "notifications", icons.notifications),
+          item("/admin/alerts", "alerts", icons.alerts),
           item("/admin/billing", "billing", icons.billing),
           item("/admin/credentials", "credentials", icons.credentials),
           item("/admin/public-api", "publicApi", icons.publicApi),

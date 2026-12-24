@@ -223,7 +223,8 @@
       "superAdmin": "Super administrateur",
       "superAdminHint": "Locataires et audit de la plateforme",
       "sandboxPackages": "Paquets sandbox",
-      "sandboxPackagesHint": "Paquets Python autorisés"
+      "sandboxPackagesHint": "Paquets Python autorisés",
+      "alerts": "Alertes"
     }
   },
   "home": {

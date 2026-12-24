@@ -223,7 +223,8 @@
       "superAdmin": "المسؤول الأعلى",
       "superAdminHint": "المستأجرون وتدقيق المنصة",
       "sandboxPackages": "حزم البيئة المعزولة",
-      "sandboxPackagesHint": "حزم Python المسموح بها"
+      "sandboxPackagesHint": "حزم Python المسموح بها",
+      "alerts": "التنبيهات"
     }
   },
   "home": {

@@ -241,6 +241,14 @@ class BillingService:
                 "credits": tenant_credits,
             },
         )
+        if tenant_credits > 0:
+            from app.alerts.service import check_wallet
+
+            await check_wallet(
+                self.session,
+                tenant_wallet,
+                auth_org_id=self.context.auth_org_id if self.context else "",
+            )
 
         if scheduler or admin_preview:
             return

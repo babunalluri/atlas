@@ -995,6 +995,42 @@ class WebPushKey(Base):
     )
 
 
+class CreditAlertSettings(Base, TenantScoped, TimestampMixin):
+    """A workspace's low-credit alerts: on/off and its thresholds (see app.alerts.service)."""
+
+    __tablename__ = "credit_alert_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # [{"id", "severity": low|warning|high, "threshold": credits, "label", "enabled"}]
+    thresholds: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_credit_alert_settings_tenant"),)
+
+
+class CreditAlertEvent(Base, TenantScoped):
+    """One alert that fired. Each threshold fires at most once per top-up cycle."""
+
+    __tablename__ = "credit_alert_events"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    threshold_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    threshold: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    available: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # "<wallet id>:<number of top-ups>" when it fired; every top-up starts a new cycle.
+    cycle_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    recipients: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "threshold_id", "cycle_key", name="uq_credit_alert_event_cycle"
+        ),
+        Index("ix_credit_alert_events_created", "tenant_id", "created_at"),
+    )
+
+
 class ChannelBinding(Base, TenantScoped, TimestampMixin):
     """Maps an external messaging channel to a published team or workflow."""
 

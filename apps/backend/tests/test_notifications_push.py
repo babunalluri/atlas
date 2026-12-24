@@ -308,6 +308,10 @@ async def test_rolled_back_work_pushes_nothing(http_db, pushes):  # noqa: F811
     await push.drain_pending()
     assert sent == []
     async with factory() as session:
+        session.info["tenant_id"] = tenant_id
+        await notify(session, ctx, ["user-1"], type="alert", title="Lost", body="B")
+        await session.rollback()
+        # The same session keeps working after a rollback.
         await notify(session, ctx, ["user-1"], type="alert", title="A", body="B")
         await session.commit()
     await push.drain_pending()

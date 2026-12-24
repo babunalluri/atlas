@@ -32,9 +32,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from sqlalchemy import delete, select
-from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.after_commit import batch_after_commit, drain
 from app.core.logging import get_logger
 from app.core.settings import Settings, get_settings
 from app.credentials.provider import EncryptedEnvelope, LocalFernetCipher
@@ -315,45 +315,24 @@ async def deliver(tenant_id: uuid.UUID, notification_ids: Sequence[uuid.UUID]) -
 
 # ----------------------------------------------------------------- after commit
 
-_tasks: set[asyncio.Task[Any]] = set()
-
 
 def push_after_commit(
     session: AsyncSession, tenant_id: uuid.UUID, ids: Sequence[uuid.UUID]
 ) -> None:
     """Push these notifications once (and only if) the transaction commits."""
-    pending: dict[uuid.UUID, list[uuid.UUID]] = session.info.setdefault("push_pending", {})
-    first = not pending
-    pending.setdefault(tenant_id, []).extend(ids)
-    if not first:
-        return
-
-    def _after_commit(_sync_session: Any) -> None:
-        batches = session.info.pop("push_pending", {})
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        for tenant, notification_ids in batches.items():
-            task = loop.create_task(_deliver_safely(tenant, list(notification_ids)))
-            _tasks.add(task)
-            task.add_done_callback(_tasks.discard)
-
-    def _after_rollback(_sync_session: Any) -> None:
-        session.info.pop("push_pending", None)
-
-    sa_event.listen(session.sync_session, "after_commit", _after_commit, once=True)
-    sa_event.listen(session.sync_session, "after_rollback", _after_rollback, once=True)
+    batch_after_commit(session, "web_push", _deliver_batch).extend(
+        (tenant_id, notification_id) for notification_id in ids
+    )
 
 
-async def _deliver_safely(tenant_id: uuid.UUID, ids: list[uuid.UUID]) -> None:
-    try:
-        await deliver(tenant_id, ids)
-    except Exception as exc:  # a failed push never breaks the request that caused it
-        logger.warning("web_push_delivery_failed", error=str(exc)[:300])
+async def _deliver_batch(items: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+    by_tenant: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    for tenant_id, notification_id in items:
+        by_tenant[tenant_id].append(notification_id)
+    for tenant_id, notification_ids in by_tenant.items():
+        await deliver(tenant_id, notification_ids)
 
 
 async def drain_pending() -> None:
     """Wait for pushes started by recent commits (tests and shutdown)."""
-    if _tasks:
-        await asyncio.gather(*list(_tasks), return_exceptions=True)
+    await drain()
