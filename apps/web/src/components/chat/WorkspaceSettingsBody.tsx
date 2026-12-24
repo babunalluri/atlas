@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
 import { MyImpressions } from "@/components/impressions/MyImpressions";
 import { MyIntegrations } from "@/components/integrations/MyIntegrations";
+import { MyMemory } from "@/components/memory/MyMemory";
 import { MySchedules } from "@/components/schedules/MySchedules";
 import { UserSelfVaultEditor } from "@/components/vault/UserSelfVaultEditor";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -89,6 +90,14 @@ export function WorkspaceSettingsBody({
         <p className="mt-1 text-xs text-slate-muted">{t("impressions.hint")}</p>
         <div className="mt-3">
           <MyImpressions />
+        </div>
+      </section>
+
+      <section id="memory" className="mt-6 surface-panel rounded-xl p-5">
+        <h2 className="text-sm font-semibold">{t("memory.title")}</h2>
+        <p className="mt-1 text-xs text-slate-muted">{t("memory.hint")}</p>
+        <div className="mt-3">
+          <MyMemory />
         </div>
       </section>
 

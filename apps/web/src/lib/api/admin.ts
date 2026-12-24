@@ -79,6 +79,9 @@ interface BackendAgentSettings {
   storage_scope?: "all" | "selected";
   storage_ids?: string[];
   storage_write?: boolean;
+  memory_learning?: boolean;
+  memory_retrieval?: boolean;
+  memory_group_id?: string | null;
 }
 
 export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): AgentSettings {
@@ -93,6 +96,9 @@ export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): 
     storageScope: raw?.storage_scope === "selected" ? "selected" : "all",
     storageIds: raw?.storage_ids ?? [],
     storageWrite: Boolean(raw?.storage_write),
+    memoryLearning: Boolean(raw?.memory_learning),
+    memoryRetrieval: Boolean(raw?.memory_retrieval),
+    memoryGroupId: raw?.memory_group_id ?? null,
   };
 }
 
@@ -108,6 +114,9 @@ export function backendAgentSettings(settings: AgentSettings): BackendAgentSetti
     storage_scope: settings.storageScope,
     storage_ids: settings.storageIds,
     storage_write: settings.storageWrite,
+    memory_learning: settings.memoryLearning,
+    memory_retrieval: settings.memoryRetrieval,
+    memory_group_id: settings.memoryGroupId,
   };
 }
 
@@ -197,6 +206,9 @@ export interface BackendTeamSettings {
   storage_scope?: "all" | "selected";
   storage_ids?: string[];
   storage_write?: boolean;
+  memory_learning?: boolean;
+  memory_retrieval?: boolean;
+  memory_group_id?: string | null;
 }
 
 export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
@@ -225,6 +237,9 @@ export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): Te
     storageScope: raw.storage_scope === "selected" ? "selected" : "all",
     storageIds: raw.storage_ids ?? [],
     storageWrite: Boolean(raw.storage_write),
+    memoryLearning: Boolean(raw.memory_learning),
+    memoryRetrieval: Boolean(raw.memory_retrieval),
+    memoryGroupId: raw.memory_group_id ?? null,
   };
 }
 
@@ -252,6 +267,9 @@ export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings
     storage_scope: settings.storageScope,
     storage_ids: settings.storageIds,
     storage_write: settings.storageWrite,
+    memory_learning: settings.memoryLearning,
+    memory_retrieval: settings.memoryRetrieval,
+    memory_group_id: settings.memoryGroupId,
   };
 }
 

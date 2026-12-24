@@ -20,6 +20,7 @@ import {
   TrashIcon,
 } from "@/components/ui/icons";
 import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
+import { MemorySettingsSection } from "@/components/memory/MemorySettingsSection";
 import { StorageAccessSection } from "@/components/storages/StoragePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import {
@@ -458,6 +459,13 @@ export function TeamEditor({
             ? "The team looks these up before it answers."
             : "The team leader looks these up before answering (member agents keep their own)."
         }
+      />
+
+      <MemorySettingsSection
+        id="team-memory"
+        subject="team"
+        value={form.settings}
+        onChange={(memory) => update("settings", { ...form.settings, ...memory })}
       />
 
       <StorageAccessSection

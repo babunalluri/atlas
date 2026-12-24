@@ -227,8 +227,13 @@ async def check_ids(
 
 
 def _has(settings: dict[str, Any] | None, storage_id: uuid.UUID) -> bool:
-    raw = (settings or {}).get("storage_ids") or []
-    return str(storage_id) in {str(item) for item in raw}
+    """The Storage switch is on, for every storage or with this one chosen."""
+    values = settings or {}
+    if not values.get("storage"):
+        return False
+    if values.get("storage_scope", "all") != "selected":
+        return True
+    return str(storage_id) in {str(item) for item in values.get("storage_ids") or []}
 
 
 async def used_by(

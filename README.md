@@ -270,6 +270,32 @@ Storages (`/admin/storages`, admins only) are small databases a workspace create
 - **Space.** Every write is charged against the quota atomically, and removing records or tables frees space. Unique indexes are enforced under a per-table advisory lock.
 - Storages, tables and records are tenant-scoped under RLS, with a GIN index on record data. Admin changes and changing queries are audited. Workspace members get 403 from the admin API.
 
+## Memory
+
+Memory (`/admin/memory`, admins only) is what agents and teams learn from conversations and recall in later runs. It lives in Atlas's own Postgres with pgvector, so there is no graph database to run. Graphiti was considered and dropped because it needs Neo4j or FalkorDB, and FalkorDB is SSPL.
+
+- **Groups.** A workspace can have up to 20 memory groups. **Workspace memory** is the default group and is created on first use; it can't be deleted. A group that agents or teams use can't be deleted either; the error names them. Each group has 10 settings; only the ones changed from the default are stored:
+  - the extraction prompt (up to 12,000 characters);
+  - temperature and max response tokens;
+  - how much of a conversation is read: recent messages, characters per message, tool results per message, characters per tool result, and a total cap;
+  - how much is recalled: facts per run and characters.
+- **Facts** are short statements, such as a preference, correction, decision, procedure or outcome. A fact can link a subject and an object (people and things) with a relation.
+  - A fact is either **shared**, for everyone using the group, or **personal**, for one person.
+  - Outdated facts are kept as history and can be restored.
+  - Admins can add, edit, mark outdated and delete facts, and filter them by person or by person or thing.
+- **Learning** (**Memory learning** in an agent's or team's settings, off by default):
+  - Runs after a completed run and after feedback, using the agent's model and the group's settings.
+  - Reads only runs it hasn't learned from, at most every 30 seconds per conversation.
+  - Skips previews, scheduled runs, guests, embed visitors and service accounts, and needs credits.
+  - Tool output is marked as untrusted in what the model reads, and the prompt says not to keep secrets.
+  - What it learns is always personal. A fact the model thinks is for everyone becomes a **share request**; it is shared only when an admin approves it, and then it replaces the shared fact it supersedes.
+  - A conversation can mark as outdated only that person's own learned facts, never shared ones.
+  - Admins can also run learning on one activity on demand.
+- **Recall** (**Memory retrieval**) adds the most relevant facts to a run alongside knowledge bases and training. A run sees shared facts plus the person's own personal facts. Recall uses meaning (pgvector, once **Prepare recall by meaning** has embedded the facts with the workspace's OpenAI key) and falls back to keywords.
+- **People** see what was learned about them under **Settings → Memory** and can forget any of it. They can only see and forget their own facts.
+- The older per-person Agno memories are still available as the **Personal memories** tab.
+- Groups, facts, people and things, and learning records are tenant-scoped under RLS. Admin changes, decisions and forgetting are audited; the **Audit** tab shows them. Workspace members get 403 from the admin API.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

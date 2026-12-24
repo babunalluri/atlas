@@ -40,6 +40,7 @@ from app.knowledge import build_tenant_knowledge_store
 from app.knowledge.attach import ids_from_config
 from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
+from app.memory.runtime import memory_retriever
 from app.observability.tracing import trace_metadata
 from app.storages.tools import access_for, storage_tools
 from app.teams.settings import (
@@ -295,13 +296,20 @@ class AgentFactoryService:
             else ids_from_config(version.team_config)
         )
 
+        agent_settings = parse_agent_settings(version.settings)
         knowledge_retriever = combine_retrievers(
             await self._knowledge_retriever(kb_ids) if kb_ids else None,
             # Approved training examples close to the person's message.
             await training_retriever(self.session, self.context, "agent", version.agent_config_id),
+            # Facts from the agent's memory group (app.memory).
+            await memory_retriever(
+                self.session,
+                self.context,
+                retrieval=agent_settings.memory_retrieval,
+                group_id=agent_settings.memory_group_id,
+            ),
         )
         pre_hooks = _guardrails_from_team_config(version.team_config)
-        agent_settings = parse_agent_settings(version.settings)
         # Storages the agent may use by name (app.storages).
         extra_tools, storage_note = await storage_tools(
             self.session,
@@ -814,6 +822,12 @@ class TeamFactoryService:
                 self.agent_factory.context,
                 "team",
                 version.team_config_id,
+            ),
+            await memory_retriever(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                retrieval=settings.memory_retrieval,
+                group_id=settings.memory_group_id,
             ),
         )
         about_person = (

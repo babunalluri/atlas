@@ -24,6 +24,9 @@ describe("agent settings mapping", () => {
       storageScope: "selected" as const,
       storageIds: ["s-1"],
       storageWrite: true,
+      memoryLearning: true,
+      memoryRetrieval: false,
+      memoryGroupId: "g-1",
     };
     const wire = backendAgentSettings(settings);
     expect(wire).toEqual({
@@ -37,6 +40,9 @@ describe("agent settings mapping", () => {
       storage_scope: "selected",
       storage_ids: ["s-1"],
       storage_write: true,
+      memory_learning: true,
+      memory_retrieval: false,
+      memory_group_id: "g-1",
     });
     expect(mapAgentSettings(wire)).toEqual({ ...settings, goal: "Answer refunds" });
   });

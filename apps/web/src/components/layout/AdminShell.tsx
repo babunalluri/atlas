@@ -307,7 +307,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
           item("/admin/knowledge", "knowledge", icons.knowledge),
           item("/admin/impressions", "impressions", icons.impressions),
           item("/admin/storages", "storages", icons.storages),
-          item("/admin/memories", "memories", icons.memories),
+          item("/admin/memory", "memory", icons.memories),
           item("/admin/learnings", "learnings", icons.learnings),
           item("/admin/training", "training", icons.training),
           item("/admin/users", "users", icons.users),

@@ -12,7 +12,7 @@ import logging
 import uuid
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,19 @@ class AgentSettings(BaseModel):
     storage_scope: Literal["all", "selected"] = "all"
     storage_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
     storage_write: bool = False
+    # Memory (app.memory): learn facts from conversations into a memory group, and
+    # recall the closest ones while running. No group chosen means the default one.
+    memory_learning: bool = False
+    memory_retrieval: bool = False
+    memory_group_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def group_only_while_memory_is_on(self) -> AgentSettings:
+        # A group is in use only while a memory switch is on, so with both off the choice
+        # is dropped: otherwise deleting that group would leave a link that blocks saving.
+        if not (self.memory_learning or self.memory_retrieval):
+            self.memory_group_id = None
+        return self
 
     @field_validator("output_schema")
     @classmethod

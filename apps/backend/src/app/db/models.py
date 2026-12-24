@@ -1370,6 +1370,142 @@ class StorageRecord(Base, TenantScoped, TimestampMixin):
     )
 
 
+class MemoryGroup(Base, TenantScoped, TimestampMixin):
+    """A shared memory: people, things and facts agents and teams learn and recall (app.memory).
+
+    ``settings`` keeps only what an admin changed from the defaults (extraction
+    prompt, evidence and retrieval limits), so new defaults reach every group.
+    """
+
+    __tablename__ = "memory_groups"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_memory_group_tenant_id"),
+        UniqueConstraint("tenant_id", "slug", name="uq_memory_group_slug"),
+    )
+
+
+class MemoryEntity(Base, TenantScoped, TimestampMixin):
+    """A person, organisation, product, place or idea facts in a memory group are about."""
+
+    __tablename__ = "memory_entities"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # Lower-case, single-spaced name: one entity per name in a group.
+    name_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="other")
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_memory_entity_tenant_id"),
+        UniqueConstraint("tenant_id", "group_id", "name_key", name="uq_memory_entity_name"),
+        ForeignKeyConstraint(
+            ["tenant_id", "group_id"],
+            ["memory_groups.tenant_id", "memory_groups.id"],
+            ondelete="CASCADE",
+            name="fk_memory_entity_group",
+        ),
+    )
+
+
+class MemoryFact(Base, TenantScoped, TimestampMixin):
+    """One thing a memory group knows, as text and (optionally) subject -relation-> object.
+
+    ``scope`` personal facts belong to ``owner_user_id`` and are only recalled in
+    that person's runs. Learning never shares a fact by itself: a fact useful to
+    everyone is kept personal with ``share_status`` requested until an admin
+    approves it. ``invalid_at`` marks a fact that stopped being true (kept for history).
+    """
+
+    __tablename__ = "memory_facts"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    fact: Mapped[str] = mapped_column(Text, nullable=False)
+    fact_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    # preference | correction | decision | procedure | outcome | other
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
+    subject_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    relation: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    object_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="shared")
+    owner_user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # learned | admin
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="admin")
+    source_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    source_activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    # none | requested | approved | rejected
+    share_status: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    share_note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # A shared fact this one would replace once approved.
+    replaces_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    share_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    share_decided_by: Mapped[str | None] = mapped_column(String(255))
+    share_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    valid_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    invalid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_by: Mapped[str | None] = mapped_column(String(255))
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536))
+    embedded_hash: Mapped[str | None] = mapped_column(String(64))
+    use_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_memory_fact_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "group_id"],
+            ["memory_groups.tenant_id", "memory_groups.id"],
+            ondelete="CASCADE",
+            name="fk_memory_fact_group",
+        ),
+        CheckConstraint("scope IN ('shared', 'personal')", name="ck_memory_fact_scope"),
+        CheckConstraint(
+            "scope = 'shared' OR owner_user_id IS NOT NULL", name="ck_memory_fact_owner"
+        ),
+        CheckConstraint("origin IN ('learned', 'admin')", name="ck_memory_fact_origin"),
+        CheckConstraint(
+            "share_status IN ('none', 'requested', 'approved', 'rejected')",
+            name="ck_memory_fact_share",
+        ),
+        Index("ix_memory_facts_group", "tenant_id", "group_id", "invalid_at"),
+        Index("ix_memory_facts_owner", "tenant_id", "owner_user_id"),
+        Index("ix_memory_facts_share", "tenant_id", "share_status"),
+        Index("ix_memory_facts_key", "tenant_id", "group_id", "fact_key"),
+    )
+
+
+class MemoryIngest(Base, TenantScoped, TimestampMixin):
+    """How far learning got in one conversation for one memory group."""
+
+    __tablename__ = "memory_ingests"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    group_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    activity_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    learned_run_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    learned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    facts_added: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "group_id", "activity_id", name="uq_memory_ingest"),
+        ForeignKeyConstraint(
+            ["tenant_id", "group_id"],
+            ["memory_groups.tenant_id", "memory_groups.id"],
+            ondelete="CASCADE",
+            name="fk_memory_ingest_group",
+        ),
+    )
+
+
 class ChannelBinding(Base, TenantScoped, TimestampMixin):
     """Maps an external messaging channel to a published team or workflow."""
 

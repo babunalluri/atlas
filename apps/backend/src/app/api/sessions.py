@@ -191,6 +191,13 @@ async def give_feedback(
             lambda: learn_after_run(context, external_session_id, feedback=True),
             name="impressions.learn",
         )
+        from app.memory.learning import learn_after_run as learn_memory
+
+        run_after_commit(
+            session,
+            lambda: learn_memory(context, external_session_id, feedback=True),
+            name="memory.learn",
+        )
     return {"id": str(existing.id), "run_id": trace.run_id, "rating": existing.rating}
 
 

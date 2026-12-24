@@ -206,6 +206,17 @@
         "skipped": "Skipped"
       }
     },
+    "memory": {
+      "title": "Facts in shared memory",
+      "hint": "Facts agents and teams with Memory learning picked up from your conversations. They stay yours: only your runs use them, unless an admin approves sharing one with everyone. Forget any you don't want kept.",
+      "loading": "Loading…",
+      "none": "No shared memory keeps anything about you yet.",
+      "from": "Learned by {name} · {group}",
+      "waiting": "Waiting for an admin to share it",
+      "forgetFact": "Forget “{fact}”",
+      "loadFailed": "Couldn't load your memories",
+      "forgetFailed": "Couldn't forget that"
+    },
     "impressions": {
       "title": "What agents remember about you",
       "hint": "Agents and teams with Impressions on learn how you like to work from your conversations, and use it the next time you talk. Only you and your workspace's admins can see this. Forget anything you don't want them to keep.",
@@ -314,6 +325,8 @@
       "impressionsHint": "What agents learn about each person",
       "storages": "Storages",
       "storagesHint": "Records your agents and tools keep",
+      "memory": "Memory",
+      "memoryHint": "What agents and teams learn and recall",
       "memories": "Memories",
       "memoriesHint": "Persistent user memory rows",
       "learnings": "Learnings",

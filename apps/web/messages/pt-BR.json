@@ -164,6 +164,17 @@
     "traces": {
       "activityMissing": "Essa atividade não está entre suas execuções recentes. Escolha uma abaixo."
     },
+    "memory": {
+      "title": "Fatos na memória compartilhada",
+      "hint": "Fatos que agentes e equipes com aprendizado de memória tiraram das suas conversas. Continuam seus: só suas execuções os usam, a menos que um administrador aprove compartilhar algum com todos. Esqueça os que não quiser manter.",
+      "loading": "Carregando…",
+      "none": "Nenhuma memória compartilhada guarda nada sobre você ainda.",
+      "from": "Aprendido por {name} · {group}",
+      "waiting": "Aguardando um administrador compartilhar",
+      "forgetFact": "Esquecer “{fact}”",
+      "loadFailed": "Não foi possível carregar suas memórias",
+      "forgetFailed": "Não foi possível esquecer"
+    },
     "impressions": {
       "title": "O que os agentes lembram sobre você",
       "hint": "Agentes e equipes com Impressões ativadas aprendem com suas conversas como você prefere trabalhar e usam isso na próxima vez. Só você e os administradores do espaço veem isto. Esqueça o que não quiser que guardem.",
@@ -258,6 +269,8 @@
       "impressionsHint": "O que os agentes aprendem sobre cada pessoa",
       "storages": "Armazenamentos",
       "storagesHint": "Registros que seus agentes e ferramentas guardam",
+      "memory": "Memória",
+      "memoryHint": "O que agentes e equipes aprendem e lembram",
       "memories": "Memórias",
       "memoriesHint": "Linhas de memória persistente do usuário",
       "learnings": "Aprendizados",

@@ -53,6 +53,11 @@ class TeamSettings(BaseModel):
     storage_scope: Literal["all", "selected"] = "all"
     storage_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
     storage_write: bool = False
+    # Memory (app.memory): learn facts from conversations into a memory group, and
+    # recall the closest ones while running. No group chosen means the default one.
+    memory_learning: bool = False
+    memory_retrieval: bool = False
+    memory_group_id: uuid.UUID | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -64,6 +69,13 @@ class TeamSettings(BaseModel):
         # The plan is what gets approved, so approval without planning is off.
         if not self.planning:
             self.requires_approval = False
+        return self
+
+    @model_validator(mode="after")
+    def group_only_while_memory_is_on(self) -> TeamSettings:
+        # A group is in use only while a memory switch is on (see AgentSettings).
+        if not (self.memory_learning or self.memory_retrieval):
+            self.memory_group_id = None
         return self
 
 

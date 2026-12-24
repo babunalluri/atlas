@@ -26,6 +26,7 @@ from app.db.models import Role, ToolDefinition
 from app.db.repositories import AgentRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids, ids_from_config
+from app.memory.service import check_group as check_memory_group
 from app.storages import service as storages_service
 from app.tenancy.context import TenantContext
 
@@ -137,8 +138,14 @@ async def _knowledge_ids(
 
 
 async def _check_storages(session: AsyncSession, context: TenantContext, settings: Any) -> None:
-    """Every storage an agent uses must be this workspace's."""
-    if settings is None or not settings.storage_ids:
+    """Every storage, and the memory group, an agent uses must be this workspace's."""
+    if settings is None:
+        return
+    try:
+        await check_memory_group(session, context, settings.memory_group_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Memory group not found") from exc
+    if not settings.storage_ids:
         return
     try:
         settings.storage_ids = await storages_service.check_ids(

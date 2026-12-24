@@ -87,6 +87,12 @@ export interface TeamSettings {
   /** At most 10, used when storageScope is "selected". */
   storageIds: string[];
   storageWrite: boolean;
+  /** Learn facts from conversations into the memory group. */
+  memoryLearning: boolean;
+  /** Recall the closest facts from the memory group while running. */
+  memoryRetrieval: boolean;
+  /** The memory group; null means the workspace's default group. */
+  memoryGroupId: string | null;
 }
 
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
@@ -107,6 +113,9 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   storageScope: "all",
   storageIds: [],
   storageWrite: false,
+  memoryLearning: false,
+  memoryRetrieval: false,
+  memoryGroupId: null,
 };
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
@@ -292,6 +301,12 @@ export interface AgentSettings {
   /** At most 10, used when storageScope is "selected". */
   storageIds: string[];
   storageWrite: boolean;
+  /** Learn facts from conversations into the memory group. */
+  memoryLearning: boolean;
+  /** Recall the closest facts from the memory group while running. */
+  memoryRetrieval: boolean;
+  /** The memory group; null means the workspace's default group. */
+  memoryGroupId: string | null;
 }
 
 export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
@@ -305,6 +320,9 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   storageScope: "all",
   storageIds: [],
   storageWrite: false,
+  memoryLearning: false,
+  memoryRetrieval: false,
+  memoryGroupId: null,
 };
 
 export interface CatalogPage<T> {

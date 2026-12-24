@@ -1,5 +1,6 @@
-import { MemoriesPanel } from "@/components/memories/MemoriesPanel";
+import { redirectTo, type PageProps } from "@/lib/router";
 
-export default function MemoriesPage() {
-  return <MemoriesPanel />;
+/** Personal memories now live as a tab of the Memory page. */
+export default function MemoriesPage({ params }: PageProps<{ locale: string }>) {
+  redirectTo(`/${params.locale}/admin/memory?tab=personal`);
 }

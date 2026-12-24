@@ -38,56 +38,57 @@ from app.agent_runtime.factory import (
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
 from app.agent_runtime.run_access import require_run_access
 from app.agent_runtime.run_control import cancel_component_run, iter_resume_sse, new_run_id
+from app.api import activities as activities_api
+from app.api import admin_vault as admin_vault_api
 from app.api import agents as agents_api
+from app.api import alerts as alerts_api
 from app.api import approvals as approvals_api
+from app.api import billing as billing_api
+from app.api import billing_webhooks as billing_webhooks_api
 from app.api import channels as channels_api
 from app.api import credentials as credentials_api
-from app.api import admin_vault as admin_vault_api
-from app.api import user_vault as user_vault_api
+from app.api import customers as customers_api
+from app.api import dashboard as dashboard_api
 from app.api import evals as evals_api
 from app.api import health as health_api
+from app.api import impressions as impressions_api
+from app.api import integrations as integrations_api
 from app.api import interfaces as interfaces_api
 from app.api import knowledge as knowledge_api
 from app.api import learnings as learnings_api
+from app.api import llms as llms_api
 from app.api import mcp as mcp_api
+from app.api import memory as memory_api
 from app.api import metrics as metrics_api
-from app.api import billing as billing_api
-from app.api import billing_webhooks as billing_webhooks_api
-from app.api import alerts as alerts_api
-from app.api import integrations as integrations_api
-from app.api import impressions as impressions_api
-from app.api import storages as storages_api
-from app.api import training as training_api
 from app.api import notifications as notifications_api
-from app.api import platform as platform_api
 from app.api import onboarding as onboarding_api
+from app.api import platform as platform_api
 from app.api import public as public_api
 from app.api import public_channels as public_channels_api
 from app.api import public_chat as public_chat_api
 from app.api import public_email as public_email_api
 from app.api import public_identity as public_identity_api
 from app.api import sandbox_internal as sandbox_internal_api
-from app.api import workspace as workspace_api
 from app.api import schedules as schedules_api
 from app.api import service_accounts as service_accounts_api
 from app.api import sessions as sessions_api
+from app.api import storages as storages_api
+from app.api import support_tickets as support_tickets_api
+from app.api import team_access as team_access_api
 from app.api import team_tasks as team_tasks_api
 from app.api import teams as teams_api
-from app.api import team_access as team_access_api
 from app.api import tools as tools_api
-from app.api import llms as llms_api
-from app.api import activities as activities_api
-from app.api import support_tickets as support_tickets_api
 from app.api import traces as traces_api
+from app.api import training as training_api
 from app.api import user_traces as user_traces_api
-from app.api import workflows as workflows_api
-from app.api import workflow_access as workflow_access_api
-from app.api import customers as customers_api
-from app.api import dashboard as dashboard_api
-from app.api import wing_api
-from app.auth import session_api
-from app.api import wings as wings_api
+from app.api import user_vault as user_vault_api
 from app.api import users as users_api
+from app.api import wing_api
+from app.api import wings as wings_api
+from app.api import workflow_access as workflow_access_api
+from app.api import workflows as workflows_api
+from app.api import workspace as workspace_api
+from app.auth import session_api
 from app.auth.dependencies import require_tenant
 from app.auth.middleware import TenantAuthMiddleware
 from app.core.errors import register_exception_handlers
@@ -121,11 +122,11 @@ async def _configure_redis_run_cancellation() -> None:
     if async_client is None:
         return
     try:
-        from redis import Redis as SyncRedis
         from agno.run.cancel import set_cancellation_manager
         from agno.run.cancellation_management.redis_cancellation_manager import (
             RedisRunCancellationManager,
         )
+        from redis import Redis as SyncRedis
 
         settings = get_settings()
         sync_client = SyncRedis.from_url(
@@ -531,6 +532,14 @@ async def _persist_runtime_event(
                     ),
                     name="impressions.learn",
                 )
+                # Memory: learn facts into the memory group when the switch is on.
+                from app.memory.learning import learn_after_run as learn_memory
+
+                run_after_commit(
+                    session,
+                    lambda: learn_memory(context, external_session_id, team_event=team_event),
+                    name="memory.learn",
+                )
         await session.commit()
     return payload
 
@@ -688,6 +697,8 @@ def create_app() -> FastAPI:
     base_app.include_router(impressions_api.router)
     base_app.include_router(impressions_api.me_router)
     base_app.include_router(storages_api.router)
+    base_app.include_router(memory_api.router)
+    base_app.include_router(memory_api.me_router)
     base_app.include_router(notifications_api.me_router)
     base_app.include_router(billing_api.admin_router)
     base_app.include_router(billing_api.me_router)

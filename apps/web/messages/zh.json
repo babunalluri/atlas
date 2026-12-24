@@ -164,6 +164,17 @@
     "traces": {
       "activityMissing": "该活动不在你最近的运行中。请在下方选择一个运行。"
     },
+    "memory": {
+      "title": "共享记忆中的事实",
+      "hint": "开启记忆学习的智能体和团队从你的对话中获取的事实。它们仍属于你：只有你的运行会使用，除非管理员批准与所有人共享。忘记你不想保留的内容。",
+      "loading": "加载中…",
+      "none": "目前没有共享记忆保存关于你的内容。",
+      "from": "由 {name} 学到 · {group}",
+      "waiting": "等待管理员共享",
+      "forgetFact": "忘记“{fact}”",
+      "loadFailed": "无法加载你的记忆",
+      "forgetFailed": "无法忘记"
+    },
     "impressions": {
       "title": "智能体记得关于你的内容",
       "hint": "开启了“印象”的智能体和团队会从你的对话中了解你喜欢的工作方式，并在下次交流时使用。只有你和工作区管理员能看到这些。不想让它们保留的内容可以删除。",
@@ -258,6 +269,8 @@
       "impressionsHint": "智能体对每个人的了解",
       "storages": "存储",
       "storagesHint": "智能体和工具保存的记录",
+      "memory": "记忆",
+      "memoryHint": "智能体和团队学到并记住的内容",
       "memories": "记忆",
       "memoriesHint": "持久化用户记忆记录",
       "learnings": "学习记录",

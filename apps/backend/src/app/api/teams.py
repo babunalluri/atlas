@@ -23,6 +23,7 @@ from app.db.models import Role, TeamConfig, TeamVersion
 from app.db.repositories import AgentRepository, TeamRepository
 from app.db.session import tenant_session
 from app.knowledge.attach import check_ids
+from app.memory.service import check_group as check_memory_group
 from app.storages import service as storages_service
 from app.teams.settings import TeamSettings, parse_settings
 from app.tenancy.context import TenantContext
@@ -114,6 +115,11 @@ async def _check_knowledge(
             )
         except LookupError as exc:
             raise HTTPException(status_code=422, detail="Storage not found") from exc
+    try:
+        await check_memory_group(session, context, settings.memory_group_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Memory group not found") from exc
+
 
 @router.get("/catalog", response_model=TeamCatalogPageOut)
 async def list_team_catalog(
