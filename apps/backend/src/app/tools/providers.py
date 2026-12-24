@@ -43,6 +43,33 @@ DESTRUCTIVE_NAME_PARTS = {
 }
 
 
+READ_ONLY_VERBS = {
+    "analyse",
+    "analyze",
+    "browse",
+    "calculate",
+    "check",
+    "count",
+    "describe",
+    "download",
+    "explain",
+    "extract",
+    "fetch",
+    "find",
+    "get",
+    "list",
+    "lookup",
+    "query",
+    "read",
+    "retrieve",
+    "search",
+    "show",
+    "summarise",
+    "summarize",
+    "view",
+}
+
+
 class ProviderValidationError(ValueError):
     pass
 
@@ -351,9 +378,45 @@ def validate_provider_config(provider: str, config: Mapping[str, Any]) -> BaseMo
         raise ProviderValidationError(str(exc)) from exc
 
 
+def _name_words(name: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return [word for word in re.split(r"[^a-z0-9]+", spaced.lower()) if word]
+
+
 def is_destructive_name(name: str) -> bool:
-    parts = set(re.split(r"[^a-z0-9]+", name.lower()))
-    return bool(parts & DESTRUCTIVE_NAME_PARTS)
+    return bool(set(_name_words(name)) & DESTRUCTIVE_NAME_PARTS)
+
+
+def is_read_only_name(name: str) -> bool:
+    """A name that reads as a lookup: it starts with a read verb and has no write word.
+
+    Used where a tool can change things in the outside world (toolkits with side
+    effects, MCP servers): everything that doesn't look like a lookup asks for
+    approval, rather than only names that look destructive. ``close_issue``,
+    ``email_user`` or ``cancel_booking`` therefore wait for a person.
+    """
+    words = _name_words(name)
+    return bool(words) and words[0] in READ_ONLY_VERBS and not is_destructive_name(name)
+
+
+# Toolkit options that say where the toolkit connects (with the tenant's credential).
+URL_OPTIONS = frozenset({"base_url", "server_url", "url", "endpoint", "host"})
+
+
+def toolkit_option_urls(options: Mapping[str, Any]) -> list[str]:
+    """The addresses a toolkit's options point it at; a bare host means https."""
+    urls = []
+    for name, value in options.items():
+        if name in URL_OPTIONS and isinstance(value, str) and value.strip():
+            text = value.strip()
+            urls.append(text if "://" in text else f"https://{text}")
+    return urls
+
+
+def needs_approval(name: str, *, side_effects: bool, destructive_tools: list[str]) -> bool:
+    if name in destructive_tools or is_destructive_name(name):
+        return True
+    return side_effects and not is_read_only_name(name)
 
 
 @dataclass(slots=True)
@@ -635,14 +698,27 @@ class PythonToolkitProvider(BaseProvider):
                     f"{spec.label} requires credential provider '{required.provider}'"
                 )
             credential_value = context.credential_value
+        # The credential goes wherever these options point: only allowed,
+        # public https hosts (checked again here for tools saved earlier).
+        for url in toolkit_option_urls(parsed.options):
+            await context.client.validate_url(url)
         toolkit = _instantiate_toolkit(spec, parsed.options, credential_value)
         include = set(parsed.include_tools)
         if include:
             toolkit.functions = {
                 name: function for name, function in toolkit.functions.items() if name in include
             }
+            # Async runs read async_functions; filter them the same way.
+            toolkit.async_functions = {
+                name: function
+                for name, function in getattr(toolkit, "async_functions", {}).items()
+                if name in include
+            }
         _mark_toolkit_approvals(
-            toolkit, context.approval_required, parsed.destructive_tools
+            toolkit,
+            context.approval_required,
+            parsed.destructive_tools,
+            side_effects=spec.side_effects,
         )
         return [toolkit]
 
@@ -1096,10 +1172,14 @@ class MCPProvider(BaseProvider):
                 sse_read_timeout=timeout,
                 terminate_on_close=True,
             )
+        # An MCP server can do anything: tools that don't read as lookups wait
+        # for approval.
         approvals = [
             name
             for name in parsed.include_tools
-            if name in parsed.destructive_tools or is_destructive_name(name)
+            if needs_approval(
+                name, side_effects=True, destructive_tools=parsed.destructive_tools
+            )
         ]
         return MCPTools(
             transport=parsed.transport,
@@ -1285,8 +1365,14 @@ def custom_tool_catalog() -> list[dict[str, object]]:
 def _instantiate_toolkit(
     spec: ToolkitSpec, options: Mapping[str, Any], credential_value: str | None
 ) -> Any:
-    module = import_module(f"agno.tools.{spec.module}")
-    toolkit_type = getattr(module, spec.class_name)
+    from app.tools.web_safe import SAFE_WEB_TOOLKITS
+
+    # Agno's web-reading toolkits fetch any address; these keys get Atlas's
+    # versions, which reach the public internet only.
+    toolkit_type = SAFE_WEB_TOOLKITS.get(spec.key)
+    if toolkit_type is None:
+        module = import_module(f"agno.tools.{spec.module}")
+        toolkit_type = getattr(module, spec.class_name)
     kwargs = {str(spec.options[name].get("kwarg", name)): value for name, value in options.items()}
     if credential_value is not None:
         kwargs[spec.credentials[0].kwarg] = credential_value
@@ -1305,7 +1391,9 @@ def _toolkit_capabilities(toolkit: Any, spec: ToolkitSpec) -> list[Capability]:
         Capability(
             name=name,
             description=getattr(function, "description", "") or spec.description,
-            approval_required=spec.side_effects and is_destructive_name(name),
+            approval_required=needs_approval(
+                name, side_effects=spec.side_effects, destructive_tools=[]
+            ),
             input_schema=getattr(function, "parameters", None) or {},
         )
         for name, function in list(toolkit.functions.items())[:MAX_TOOLS]
@@ -1398,16 +1486,25 @@ def _safe_callable_name(name: str) -> str:
 
 
 def _mark_toolkit_approvals(
-    toolkit: Any, require_all: bool, destructive_tools: list[str]
+    toolkit: Any,
+    require_all: bool,
+    destructive_tools: list[str],
+    *,
+    side_effects: bool = False,
 ) -> None:
     """Flag destructive/mutating toolkit functions without renaming them.
 
     Tool names stay as capability names (``add``, ``get_ticket``, …) so model
     tool calls match agent instructions and ``request.tools``.
     """
-    for name, function in toolkit.functions.items():
-        if require_all or name in destructive_tools or is_destructive_name(name):
-            function.requires_confirmation = True
+    # Async runs use async_functions (async variants win over sync ones), so
+    # both are marked.
+    for functions in (toolkit.functions, getattr(toolkit, "async_functions", {})):
+        for name, function in functions.items():
+            if require_all or needs_approval(
+                name, side_effects=side_effects, destructive_tools=destructive_tools
+            ):
+                function.requires_confirmation = True
 
 
 def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:

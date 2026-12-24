@@ -14,7 +14,7 @@ from app.tools.providers import (
     MAX_TOOLS,
     Capability,
     ProviderValidationError,
-    is_destructive_name,
+    needs_approval,
 )
 
 logger = logging.getLogger(__name__)
@@ -143,7 +143,7 @@ def _capabilities_from_tools(tools: list[Any]) -> list[Capability]:
             Capability(
                 name=name,
                 description=str(item.get("description") or ""),
-                approval_required=is_destructive_name(name),
+                approval_required=needs_approval(name, side_effects=True, destructive_tools=[]),
                 input_schema=schema,
             )
         )

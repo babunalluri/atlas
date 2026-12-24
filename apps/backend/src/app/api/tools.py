@@ -45,6 +45,7 @@ from app.tools.providers import (
     custom_tool_catalog,
     provider_catalog,
     toolkit_catalog,
+    toolkit_option_urls,
 )
 from app.tools.registry import SafeRestClient, UnsafeOutboundRequest
 from app.tools.sandbox.templates import (
@@ -112,6 +113,8 @@ async def _validate_targets(kind: str, config: dict[str, Any], settings: Setting
         spec = CUSTOM_TOOL_BY_KEY[str(config["custom_tool"])]
         parsed = spec.settings_model.model_validate(config.get("settings", {}))
         urls.extend(str(getattr(parsed, field_name)) for field_name in spec.url_fields)
+    elif kind == "python_toolkit":
+        urls.extend(toolkit_option_urls(config.get("options") or {}))
     elif kind == "tenant_python":
         base = (config.get("settings") or {}).get("base_url")
         if base:
