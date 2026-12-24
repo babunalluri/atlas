@@ -774,8 +774,48 @@ class KnowledgeBase(Base, TenantScoped, TimestampMixin):
     __tablename__ = "knowledge_bases"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(String(255))
     __table_args__ = (UniqueConstraint("tenant_id", "id", name="uq_knowledge_base_tenant_id"),)
+
+
+class KnowledgeCrawl(Base, TenantScoped, TimestampMixin):
+    """A website crawl that adds a site's pages to a knowledge base, in the background."""
+
+    __tablename__ = "knowledge_crawls"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    start_url: Mapped[str] = mapped_column(Text, nullable=False)
+    # queued, running, stopping, completed, stopped, failed, interrupted
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    max_pages: Mapped[int] = mapped_column(Integer, nullable=False)
+    pages_fetched: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pages_indexed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pages_unchanged: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pages_failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pages_skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_url: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(String(1000))
+    failures: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "knowledge_base_id"],
+            ["knowledge_bases.tenant_id", "knowledge_bases.id"],
+            ondelete="CASCADE",
+            name="fk_knowledge_crawl_tenant_base",
+        ),
+        CheckConstraint(
+            "status in ('queued','running','stopping','completed','stopped','failed',"
+            "'interrupted')",
+            name="ck_knowledge_crawl_status",
+        ),
+        Index("ix_knowledge_crawls_base", "tenant_id", "knowledge_base_id", "created_at"),
+    )
 
 
 class KnowledgeSource(Base, TenantScoped, TimestampMixin):

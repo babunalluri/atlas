@@ -76,6 +76,8 @@ export interface TeamSettings {
   hidden: boolean;
   includeToolResults: boolean;
   suggestiveActions: SuggestiveAction[];
+  /** Knowledge bases the team searches before answering (at most 10). */
+  knowledgeBaseIds: string[];
 }
 
 export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
@@ -90,6 +92,7 @@ export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
   hidden: false,
   includeToolResults: true,
   suggestiveActions: [],
+  knowledgeBaseIds: [],
 };
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
@@ -138,13 +141,6 @@ export const MODEL_PROVIDER_LABELS: Record<ModelProvider, string> = {
 };
 
 export type ToolKind = "web_search" | "rest_read" | "rest_mutate";
-
-export type IngestionStatus =
-  | "pending"
-  | "uploading"
-  | "processing"
-  | "ready"
-  | "failed";
 
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
 
@@ -249,32 +245,6 @@ export interface ToolValidation {
   capabilities: ToolCapability[];
 }
 
-export interface KnowledgeSource {
-  id: string;
-  knowledgeBaseId?: string;
-  name: string;
-  mimeType: string;
-  byteSize: number;
-  status: IngestionStatus;
-  errorMessage?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface KnowledgeBaseSummary {
-  id: string;
-  name: string;
-  sources: KnowledgeSource[];
-}
-
-export interface KnowledgeSearchResult {
-  id: string;
-  content: string;
-  score: number;
-  sourceId: string;
-  metadata: Record<string, unknown>;
-}
-
 export interface AgentSummary {
   id: string;
   name: string;
@@ -340,8 +310,8 @@ export interface AgentConfig {
   memoryMode: MemoryMode;
   status: AgentStatus;
   tools: ToolBinding[];
-  knowledgeBaseId: string | null;
-  knowledgeBase?: KnowledgeBaseSummary | null;
+  /** Knowledge bases the agent searches before answering (at most 10). */
+  knowledgeBaseIds: string[];
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
   category: string | null;
@@ -360,7 +330,7 @@ export interface AgentDraftInput {
   temperature: number;
   memoryMode: MemoryMode;
   tools: ToolBinding[];
-  knowledgeBaseId: string | null;
+  knowledgeBaseIds: string[];
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
   category: string | null;

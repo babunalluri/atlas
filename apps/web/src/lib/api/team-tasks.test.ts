@@ -27,7 +27,7 @@ function sentBody(fetchMock: ReturnType<typeof stubFetch>): unknown {
 
 describe("team settings mapping", () => {
   it("fills defaults for an old version without settings", () => {
-    expect(mapTeamSettings(null)).toEqual({ ...DEFAULT_TEAM_SETTINGS, suggestiveActions: [] });
+    expect(mapTeamSettings(null)).toEqual({ ...DEFAULT_TEAM_SETTINGS, suggestiveActions: [], knowledgeBaseIds: [] });
   });
 
   it("round-trips settings and drops approval without planning", () => {
@@ -38,7 +38,9 @@ describe("team settings mapping", () => {
       tool_call_limit: 12,
       hidden: true,
       suggestive_actions: [{ label: " Refund ", prompt: "Refund order 42" }],
+      knowledge_base_ids: ["kb-1", "kb-2"],
     });
+    expect(settings.knowledgeBaseIds).toEqual(["kb-1", "kb-2"]);
     expect(settings.toolCallLimit).toBe(12);
     expect(settings.suggestiveActions[0]).toEqual({
       label: " Refund ",
@@ -51,6 +53,7 @@ describe("team settings mapping", () => {
     expect(back.expected_output).toBe("A table");
     expect(back.hidden).toBe(true);
     expect(back.suggestive_actions?.[0].label).toBe("Refund");
+    expect(back.knowledge_base_ids).toEqual(["kb-1", "kb-2"]);
   });
 });
 

@@ -12,6 +12,7 @@ import inspect
 import logging
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +36,7 @@ from app.db.repositories import (
 )
 from app.integrations.service import PersonAccess
 from app.knowledge import build_tenant_knowledge_store
+from app.knowledge.attach import ids_from_config
 from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
 from app.observability.tracing import trace_metadata
@@ -285,13 +287,14 @@ class AgentFactoryService:
         model = await self._build_model(version)
 
         memory = MemoryConfig(mode=version.memory_mode)  # type: ignore[arg-type]
-        kb_id = request.knowledge_base_id
-        if kb_id is None and version.team_config:
-            raw = version.team_config.get("knowledge_base_id")
-            kb_id = uuid.UUID(raw) if raw else None
+        kb_ids = (
+            [request.knowledge_base_id]
+            if request.knowledge_base_id
+            else ids_from_config(version.team_config)
+        )
 
         knowledge_retriever = combine_retrievers(
-            await self._knowledge_retriever(kb_id) if kb_id else None,
+            await self._knowledge_retriever(kb_ids) if kb_ids else None,
             # Approved training examples close to the person's message.
             await training_retriever(self.session, self.context, "agent", version.agent_config_id),
         )
@@ -333,7 +336,8 @@ class AgentFactoryService:
         await self._attach_session_state(agent)
         return agent
 
-    async def _knowledge_retriever(self, knowledge_base_id: uuid.UUID) -> Any:
+    async def _knowledge_retriever(self, knowledge_base_ids: Sequence[uuid.UUID]) -> Any:
+        """Searches the knowledge bases for each run; keywords only without an embedder."""
         settings = get_settings()
         api_key = settings.openai_api_key.get_secret_value() or None
         tenant_credential = await self.credentials.get_for_provider("openai")
@@ -358,7 +362,12 @@ class AgentFactoryService:
 
             from app.db.session import SessionFactory
 
-            vector = (await embedder.embed([query]))[0]
+            vector = None
+            if embedder.available:
+                try:
+                    vector = (await embedder.embed([query]))[0]
+                except Exception:  # noqa: BLE001 - keywords still find documents
+                    logger.warning("knowledge_query_embedding_failed")
             async with SessionFactory() as session:
                 if session.bind and session.bind.dialect.name == "postgresql":
                     await session.execute(
@@ -369,7 +378,7 @@ class AgentFactoryService:
                 return await build_tenant_knowledge_store(
                     session, context, settings=settings
                 ).search(
-                    knowledge_base_id,
+                    list(knowledge_base_ids),
                     query,
                     vector,
                     top_k=min(num_documents or settings.knowledge_top_k, settings.knowledge_top_k),
@@ -753,11 +762,16 @@ class TeamFactoryService:
             _with_skipped_mcp_note(version.instructions, skipped_mcp), settings
         )
         name = f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}"
-        examples = await training_retriever(
-            self.agent_factory.session,
-            self.agent_factory.context,
-            "team",
-            version.team_config_id,
+        examples = combine_retrievers(
+            await self.agent_factory._knowledge_retriever(settings.knowledge_base_ids)  # noqa: SLF001
+            if settings.knowledge_base_ids
+            else None,
+            await training_retriever(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                "team",
+                version.team_config_id,
+            ),
         )
         guidance = (
             {

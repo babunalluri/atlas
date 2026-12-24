@@ -187,12 +187,38 @@ Training (`/admin/training`, admins only) teaches agents and teams from their ow
 - **Review.** Drafts never guide a run. Admins edit, approve (one at a time or in bulk) or delete them, and can write examples by hand.
 - **Guiding runs.** When an agent or team with approved examples starts a run, Atlas gives it an Agno `knowledge_retriever`.
   - Agno asks it with the person's message, and the closest approved examples (up to the workspace's setting, 1–10, default 3) are added to the message as references.
-  - An agent's knowledge base keeps working: both sources are asked and their results joined.
+  - The agent's or team's knowledge bases keep working: both sources are asked and their results joined.
   - Matching is by meaning when the example has an embedding (pgvector, cosine 0.35 or more), else by keywords (a third of the message's terms or more).
   - Each use is counted. The page's switch turns guidance off for the whole workspace without deleting anything. Retrieval problems never fail a run; that run just gets no examples.
 - **Embeddings.** Only the question is embedded, with the workspace's OpenAI credential (or `OPENAI_API_KEY`). Without one, examples are matched by keywords and **Embed pending** is refused. Changing a question drops its embedding.
 - **Try a message** shows which examples a message would find, their scores, and which would guide that agent's or team's run.
 - Examples, analyses and settings are tenant-scoped under RLS. Analyses, approvals, bulk changes, embeddings, deletions and settings changes are audited.
+
+## Knowledge Bases
+
+Knowledge Bases (`/admin/knowledge`, admins only) are the documents and websites agents and teams look things up in before they answer (retrieval-augmented generation).
+
+- **A base** has a name (3–100 letters, numbers, `-` or `_`, unique in the workspace) and a description of what's inside (10–500 characters). Creating one is a form: visiting the page never creates anything.
+- **Adding documents:**
+  - **Upload** up to 20 files at once: PDF, Word (`.docx`, and old `.doc` best-effort), OpenDocument, RTF, CSV, JSON, Markdown, text and HTML. Each file is accepted, skipped as a duplicate (same bytes), or refused with a plain reason. Scanned PDFs without a text layer can't be read, and zip-based files that expand too far are refused.
+  - **A web page**, or a linked PDF or document.
+  - **A whole website**, crawled in the background up to 500 pages.
+    - The crawl stays on the same site, honours robots.txt and skips binaries.
+    - Crawling again updates pages that changed and leaves the rest alone.
+    - The page shows progress and can stop it. A crawl whose server went away shows as interrupted.
+    - One crawl runs per base and two per workspace.
+  - A file already in the workspace's **document store**, or a **GitHub** file.
+- **Safe fetching.** Every page, redirect and crawl request goes through one fetcher:
+  - It allows only `http`/`https` on the standard ports, with no user name or password in the address.
+  - It resolves the host and refuses private, loopback, link-local and metadata addresses, then connects to the address it checked, so DNS can't be swapped in between.
+  - It caps size and redirects.
+  - Store addresses must belong to the workspace.
+- **Indexing.** Text is split into passages and stored in Postgres.
+  - With an OpenAI credential (or `OPENAI_API_KEY`), passages also get embeddings and are found by meaning and keywords together: pgvector plus full-text search, fused by rank.
+  - Without one they're still stored and found by keywords. **Embed now** adds embeddings later, and the page says how many passages are keyword-only.
+- **Attaching.** An agent or team can search up to 10 bases (an agent's single `knowledge_base_id` still works). At run time Atlas gives it an Agno `knowledge_retriever` over all of them, joined with Training's examples, and the passages used are kept as references. The base page lists which agents and teams use it.
+- **Test retrieval** shows which passages a question would find, and whether each matched by meaning or by keywords.
+- Bases, documents, passages and crawls are tenant-scoped under RLS. Creating, editing, adding documents, crawling, stopping and deleting are audited.
 
 ## Isolation model
 

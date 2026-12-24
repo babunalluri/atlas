@@ -7,6 +7,7 @@ stored as JSON on ``TeamVersion.settings`` so every version keeps its own.
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -42,6 +43,8 @@ class TeamSettings(BaseModel):
     hidden: bool = False
     include_tool_results: bool = True
     suggestive_actions: list[SuggestiveAction] = Field(default_factory=list, max_length=20)
+    # Knowledge bases the team searches for every run (its members keep their own).
+    knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list, max_length=10)
 
     @field_validator("timezone")
     @classmethod

@@ -344,8 +344,9 @@ class AgentRepository(TenantRepository):
 
     async def draft_inputs(self, version: AgentVersion) -> dict[str, Any]:
         """Everything ``create_draft`` needs to copy ``version`` (clone, restore, edit)."""
+        from app.knowledge.attach import ids_from_config
+
         team_config = version.team_config or {}
-        kb_raw = team_config.get("knowledge_base_id")
         guardrails = team_config.get("guardrails")
         return {
             "instructions": version.instructions,
@@ -361,7 +362,7 @@ class AgentRepository(TenantRepository):
                 }
                 for binding in await self.bindings(version.id)
             ],
-            "knowledge_base_id": uuid.UUID(str(kb_raw)) if kb_raw else None,
+            "knowledge_base_ids": ids_from_config(team_config),
             "guardrails": guardrails if isinstance(guardrails, dict) else None,
             "framework_adapter": str(team_config.get("framework_adapter") or "agno"),
             "settings": dict(version.settings or {}) or None,
@@ -452,6 +453,7 @@ class AgentRepository(TenantRepository):
         guardrails: dict[str, Any] | None = None,
         framework_adapter: str = "agno",
         settings: Any = None,
+        knowledge_base_ids: Sequence[uuid.UUID] | None = None,
     ) -> AgentVersion:
         from app.agents.settings import stored_settings
 
@@ -463,9 +465,12 @@ class AgentRepository(TenantRepository):
         model_id = await draft_model_id(self.session, self.context, model_id)
         settings_json = stored_settings(settings)
         await self._archive_drafts(config_id)
+        from app.knowledge.attach import store_ids
+
         team_config: dict[str, Any] = {}
-        if knowledge_base_id:
-            team_config["knowledge_base_id"] = str(knowledge_base_id)
+        if knowledge_base_ids is None:
+            knowledge_base_ids = [knowledge_base_id] if knowledge_base_id else []
+        store_ids(team_config, knowledge_base_ids)
         if guardrails:
             cleaned = {
                 "prompt_injection": bool(guardrails.get("prompt_injection")),

@@ -340,6 +340,8 @@ class AgentCreateIn(BaseModel):
     memory_mode: Literal["none", "session", "persistent_user"] = "session"
     tools: list[ToolBindingIn] = Field(default_factory=list)
     knowledge_base_id: uuid.UUID | None = None
+    # Several knowledge bases; wins over the older single knowledge_base_id.
+    knowledge_base_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
     framework_adapter: FrameworkAdapter = "agno"
     guardrails: dict[str, bool] | None = None
 
@@ -356,6 +358,8 @@ class AgentUpdateIn(BaseModel):
     memory_mode: Literal["none", "session", "persistent_user"] | None = None
     tools: list[ToolBindingIn] | None = None
     knowledge_base_id: uuid.UUID | None = None
+    # [] detaches every knowledge base; leaving it out keeps them.
+    knowledge_base_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
     framework_adapter: FrameworkAdapter | None = None
     guardrails: dict[str, bool] | None = None
 
@@ -402,6 +406,7 @@ class AgentConfigOut(BaseModel):
     updated_at: datetime
     tools: list[ToolBindingIn] = Field(default_factory=list)
     knowledge_base_id: uuid.UUID | None = None
+    knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list)
     framework_adapter: FrameworkAdapter = "agno"
     guardrails: dict[str, bool] = Field(
         default_factory=lambda: {
@@ -884,22 +889,6 @@ class EndCustomerUpdateIn(BaseModel):
         if value is None:
             return None
         return value.strip()
-
-
-class KnowledgeBaseIn(BaseModel):
-    name: str
-    config: dict[str, Any] = Field(default_factory=dict)
-
-
-class KnowledgeBaseUpdateIn(BaseModel):
-    name: str | None = None
-    config: dict[str, Any] | None = None
-
-
-class KnowledgeBaseOut(BaseModel):
-    id: uuid.UUID
-    name: str
-    config: dict[str, Any]
 
 
 class KnowledgeSourceOut(BaseModel):

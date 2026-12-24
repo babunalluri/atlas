@@ -1,29 +1,23 @@
-import { notFound } from "@/lib/router";
-
 import { KnowledgeEditor } from "@/components/knowledge/KnowledgeEditor";
-import {
-  listKnowledgeBases,
-  listKnowledgeSources,
-} from "@/lib/api/admin";
 import { AdminView } from "@/components/layout/AdminView";
-import type { PageProps } from "@/lib/router";
+import { ApiError } from "@/lib/agentos/client";
+import { getKnowledgeBase, listSources } from "@/lib/api/knowledge";
+import { notFound, type PageProps } from "@/lib/router";
 
-async function render(token: string, {
-  params,
-}: {
-  params: { kbId: string };
-}) {
-  const { kbId } = params;
-  const bases = await listKnowledgeBases(token);
-  const base = bases.find((item) => item.id === kbId);
-  if (!base) notFound();
-
-  const sources = await listKnowledgeSources(token, kbId);
-  return (
-    <KnowledgeEditor knowledgeBase={base} initialSources={sources} />
-  );
+async function render(token: string, kbId: string) {
+  try {
+    const [base, sources] = await Promise.all([
+      getKnowledgeBase(token, kbId),
+      listSources(token, kbId),
+    ]);
+    return <KnowledgeEditor key={base.id} initialBase={base} initialSources={sources} />;
+  } catch (reason) {
+    if (reason instanceof ApiError && (reason.status === 404 || reason.status === 422)) notFound();
+    throw reason;
+  }
 }
 
 export default function KnowledgeDetailPage({ params }: PageProps) {
-  return <AdminView load={(token) => render(token, { params: params as never })} />;
+  const { kbId } = params as { kbId: string };
+  return <AdminView load={(token) => render(token, kbId)} />;
 }

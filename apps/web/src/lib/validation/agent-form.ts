@@ -60,7 +60,7 @@ export const agentDraftSchema = z.object({
   temperature: z.number().min(0).max(1.5),
   memoryMode: z.enum(["session", "persistent"]),
   tools: z.array(toolBindingSchema),
-  knowledgeBaseId: z.string().nullable(),
+  knowledgeBaseIds: z.array(z.string()).max(10, "Attach at most 10 knowledge bases"),
   frameworkAdapter: z.enum([
     "agno",
     "langgraph",

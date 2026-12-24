@@ -237,7 +237,7 @@
       "evaluations": "评估",
       "evaluationsHint": "质量测试套件",
       "knowledge": "知识库",
-      "knowledgeHint": "智能体可使用的文档",
+      "knowledgeHint": "智能体查阅的文档和网站",
       "memories": "记忆",
       "memoriesHint": "持久化用户记忆记录",
       "learnings": "学习记录",

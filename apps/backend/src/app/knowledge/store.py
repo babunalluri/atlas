@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from math import sqrt
 from typing import Any, Literal
@@ -61,16 +62,28 @@ class TenantKnowledgeStore:
 
     async def search(
         self,
-        knowledge_base_id: uuid.UUID,
+        knowledge_base_id: uuid.UUID | Sequence[uuid.UUID],
         query: str,
-        query_embedding: list[float],
+        query_embedding: list[float] | None,
         *,
         top_k: int = 6,
         score_threshold: float = 0.25,
         max_context_chars: int = 12_000,
         candidate_multiplier: int = 4,
     ) -> list[dict[str, Any]]:
-        """Hybrid vector + keyword retrieval fused with Reciprocal Rank Fusion."""
+        """Hybrid vector + keyword retrieval fused with Reciprocal Rank Fusion.
+
+        Several knowledge bases can be searched at once. Without a query
+        embedding (no embedding credential) only keywords are used; chunks
+        stored without an embedding are always found by keywords.
+        """
+        base_ids = (
+            [knowledge_base_id]
+            if isinstance(knowledge_base_id, uuid.UUID)
+            else list(dict.fromkeys(knowledge_base_id))
+        )
+        if not base_ids:
+            return []
         top_k = max(1, min(top_k, 20))
         max_context_chars = max(1000, min(max_context_chars, 30_000))
         pool = max(top_k * max(2, candidate_multiplier), top_k)
@@ -78,13 +91,19 @@ class TenantKnowledgeStore:
 
         base_filter = (
             KnowledgeChunk.tenant_id == self.context.tenant_id,
-            KnowledgeChunk.knowledge_base_id == knowledge_base_id,
-            KnowledgeChunk.embedding.is_not(None),
+            KnowledgeChunk.knowledge_base_id.in_(base_ids),
         )
         is_postgres = bool(self.session.bind and self.session.bind.dialect.name == "postgresql")
 
-        vector_ranked = await self._vector_ranks(
-            base_filter, query_embedding, pool=pool, is_postgres=is_postgres
+        vector_ranked = (
+            await self._vector_ranks(
+                (*base_filter, KnowledgeChunk.embedding.is_not(None)),
+                query_embedding,
+                pool=pool,
+                is_postgres=is_postgres,
+            )
+            if query_embedding is not None
+            else []
         )
         keyword_ranked = await self._keyword_ranks(
             base_filter, query, pool=pool, is_postgres=is_postgres
@@ -103,7 +122,7 @@ class TenantKnowledgeStore:
         documents = [
             self._to_document(
                 row,
-                knowledge_base_id=knowledge_base_id,
+                knowledge_base_id=row.knowledge_base_id,
                 semantic_score=semantic_score,
                 keyword_score=keyword_score,
                 hybrid_score=rrf_score,

@@ -46,7 +46,7 @@ describe("validateAgentDraft", () => {
         requiresApproval: false,
       },
     ],
-    knowledgeBaseId: null,
+    knowledgeBaseIds: [],
     frameworkAdapter: "agno",
     guardrails: {
       promptInjection: false,

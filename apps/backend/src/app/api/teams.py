@@ -22,7 +22,8 @@ from app.auth.dependencies import require_roles
 from app.db.models import Role, TeamConfig, TeamVersion
 from app.db.repositories import AgentRepository, TeamRepository
 from app.db.session import tenant_session
-from app.teams.settings import parse_settings
+from app.knowledge.attach import check_ids
+from app.teams.settings import TeamSettings, parse_settings
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/admin/teams", tags=["admin-teams"])
@@ -90,6 +91,20 @@ async def team_config_out(repo: TeamRepository, config: TeamConfig) -> TeamConfi
         published=await _version_out(repo, agent_repo, published) if published else None,
     )
 
+
+
+async def _check_knowledge(
+    session: AsyncSession, context: TenantContext, settings: TeamSettings | None
+) -> None:
+    """Every knowledge base a team searches must be this workspace's."""
+    if settings is None or not settings.knowledge_base_ids:
+        return
+    try:
+        settings.knowledge_base_ids = await check_ids(
+            session, context, settings.knowledge_base_ids
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Knowledge base not found") from exc
 
 @router.get("/catalog", response_model=TeamCatalogPageOut)
 async def list_team_catalog(
@@ -163,6 +178,7 @@ async def create_team(
     session: Annotated[AsyncSession, Depends(tenant_session)],
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
+    await _check_knowledge(session, context, body.settings)
     config = await repo.create_config(slug=body.slug, name=body.name, description=body.description)
     try:
         await repo.create_draft(
@@ -285,6 +301,7 @@ async def update_team(
         body.settings,
     )
     if any(value is not None for value in version_fields):
+        await _check_knowledge(session, context, body.settings)
         editable = await repo.get_latest_draft(team_id)
         if editable is None and config.published_version_id:
             editable = await repo.get_version(config.published_version_id)

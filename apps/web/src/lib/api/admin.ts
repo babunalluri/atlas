@@ -2,7 +2,6 @@ import {
   MOCK_AGENT_DETAIL,
   MOCK_AGENTS,
   MOCK_APPROVALS,
-  MOCK_INGESTION,
 } from "./mocks";
 import { DEFAULT_AGENT_SETTINGS, DEFAULT_TEAM_SETTINGS } from "./types";
 import type {
@@ -17,9 +16,6 @@ import type {
   ApprovalRequest,
   CatalogPage,
   ChatMessage,
-  KnowledgeBaseSummary,
-  KnowledgeSearchResult,
-  KnowledgeSource,
   PlatformAuditEvent,
   PlatformTenant,
   PublicTeamSurface,
@@ -57,9 +53,7 @@ import {
   type PublicApiCatalogLoad,
   type PublicApiTeamOption,
 } from "@/lib/api/public-api-catalog";
-import { agentOsUrl, apiFetch } from "@/lib/agentos/client";
-import { unpackAccessContext } from "@/lib/auth/access-context";
-import { devTenantHeaders } from "@/lib/auth/token";
+import { apiFetch } from "@/lib/agentos/client";
 import { apiMocksEnabled } from "@/lib/env";
 
 interface BackendVersion {
@@ -117,6 +111,7 @@ interface BackendAgent {
     credential_id?: string | null;
   }>;
   knowledge_base_id: string | null;
+  knowledge_base_ids?: string[];
   framework_adapter?: string | null;
   guardrails?: {
     prompt_injection?: boolean;
@@ -181,11 +176,12 @@ export interface BackendTeamSettings {
     prompt: string;
     active?: boolean;
   }>;
+  knowledge_base_ids?: string[];
 }
 
 export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
   const d = DEFAULT_TEAM_SETTINGS;
-  if (!raw) return { ...d, suggestiveActions: [] };
+  if (!raw) return { ...d, suggestiveActions: [], knowledgeBaseIds: [] };
   return {
     expectedOutput: raw.expected_output ?? d.expectedOutput,
     successCriteria: raw.success_criteria ?? d.successCriteria,
@@ -203,6 +199,7 @@ export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): Te
       prompt: action.prompt,
       active: action.active ?? true,
     })),
+    knowledgeBaseIds: raw.knowledge_base_ids ?? [],
   };
 }
 
@@ -224,6 +221,7 @@ export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings
       prompt: action.prompt,
       active: action.active,
     })),
+    knowledge_base_ids: settings.knowledgeBaseIds,
   };
 }
 
@@ -399,8 +397,8 @@ function mapAgent(raw: BackendAgent): AgentConfig {
       editable?.memory_mode === "persistent_user" ? "persistent" : "session",
     status: raw.published ? "published" : "draft",
     tools,
-    knowledgeBaseId: raw.knowledge_base_id,
-    knowledgeBase: null,
+    knowledgeBaseIds:
+      raw.knowledge_base_ids ?? (raw.knowledge_base_id ? [raw.knowledge_base_id] : []),
     frameworkAdapter: (raw.framework_adapter ||
       "agno") as import("@/lib/api/types").FrameworkAdapter,
     guardrails: {
@@ -439,7 +437,7 @@ function backendDraft(draft: AgentDraftInput) {
               : null,
         };
       }),
-    knowledge_base_id: draft.knowledgeBaseId,
+    knowledge_base_ids: draft.knowledgeBaseIds,
     framework_adapter: draft.frameworkAdapter,
     guardrails: {
       prompt_injection: draft.guardrails.promptInjection,
@@ -730,8 +728,7 @@ export function getAgent(
           status: "draft",
           publishedVersion: null,
           draftVersion: 1,
-          knowledgeBaseId: null,
-          knowledgeBase: null,
+          knowledgeBaseIds: [],
           frameworkAdapter: "agno",
           guardrails: {
             promptInjection: false,
@@ -920,8 +917,7 @@ export function createAgent(
       instructions: "Describe how this agent should behave.",
       description: "",
       tools: [],
-      knowledgeBaseId: null,
-      knowledgeBase: null,
+      knowledgeBaseIds: [],
       frameworkAdapter: "agno",
       guardrails: {
         promptInjection: false,
@@ -1900,343 +1896,6 @@ export function resolveApproval(
       status: decision,
     },
   );
-}
-
-export function listIngestionStatuses(
-  accessToken: string,
-): Promise<KnowledgeSource[]> {
-  return withFallback(
-    async () => {
-      const rows = await apiFetch<
-        Array<{
-          id: string;
-          knowledge_base_id: string;
-          status: string;
-          uri: string;
-          metadata: Record<string, unknown>;
-          created_at: string;
-          updated_at: string;
-        }>
-      >("/admin/knowledge/sources", { accessToken });
-      return rows.map((row) => ({
-        id: row.id,
-        knowledgeBaseId: row.knowledge_base_id,
-        name: String(row.metadata.filename ?? row.uri.split("/").pop() ?? "source"),
-        mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-        byteSize: Number(row.metadata.bytes ?? 0),
-        status:
-          row.status === "queued" || row.status === "indexing"
-            ? "processing"
-            : (row.status as KnowledgeSource["status"]),
-        errorMessage:
-          typeof row.metadata.error_message === "string"
-            ? row.metadata.error_message
-            : null,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
-    },
-    MOCK_INGESTION,
-  );
-}
-
-export async function uploadKnowledgeSource(
-  accessToken: string,
-  knowledgeBaseId: string,
-  file: File,
-): Promise<KnowledgeSource> {
-  const form = new FormData();
-  form.set("file", file);
-  // Same unpacking as apiFetch — packed platform-tenant tokens must not be
-  // sent raw as Bearer (breaks KB upload for platform admins in a workspace).
-  const access = unpackAccessContext(accessToken);
-  const response = await fetch(
-    agentOsUrl(`/admin/knowledge/bases/${knowledgeBaseId}/upload`),
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${access.token}`,
-        ...(access.platformTenantId
-          ? { "X-Platform-Tenant-ID": access.platformTenantId }
-          : {}),
-        ...devTenantHeaders(),
-      },
-      body: form,
-    },
-  );
-  if (!response.ok) {
-    throw new Error(`Upload failed (${response.status})`);
-  }
-  const row = (await response.json()) as {
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  };
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, file.name, file.type, file.size);
-}
-
-function mapKnowledgeSourceRow(
-  row: {
-    id: string;
-    uri?: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  },
-  knowledgeBaseId: string,
-  fallbackName: string,
-  fallbackMime = "text/plain",
-  fallbackBytes = 0,
-): KnowledgeSource {
-  return {
-    id: row.id,
-    knowledgeBaseId,
-    name: String(row.metadata.filename ?? fallbackName),
-    mimeType: String(row.metadata.content_type ?? fallbackMime),
-    byteSize: Number(row.metadata.bytes ?? fallbackBytes),
-    status:
-      row.status === "queued" || row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function ingestKnowledgeUrl(
-  accessToken: string,
-  knowledgeBaseId: string,
-  url: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/url`, {
-    accessToken,
-    method: "POST",
-    body: { url },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, url);
-}
-
-export async function ingestKnowledgeS3(
-  accessToken: string,
-  knowledgeBaseId: string,
-  uri: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/s3`, {
-    accessToken,
-    method: "POST",
-    body: { uri },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, uri);
-}
-
-export async function ingestKnowledgeGithub(
-  accessToken: string,
-  knowledgeBaseId: string,
-  input: { repo: string; path: string; ref?: string; credentialId?: string },
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/github`, {
-    accessToken,
-    method: "POST",
-    body: {
-      repo: input.repo,
-      path: input.path,
-      ref: input.ref ?? "main",
-      credential_id: input.credentialId ?? null,
-    },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, input.path);
-}
-
-export async function createKnowledgeBase(
-  accessToken: string,
-  name: string,
-): Promise<{ id: string; name: string }> {
-  return apiFetch<{ id: string; name: string }>("/admin/knowledge/bases", {
-    accessToken,
-    method: "POST",
-    body: { name, config: {} },
-  });
-}
-
-export async function updateKnowledgeBase(
-  accessToken: string,
-  knowledgeBaseId: string,
-  input: { name: string },
-): Promise<{ id: string; name: string }> {
-  return apiFetch<{ id: string; name: string }>(
-    `/admin/knowledge/bases/${knowledgeBaseId}`,
-    {
-      accessToken,
-      method: "PATCH",
-      body: { name: input.name },
-    },
-  );
-}
-
-export async function deleteKnowledgeBase(
-  accessToken: string,
-  knowledgeBaseId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/knowledge/bases/${knowledgeBaseId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function listKnowledgeBases(
-  accessToken: string,
-): Promise<Array<Pick<KnowledgeBaseSummary, "id" | "name">>> {
-  return apiFetch<Array<{ id: string; name: string }>>(
-    "/admin/knowledge/bases",
-    { accessToken },
-  );
-}
-
-function mapKnowledgeSource(row: {
-  id: string;
-  knowledge_base_id: string;
-  status: string;
-  uri: string;
-  metadata: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}): KnowledgeSource {
-  return {
-    id: row.id,
-    knowledgeBaseId: row.knowledge_base_id,
-    name: String(row.metadata.filename ?? row.uri.split("/").pop() ?? "source"),
-    mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-    byteSize: Number(row.metadata.bytes ?? 0),
-    status:
-      row.status === "queued" || row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function listKnowledgeSources(
-  accessToken: string,
-  knowledgeBaseId: string,
-): Promise<KnowledgeSource[]> {
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      knowledge_base_id: string;
-      status: string;
-      uri: string;
-      metadata: Record<string, unknown>;
-      created_at: string;
-      updated_at: string;
-    }>
-  >(`/admin/knowledge/bases/${knowledgeBaseId}/sources`, { accessToken });
-  return rows.map(mapKnowledgeSource);
-}
-
-export async function reindexKnowledgeSource(
-  accessToken: string,
-  sourceId: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    knowledge_base_id: string;
-    status: string;
-    uri: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/sources/${sourceId}/reindex`, {
-    accessToken,
-    method: "POST",
-  });
-  return {
-    id: row.id,
-    knowledgeBaseId: row.knowledge_base_id,
-    name: String(row.metadata.filename ?? row.uri),
-    mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-    byteSize: Number(row.metadata.bytes ?? 0),
-    status:
-      row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function deleteKnowledgeSource(
-  accessToken: string,
-  sourceId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/knowledge/sources/${sourceId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function testKnowledgeSearch(
-  accessToken: string,
-  knowledgeBaseId: string,
-  query: string,
-): Promise<KnowledgeSearchResult[]> {
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      content: string;
-      score: number;
-      source_id: string;
-      metadata: Record<string, unknown>;
-    }>
-  >(`/admin/knowledge/bases/${knowledgeBaseId}/search`, {
-    accessToken,
-    method: "POST",
-    body: { query, top_k: 6 },
-  });
-  return rows.map((row) => ({
-    id: row.id,
-    content: row.content,
-    score: row.score,
-    sourceId: row.source_id,
-    metadata: row.metadata,
-  }));
 }
 
 export async function listAdminSessions(

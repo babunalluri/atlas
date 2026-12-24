@@ -19,6 +19,7 @@ import {
   SaveIcon,
   TrashIcon,
 } from "@/components/ui/icons";
+import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import {
   AdvancedSettings,
@@ -444,6 +445,17 @@ export function TeamEditor({
           form.mode === "lite"
             ? "Called directly by the model."
             : "Attached to the team leader (in addition to tools on member agents)."
+        }
+      />
+
+      <KnowledgePicker
+        id="team-knowledge"
+        value={form.settings.knowledgeBaseIds}
+        onChange={(knowledgeBaseIds) => update("settings", { ...form.settings, knowledgeBaseIds })}
+        description={
+          form.mode === "lite"
+            ? "The team looks these up before it answers."
+            : "The team leader looks these up before answering (member agents keep their own)."
         }
       />
 

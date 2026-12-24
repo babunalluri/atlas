@@ -15,6 +15,7 @@ import { ModelSelect } from "@/components/ui/ModelSelect";
 import type { WorkspaceLLM } from "@/lib/api/llms";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { PlayIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
+import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
 import { AssistedTextField } from "@/components/team-builder/TeamTaskSettings";
 import {
@@ -39,19 +40,12 @@ import {
   type ToolDefinition,
 } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
-import { formatBytes, formatRelative } from "@/lib/utils";
+import { formatRelative } from "@/lib/utils";
 import {
   parseOutputSchema,
   slugifyName,
   validateAgentDraft,
 } from "@/lib/validation/agent-form";
-
-function ingestionTone(status: string) {
-  if (status === "ready") return "success" as const;
-  if (status === "failed") return "danger" as const;
-  if (status === "processing" || status === "uploading") return "warning" as const;
-  return "neutral" as const;
-}
 
 function applyAgentToForm(agent: AgentConfig): AgentDraftInput {
   return {
@@ -63,7 +57,7 @@ function applyAgentToForm(agent: AgentConfig): AgentDraftInput {
     temperature: agent.temperature,
     memoryMode: agent.memoryMode,
     tools: agent.tools,
-    knowledgeBaseId: agent.knowledgeBaseId,
+    knowledgeBaseIds: agent.knowledgeBaseIds,
     frameworkAdapter: agent.frameworkAdapter ?? "agno",
     guardrails: agent.guardrails ?? {
       promptInjection: false,
@@ -133,8 +127,6 @@ export function AgentEditor({
       live = false;
     };
   }, [getAccessToken]);
-
-  const sources = initial.knowledgeBase?.sources ?? [];
 
   const credentialNames = useMemo(
     () =>
@@ -492,47 +484,12 @@ export function AgentEditor({
             credentialNames={credentialNames}
           />
 
-          <section className="rounded-xl border border-line bg-raised/40 p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Knowledge</h2>
-              <Badge tone="info">
-                {initial.knowledgeBase?.name ?? "No KB linked"}
-              </Badge>
-            </div>
-            <ul className="space-y-1.5">
-              {sources.map((source) => (
-                <li
-                  key={source.id}
-                  className="flex items-center justify-between gap-3 rounded-md border border-line px-2.5 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{source.name}</p>
-                    <p className="text-xs text-slate-muted">
-                      {formatBytes(source.byteSize)} · {source.mimeType}
-                      {source.errorMessage ? ` · ${source.errorMessage}` : ""}
-                    </p>
-                  </div>
-                  <Badge tone={ingestionTone(source.status)}>{source.status}</Badge>
-                </li>
-              ))}
-              {sources.length === 0 ? (
-                <li className="rounded-md border border-dashed border-line px-3 py-3 text-center text-sm text-slate-muted">
-                  No sources yet — attach a KB and upload from Ingestion.
-                </li>
-              ) : null}
-            </ul>
-            <div className="mt-3">
-              <Label htmlFor="kb">Knowledge base ID</Label>
-              <Input
-                id="kb"
-                value={form.knowledgeBaseId ?? ""}
-                placeholder="kb_..."
-                onChange={(e) =>
-                  update("knowledgeBaseId", e.target.value || null)
-                }
-              />
-            </div>
-          </section>
+          <KnowledgePicker
+            id="agent-knowledge"
+            value={form.knowledgeBaseIds}
+            onChange={(ids) => update("knowledgeBaseIds", ids)}
+            description="The agent looks these up before it answers and cites what it used."
+          />
       </div>
       {testing ? (
         <AgentTestDialog

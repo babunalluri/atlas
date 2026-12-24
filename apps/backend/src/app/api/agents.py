@@ -25,6 +25,7 @@ from app.auth.dependencies import require_roles
 from app.db.models import Role, ToolDefinition
 from app.db.repositories import AgentRepository
 from app.db.session import tenant_session
+from app.knowledge.attach import check_ids, ids_from_config
 from app.tenancy.context import TenantContext
 
 logger = logging.getLogger(__name__)
@@ -88,9 +89,7 @@ async def _config_out(repo: AgentRepository, config) -> AgentConfigOut:  # type:
         published = await repo.get_version(config.published_version_id, allow_draft=False)
     editable = draft or published
     bindings = await repo.bindings(editable.id) if editable else []
-    knowledge_base_id = None
-    if editable and editable.team_config:
-        knowledge_base_id = editable.team_config.get("knowledge_base_id")
+    knowledge_base_ids = ids_from_config(editable.team_config if editable else None)
     return AgentConfigOut(
         id=config.id,
         slug=config.slug,
@@ -108,13 +107,32 @@ async def _config_out(repo: AgentRepository, config) -> AgentConfigOut:  # type:
             )
             for binding in bindings
         ],
-        knowledge_base_id=knowledge_base_id,
+        knowledge_base_id=knowledge_base_ids[0] if knowledge_base_ids else None,
+        knowledge_base_ids=knowledge_base_ids,
         framework_adapter=_framework_adapter(editable.team_config if editable else None),  # type: ignore[arg-type]
         guardrails=_guardrails_out(editable.team_config if editable else None),
         draft=_version_out(draft) if draft else None,
         published=_version_out(published) if published else None,
     )
 
+
+
+async def _knowledge_ids(
+    session: AsyncSession,
+    context: TenantContext,
+    ids: list[uuid.UUID] | None,
+    legacy: uuid.UUID | None,
+) -> list[uuid.UUID] | None:
+    """The knowledge bases to attach (None: not given), each checked against the workspace."""
+    wanted = ids if ids is not None else ([legacy] if legacy else None)
+    if wanted is None:
+        return None
+    try:
+        return await check_ids(session, context, wanted)
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Knowledge base not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.get("/catalog", response_model=AgentCatalogPageOut)
 async def list_agent_catalog(
@@ -236,6 +254,9 @@ async def create_agent(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    knowledge_base_ids = await _knowledge_ids(
+        session, context, body.knowledge_base_ids, body.knowledge_base_id
+    )
     try:
         await repo.create_draft(
             config_id=config.id,
@@ -244,7 +265,7 @@ async def create_agent(
             temperature=body.temperature,
             memory_mode=body.memory_mode,
             tools=[tool.model_dump() for tool in body.tools],
-            knowledge_base_id=body.knowledge_base_id,
+            knowledge_base_ids=knowledge_base_ids or [],
             framework_adapter=body.framework_adapter,
             guardrails=body.guardrails,
             settings=body.settings,
@@ -338,7 +359,9 @@ async def update_agent(
         "temperature": body.temperature,
         "memory_mode": body.memory_mode,
         "tools": [tool.model_dump() for tool in body.tools] if body.tools is not None else None,
-        "knowledge_base_id": body.knowledge_base_id,
+        "knowledge_base_ids": await _knowledge_ids(
+            session, context, body.knowledge_base_ids, body.knowledge_base_id
+        ),
         "guardrails": body.guardrails,
         "framework_adapter": body.framework_adapter,
         "settings": body.settings,

@@ -1,16 +1,9 @@
 import { KnowledgeList } from "@/components/knowledge/KnowledgeList";
-import {
-  listIngestionStatuses,
-  listKnowledgeBases,
-} from "@/lib/api/admin";
 import { AdminView } from "@/components/layout/AdminView";
+import { listKnowledgeBases } from "@/lib/api/knowledge";
 
 async function render(token: string) {
-  const [sources, bases] = await Promise.all([
-    listIngestionStatuses(token),
-    listKnowledgeBases(token),
-  ]);
-  return <KnowledgeList bases={bases} sources={sources} />;
+  return <KnowledgeList bases={await listKnowledgeBases(token)} />;
 }
 
 export default function KnowledgePage() {
