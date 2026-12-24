@@ -2,6 +2,7 @@ import { useTranslations } from "use-intl";
 import { useEffect } from "react";
 
 import { LanguageSwitcher } from "@/components/i18n/LanguageSwitcher";
+import { MySchedules } from "@/components/schedules/MySchedules";
 import { UserSelfVaultEditor } from "@/components/vault/UserSelfVaultEditor";
 import { Link, useRouter } from "@/i18n/navigation";
 import { useAgentOsToken } from "@/lib/auth/token";
@@ -70,6 +71,14 @@ export function WorkspaceSettingsBody({
         </p>
         <div className="mt-3 max-w-xs">
           <LanguageSwitcher labeled />
+        </div>
+      </section>
+
+      <section className="mt-6 surface-panel rounded-xl p-5">
+        <h2 className="text-sm font-semibold">{t("schedules.title")}</h2>
+        <p className="mt-1 text-xs text-slate-muted">{t("schedules.hint")}</p>
+        <div className="mt-3">
+          <MySchedules />
         </div>
       </section>
 

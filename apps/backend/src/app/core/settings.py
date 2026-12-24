@@ -279,6 +279,20 @@ class Settings(BaseSettings):
         validation_alias="SCHEDULER_RUN_TIMEOUT_SECONDS",
         description="Wall-clock cap per scheduled run so one hung target cannot stall the worker.",
     )
+    scheduler_max_concurrency: int = Field(
+        default=4,
+        ge=1,
+        le=64,
+        validation_alias="SCHEDULER_MAX_CONCURRENCY",
+        description="Scheduled runs one worker runs at the same time.",
+    )
+    scheduler_max_audience: int = Field(
+        default=500,
+        ge=1,
+        le=10_000,
+        validation_alias="SCHEDULER_MAX_AUDIENCE",
+        description="Most runs one firing of a whole-org schedule queues.",
+    )
     sandbox_manager_url: str = Field(
         default="",
         validation_alias=AliasChoices("SANDBOX_MANAGER_URL", "BACKEND_SANDBOX_MANAGER_URL"),

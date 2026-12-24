@@ -1534,7 +1534,17 @@ class Schedule(Base, TenantScoped, TimestampMixin):
     __tablename__ = "schedules"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    cron_expression: Mapped[str] = mapped_column(String(255), nullable=False)
+    # "org": made by an admin. "user": a member's own schedule, run as them.
+    scope: Mapped[str] = mapped_column(String(8), default="org", nullable=False)
+    # The member a personal schedule belongs to; "" for org schedules.
+    owner_user_id: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    wing_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    # "self", "users" or "org" (see app.scheduler.audience).
+    audience: Mapped[str] = mapped_column(String(8), default="self", nullable=False)
+    audience_user_ids: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # See app.scheduler.timing. Empty on rows from before timing: those use cron_expression.
+    timing: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    cron_expression: Mapped[str | None] = mapped_column(String(255))
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     target_type: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -1553,7 +1563,13 @@ class Schedule(Base, TenantScoped, TimestampMixin):
     last_error: Mapped[str | None] = mapped_column(String(2000))
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_schedule_tenant_id"),
-        UniqueConstraint("tenant_id", "name", name="uq_schedule_tenant_name"),
+        UniqueConstraint("tenant_id", "owner_user_id", "name", name="uq_schedule_owner_name"),
+        ForeignKeyConstraint(
+            ["tenant_id", "wing_id"],
+            ["wings.tenant_id", "wings.id"],
+            ondelete="CASCADE",
+            name="fk_schedule_tenant_wing",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "agent_config_id", "agent_version_id"],
             ["agent_versions.tenant_id", "agent_versions.agent_config_id", "agent_versions.id"],
@@ -1591,6 +1607,7 @@ class Schedule(Base, TenantScoped, TimestampMixin):
             name="ck_schedule_target",
         ),
         Index("ix_schedules_tenant_due", "tenant_id", "enabled", "next_run_at"),
+        Index("ix_schedules_tenant_wing", "tenant_id", "wing_id"),
     )
 
     @property
@@ -1611,17 +1628,25 @@ class ScheduleRun(Base, TenantScoped):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     schedule_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
     trigger: Mapped[str] = mapped_column(String(16), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="running", nullable=False)
+    # queued -> running -> completed | error; or skipped (the run was not allowed to start).
+    status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False)
+    # Who the run is for: None for an org schedule's own run.
+    user_id: Mapped[str | None] = mapped_column(String(255))
     session_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # The activity (conversation session) the run produced.
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     run_id: Mapped[str | None] = mapped_column(String(255))
     output: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     error: Mapped[str | None] = mapped_column(String(2000))
-    started_at: Mapped[datetime] = mapped_column(
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_schedule_run_tenant_id"),
+        Index("ix_schedule_runs_tenant_status", "tenant_id", "status"),
         ForeignKeyConstraint(
             ["tenant_id", "schedule_id"],
             ["schedules.tenant_id", "schedules.id"],

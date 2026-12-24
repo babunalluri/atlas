@@ -125,6 +125,12 @@ export function WingEditor({
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <Link
+            href={`/admin/schedules?wing=${encodeURIComponent(wing.id)}`}
+            className={buttonClassName({ variant: "secondary", size: "sm" })}
+          >
+            Schedules
+          </Link>
           <Button
             variant="secondary"
             size="sm"

@@ -650,6 +650,7 @@ def create_app() -> FastAPI:
     base_app.include_router(session_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
+    base_app.include_router(schedules_api.me_router)
     base_app.include_router(sessions_api.router)
     base_app.include_router(service_accounts_api.router)
     base_app.include_router(mcp_api.router)

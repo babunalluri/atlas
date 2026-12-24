@@ -9,7 +9,7 @@ A branded platform for configuring and operating tenant-isolated Agno agents. Th
 - Draft configurations are available only to tenant/platform admins. Publishing creates an immutable version; conversations pin that version.
 - Credentials support platform defaults and tenant BYOK. Encrypted values never reach the browser or agent prompt.
 - Mutating tools pause for approval and can be resolved only by tenant/platform admins.
-- Atlas schedules pin published target versions and execute through the same tenant-aware factories as interactive runs.
+- Atlas schedules run a team or flow's current published version through the same tenant-aware factories as interactive runs, for the workspace, chosen people or everyone who holds the task.
 
 See [docs/architecture.md](docs/architecture.md), [docs/auth.md](docs/auth.md), [docs/aws-deployment.md](docs/aws-deployment.md), [docs/oci-deployment.md](docs/oci-deployment.md), and [docs/oci-free-tier-pilot.md](docs/oci-free-tier-pilot.md) (non-prod $0 OCI pilot).
 
@@ -97,7 +97,20 @@ use the selected tenant's normal RLS context.
 
 Agno 2.7.4's native schedule records and routes are global and its HTTP executor forwards only an internal bearer token, so `AgentOS(scheduler=True)` is intentionally not enabled in this shared-runtime deployment. Atlas owns `schedules` and `schedule_runs`, both protected by tenant RLS and composite foreign keys.
 
-An in-process async poller enumerates active tenants, opens one RLS-scoped transaction per tenant, atomically advances due schedules, and executes pinned published targets through the existing factories. Configure it with `SCHEDULER_ENABLED` and `SCHEDULER_POLL_SECONDS` (default 15). For horizontally scaled production, run the poller in one designated backend process or extract the same worker loop into a dedicated service; the compare-and-update claim prevents duplicate claims in normal multi-process races but this is not a distributed queue.
+**What a schedule is.** A team or flow (optionally inside a wing), task instructions, a timing, and an audience:
+
+- *Timing*: every X minutes (5 or more) or hours, daily, weekly on chosen days, monthly on a day (short months use their last day), or one time. Times are wall-clock times in the schedule's time zone, so "daily at 09:00" stays at 09:00 across daylight saving. Admins can also use a 5-field cron, and schedules from before these options keep their cron.
+- *Audience*: run once as the schedule itself, once per selected user, or once per person who holds the task (in the wing, if one is set). A schedule for several people repeats at most once an hour.
+- *Personal schedules*: any member can schedule a team or flow they can run, for themselves, from their workspace settings (`/api/me/schedules`): up to 20 each, at most every 15 minutes, no cron. Admins see them under **User schedules** and can pause or delete them, but not edit or run them, since they run as their owner.
+
+**How it runs.** An in-process worker ticks every `SCHEDULER_POLL_SECONDS` (default 15) on the Redis leader only:
+
+1. For each active tenant it opens one RLS-scoped transaction and claims due schedules with a compare-and-set on `next_run_at`. Occurrences missed while Atlas was down fire once; they are not replayed.
+2. Each firing becomes one `queued` run per person in the audience (a whole-org firing queues at most `SCHEDULER_MAX_AUDIENCE`, default 500).
+3. Queued runs start up to `SCHEDULER_MAX_CONCURRENCY` (default 4) at a time, each in its own transaction, so a slow run never holds up the clock. *Run now* queues runs and wakes the worker straight away.
+4. Every run checks again, as the person it is for, that they are an active member who may still run the task, that the wing is active and that the task is still published. If not, the run is `skipped` with the reason. A run stops after `SCHEDULER_RUN_TIMEOUT_SECONDS`; runs left behind by a stopped worker are marked as interrupted.
+
+Runs act as their person, so they count against that person's credits, use their memory, appear in their traces and in **Activities** under the *Scheduled* channel. Unexpected failures are recorded as "The run failed"; the detail stays in the activity, which only admins and the owner can open.
 
 ## Isolation model
 
