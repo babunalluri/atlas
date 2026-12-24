@@ -242,6 +242,8 @@
       "memoriesHint": "صفوف ذاكرة المستخدم الدائمة",
       "learnings": "التعلمات",
       "learningsHint": "سجلات مخزن التعلم",
+      "training": "التدريب",
+      "trainingHint": "أمثلة مستخلصة من المحادثات",
       "users": "المستخدمون",
       "usersHint": "الأشخاص والوصول إلى سير العمل",
       "notifications": "الإشعارات",

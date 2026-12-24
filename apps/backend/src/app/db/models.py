@@ -1124,6 +1124,73 @@ class IntegrationOAuthFlow(Base):
     __table_args__ = (Index("ix_integration_oauth_flows_expires", "expires_at"),)
 
 
+class TrainingSettings(Base, TenantScoped, TimestampMixin):
+    """Whether approved training examples guide runs, and how many at a time."""
+
+    __tablename__ = "training_settings"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    use_in_runs: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    max_examples: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    __table_args__ = (UniqueConstraint("tenant_id", name="uq_training_settings_tenant"),)
+
+
+class TrainingExample(Base, TenantScoped, TimestampMixin):
+    """A question and the answer an agent or team should give, learned from real runs.
+
+    Drafts come from analysing an activity (or are written by hand); only
+    approved examples guide runs of their agent or team (see app.training).
+    """
+
+    __tablename__ = "training_examples"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    source_activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    guidance: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # draft | approved
+    status: Mapped[str] = mapped_column(String(16), default="draft", nullable=False)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(1536))
+    # Hash of the text the embedding was made from; a changed question needs a new one.
+    embedded_hash: Mapped[str | None] = mapped_column(String(64))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    approved_by: Mapped[str | None] = mapped_column(String(255))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    use_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("target_type IN ('agent', 'team')", name="ck_training_example_target"),
+        CheckConstraint("status IN ('draft', 'approved')", name="ck_training_example_status"),
+        Index("ix_training_examples_target", "tenant_id", "target_type", "target_id", "status"),
+        Index("ix_training_examples_activity", "tenant_id", "source_activity_id"),
+    )
+
+
+class TrainingAnalysis(Base, TenantScoped):
+    """What an analysis of one activity found: a summary, strengths and gaps."""
+
+    __tablename__ = "training_analyses"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    activity_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    went_well: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    to_improve: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    example_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    model_id: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    __table_args__ = (
+        Index("ix_training_analyses_activity", "tenant_id", "activity_id", "created_at"),
+        Index("ix_training_analyses_target", "tenant_id", "target_type", "target_id"),
+    )
+
+
 class ChannelBinding(Base, TenantScoped, TimestampMixin):
     """Maps an external messaging channel to a published team or workflow."""
 

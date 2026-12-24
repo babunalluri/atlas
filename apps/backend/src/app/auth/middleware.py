@@ -135,6 +135,7 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
                 "/admin/users",
                 "/admin/notifications",
                 "/admin/alerts",
+                "/admin/training",
                 "/admin/vault",
                 "/admin/billing",
                 "/admin/customers",

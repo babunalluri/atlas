@@ -242,6 +242,8 @@
       "memoriesHint": "Lignes de mémoire utilisateur persistantes",
       "learnings": "Apprentissages",
       "learningsHint": "Enregistrements du magasin d'apprentissage",
+      "training": "Entraînement",
+      "trainingHint": "Exemples tirés des conversations",
       "users": "Utilisateurs",
       "usersHint": "Personnes et accès aux flux",
       "notifications": "Notifications",

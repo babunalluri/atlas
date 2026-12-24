@@ -175,6 +175,25 @@ Integrations (`/admin/integrations`, **Connected apps** tab) let each person lin
   - Sending email, creating events and posting always ask for approval, whatever the tool's own setting.
 - **Disconnecting.** People disconnect their own connections, and admins can disconnect anyone's under **People**. The tokens are deleted, then Google and LinkedIn are asked to revoke them after commit. Microsoft has no revocation endpoint. Every enable, scoped-connection change, connect and disconnect is audited.
 
+## Training
+
+Training (`/admin/training`, admins only) teaches agents and teams from their own conversations. An admin reviews what was learned, and the approved examples guide later runs on similar questions. Flows learn through their agents and teams.
+
+- **Learn from activities.** Pick an agent or team, then one of its activities, and **Analyse** it.
+  - The workspace's assistant model reads the conversation: messages, replies, tools used, errors, and thumbs up or down with comments.
+  - It answers a summary, what went well, what to improve, and up to five draft examples. Each example is a question, a good answer and a line of why.
+  - Where the conversation went wrong, the draft carries the corrected answer. Personal details are replaced with placeholders, and only facts from the conversation are used.
+  - Analysis uses the workspace's credits like any assist. A model failure answers a plain 502, never the provider's message.
+- **Review.** Drafts never guide a run. Admins edit, approve (one at a time or in bulk) or delete them, and can write examples by hand.
+- **Guiding runs.** When an agent or team with approved examples starts a run, Atlas gives it an Agno `knowledge_retriever`.
+  - Agno asks it with the person's message, and the closest approved examples (up to the workspace's setting, 1–10, default 3) are added to the message as references.
+  - An agent's knowledge base keeps working: both sources are asked and their results joined.
+  - Matching is by meaning when the example has an embedding (pgvector, cosine 0.35 or more), else by keywords (a third of the message's terms or more).
+  - Each use is counted. The page's switch turns guidance off for the whole workspace without deleting anything. Retrieval problems never fail a run; that run just gets no examples.
+- **Embeddings.** Only the question is embedded, with the workspace's OpenAI credential (or `OPENAI_API_KEY`). Without one, examples are matched by keywords and **Embed pending** is refused. Changing a question drops its embedding.
+- **Try a message** shows which examples a message would find, their scores, and which would guide that agent's or team's run.
+- Examples, analyses and settings are tenant-scoped under RLS. Analyses, approvals, bulk changes, embeddings, deletions and settings changes are audited.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

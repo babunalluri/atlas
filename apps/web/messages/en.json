@@ -298,6 +298,8 @@
       "memoriesHint": "Persistent user memory rows",
       "learnings": "Learnings",
       "learningsHint": "Learning store records",
+      "training": "Training",
+      "trainingHint": "Examples learned from conversations",
       "users": "Users",
       "usersHint": "People and flow access",
       "notifications": "Notifications",

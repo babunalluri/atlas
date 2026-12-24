@@ -58,6 +58,7 @@ from app.tools.registry import (
     confirmable_tools,
     web_search,
 )
+from app.training.runtime import combine_retrievers, training_retriever
 
 try:
     from agno.agent import Agent
@@ -289,7 +290,11 @@ class AgentFactoryService:
             raw = version.team_config.get("knowledge_base_id")
             kb_id = uuid.UUID(raw) if raw else None
 
-        knowledge_retriever = await self._knowledge_retriever(kb_id) if kb_id else None
+        knowledge_retriever = combine_retrievers(
+            await self._knowledge_retriever(kb_id) if kb_id else None,
+            # Approved training examples close to the person's message.
+            await training_retriever(self.session, self.context, "agent", version.agent_config_id),
+        )
         pre_hooks = _guardrails_from_team_config(version.team_config)
 
         values = {
@@ -748,6 +753,21 @@ class TeamFactoryService:
             _with_skipped_mcp_note(version.instructions, skipped_mcp), settings
         )
         name = f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}"
+        examples = await training_retriever(
+            self.agent_factory.session,
+            self.agent_factory.context,
+            "team",
+            version.team_config_id,
+        )
+        guidance = (
+            {
+                "knowledge_retriever": examples,
+                "add_knowledge_to_context": True,
+                "search_knowledge": False,
+            }
+            if examples is not None
+            else {}
+        )
         if lite:
             if Agent is None:
                 raise RuntimeError("Agno Agent runtime is unavailable")
@@ -765,6 +785,7 @@ class TeamFactoryService:
                 "cache_session": True,
                 "store_events": True,
                 "stream_events": True,
+                **guidance,
                 **runtime_kwargs(settings),
             }
             agent = Agent(**_supported_kwargs(Agent, agent_values))
@@ -788,6 +809,7 @@ class TeamFactoryService:
             "cache_session": True,
             "store_events": True,
             "stream_events": True,
+            **guidance,
             **runtime_kwargs(settings),
         }
         team = Team(**_supported_kwargs(Team, values))

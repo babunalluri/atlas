@@ -156,6 +156,13 @@ const icons = {
       <path d="M8 17h6" />
     </>,
   ),
+  training: icon(
+    <>
+      <path d="M3 9l9-5 9 5-9 5-9-5Z" />
+      <path d="M7 11.2V16c1.4 1.3 3 2 5 2s3.6-.7 5-2v-4.8" />
+      <path d="M21 9v5" />
+    </>,
+  ),
   credentials: icon(
     <>
       <circle cx="8" cy="14" r="4" />
@@ -286,6 +293,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean) {
           item("/admin/knowledge", "knowledge", icons.knowledge),
           item("/admin/memories", "memories", icons.memories),
           item("/admin/learnings", "learnings", icons.learnings),
+          item("/admin/training", "training", icons.training),
           item("/admin/users", "users", icons.users),
           item("/admin/notifications", "notifications", icons.notifications),
           item("/admin/alerts", "alerts", icons.alerts),
