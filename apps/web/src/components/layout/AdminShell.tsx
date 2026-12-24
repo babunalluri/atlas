@@ -14,6 +14,7 @@ import {
   tokenIsPlatformAdmin,
 } from "@/lib/auth/access-context";
 import { getOnboardingStatus, getWorkspaceInfo } from "@/lib/api/admin";
+import { forgetSetupStep, setupReturnStep, type SetupStepKey } from "@/lib/api/setup-guide";
 import { useAgentOsToken } from "@/lib/auth/token";
 import {
   ThemeToggle,
@@ -204,6 +205,12 @@ const icons = {
       <path d="m4 7 8 6 8-6" />
     </>,
   ),
+  setup: icon(
+    <>
+      <path d="M4 6h10M4 12h7M4 18h10" />
+      <path d="m15 11 2 2 4-4" />
+    </>,
+  ),
   crown: icon(
     <>
       <path d="m3 8 4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" />
@@ -307,6 +314,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
         {
           label: t("groups.build"),
           items: [
+            item("/admin/onboarding", "setupGuide", icons.setup),
             item("/admin/wings", "wings", icons.wings),
             item("/admin/teams", "teams", icons.teams),
             item("/admin/workflows", "workflows", icons.workflows),
@@ -330,6 +338,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
       {
         label: t("groups.build"),
         items: [
+          item("/admin/onboarding", "setupGuide", icons.setup),
           item("/admin/wings", "wings", icons.wings),
           item("/admin/teams", "teams", icons.teams),
           item("/admin/workflows", "workflows", icons.workflows),
@@ -495,6 +504,11 @@ export function AdminShell({
   );
   const [workspaceHref, setWorkspaceHref] = useState<string | null>(null);
   const onOnboardingRoute = pathname.startsWith("/admin/onboarding");
+  // Left the setup guide to create something: offer the way back.
+  const [setupReturn, setSetupReturn] = useState<SetupStepKey | null>(null);
+  useEffect(() => {
+    setSetupReturn(onOnboardingRoute ? null : setupReturnStep());
+  }, [onOnboardingRoute, pathname]);
   const mobileNavId = useId();
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -681,6 +695,7 @@ export function AdminShell({
         <div className="flex items-center justify-between gap-6 px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <button
+              hidden={onOnboardingRoute}
               ref={menuButtonRef}
               type="button"
               aria-label="Toggle navigation"
@@ -694,6 +709,27 @@ export function AdminShell({
             <BrandMark subtitle={tNav("brandSubtitle")} />
           </div>
           <div className="flex shrink-0 items-center gap-3">
+            {setupReturn ? (
+              <span className="flex items-center rounded-md border border-teal/30 bg-teal/10 text-xs font-medium text-teal">
+                <Link
+                  href={`/admin/onboarding?step=${setupReturn}`}
+                  className="px-2.5 py-1.5 hover:bg-teal/15"
+                >
+                  ← Back to setup
+                </Link>
+                <button
+                  type="button"
+                  aria-label="Hide the link back to setup"
+                  onClick={() => {
+                    forgetSetupStep();
+                    setSetupReturn(null);
+                  }}
+                  className="border-l border-teal/30 px-2 py-1.5 hover:bg-teal/15"
+                >
+                  ×
+                </button>
+              </span>
+            ) : null}
             {workspaceHref && !onOnboardingRoute ? (
               <Link
                 href={workspaceHref}
@@ -745,14 +781,16 @@ export function AdminShell({
             </aside>
           </div>
         ) : null}
-        <aside className="overlay-y-auto hidden min-h-0 w-60 shrink-0 border-r border-line/70 px-3 py-6 lg:block">
-          <NavLinks
-            pathname={pathname}
-            isPlatformAdmin={isPlatformAdmin}
-            supportOnly={supportOnly}
-            builderOnly={builderOnly}
-          />
-        </aside>
+        {onOnboardingRoute ? null : (
+          <aside className="overlay-y-auto hidden min-h-0 w-60 shrink-0 border-r border-line/70 px-3 py-6 lg:block">
+            <NavLinks
+              pathname={pathname}
+              isPlatformAdmin={isPlatformAdmin}
+              supportOnly={supportOnly}
+              builderOnly={builderOnly}
+            />
+          </aside>
+        )}
         <main className="overlay-y-auto flex min-h-0 min-w-0 flex-1 flex-col px-5 py-8">
           {offDesk ? null : children}
         </main>

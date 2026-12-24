@@ -78,6 +78,7 @@ from app.api import schedules as schedules_api
 from app.api import secrets_variables as secrets_variables_api
 from app.api import service_accounts as service_accounts_api
 from app.api import sessions as sessions_api
+from app.api import setup_guide as setup_guide_api
 from app.api import storages as storages_api
 from app.api import support_mode as support_mode_api
 from app.api import support_tickets as support_tickets_api
@@ -697,6 +698,7 @@ def create_app() -> FastAPI:
     base_app.include_router(agent_mail_api.router)
     base_app.include_router(public_agentmail_api.router)
     base_app.include_router(support_mode_api.router)
+    base_app.include_router(setup_guide_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

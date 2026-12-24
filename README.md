@@ -526,6 +526,32 @@ Support Mode (`/admin/support-mode`, platform admins only) lets a platform admin
   - The guards above.
 - Migration 0028 adds `auth_support_grants` and `auth_sessions.support_grant_id`. A downgrade ends open support sessions.
 
+## Onboarding (setup guide)
+
+The setup guide (`/admin/onboarding`, "Setup guide" at the top of the Build menu) walks admins and builders through setting up a workspace. It's full width, without the sidebar.
+
+- **Steps on the left** follow Atlas's hierarchy:
+  - **Wing**, and under it **Teams & Flows**, **Agent** and **Tool**;
+  - then **LLMs**, **People & Access** and **Integrations**.
+  - Each step shows a check mark when it looks done, and a progress bar counts the done steps.
+- **On the right**, the current step lists the workspace's newest items (up to 8, with status), with its create buttons and previous/next arrows.
+  - People shows counts: admins, everyone else, waiting to join.
+  - Integrations shows apps turned on and channels.
+- **When a step counts as done:**
+  - a wing exists;
+  - a team or flow is published;
+  - an agent exists;
+  - a tool is active;
+  - an LLM is active;
+  - someone besides the first admin was added;
+  - an app or channel is on.
+  - All of this is read from the workspace, so there's nothing to tick off or keep in sync.
+- **Creating something** opens the usual page with **← Back to setup** in the header, which returns to the same step.
+- **Builders** see the build steps. People & Access and Integrations show as admin steps. Members are sent to their workspace.
+- **A new organization** lands on the guide right after creating its workspace.
+- **API:** `GET /admin/setup` (admins and builders), one call for all steps.
+- **Not in Command:** its Task step is Teams & Flows here.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

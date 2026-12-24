@@ -31,6 +31,7 @@ export const BUILDER_HOME_HREF = "/admin/wings";
 
 /** The admin pages a builder may open (the API allows the same, and no more). */
 export const BUILDER_HREFS = [
+  "/admin/onboarding",
   "/admin/wings",
   "/admin/teams",
   "/admin/workflows",

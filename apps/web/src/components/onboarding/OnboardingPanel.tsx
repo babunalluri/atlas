@@ -4,12 +4,14 @@ import { useRouter } from "@/i18n/navigation";
 import { Button } from "@/components/ui/Button";
 import { PlusIcon } from "@/components/ui/icons";
 import { Input, Label } from "@/components/ui/Field";
+import { SetupWizard } from "@/components/onboarding/SetupWizard";
 import {
   createSelfServeWorkspace,
   getOnboardingStatus,
+  getWorkspaceInfo,
 } from "@/lib/api/admin";
 import { clearPlatformTenantSelection } from "@/lib/auth/access-context";
-import { ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
+import { canOpenOrgAdmin, isBuilderOnly, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { slugifyName } from "@/lib/validation/agent-form";
 
@@ -23,6 +25,8 @@ export function OnboardingPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Provisioned, and this person builds it: the setup guide instead of the create form.
+  const [wizard, setWizard] = useState<{ name: string | null } | null>(null);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -37,7 +41,13 @@ export function OnboardingPanel() {
         const status = await getOnboardingStatus(token);
         if (cancelled) return;
         if (status.provisioned) {
-          router.replace(ORG_ADMIN_HREF);
+          const workspace = await getWorkspaceInfo(token);
+          if (cancelled) return;
+          if (canOpenOrgAdmin(workspace) || isBuilderOnly(workspace)) {
+            setWizard({ name: workspace.name ?? status.tenant_name });
+          } else {
+            router.replace(ORG_ADMIN_HREF);
+          }
           return;
         }
         setOrgId(status.org_id);
@@ -69,8 +79,8 @@ export function OnboardingPanel() {
         slug: slug.trim(),
       });
       clearPlatformTenantSelection();
-      router.replace(ORG_ADMIN_HREF);
-      router.refresh();
+      // A new workspace starts on the setup guide.
+      setWizard({ name: name.trim() });
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Could not create workspace",
@@ -79,6 +89,8 @@ export function OnboardingPanel() {
       setSaving(false);
     }
   }
+
+  if (wizard) return <SetupWizard workspaceName={wizard.name} />;
 
   if (!isLoaded || loading) {
     return (
