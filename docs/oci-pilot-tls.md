@@ -57,7 +57,13 @@ expected until the app runs behind HTTPS with a real hostname.
 ## Notes
 
 - Keep **backend** off public ports; only Caddy needs public
-  443 (it reaches it on the internal Docker network).
+  443 (it reaches it on the internal Docker network). The overlay binds the API's
+  port to `127.0.0.1` for this reason.
+- The overlay sets `FORWARDED_ALLOW_IPS` (default `172.16.0.0/12`, Docker's private
+  networks) so the API takes the visitor's address from Caddy's `X-Forwarded-For`.
+  Without it every public visitor shares Caddy's one address and one rate-limit
+  bucket. Narrow it to your compose network's subnet if you know it, and never trust
+  forwarded headers from an address the internet can reach.
 - After TLS, use `https://pilot.example.com` everywhere (bookmarks,
   `APP_PUBLIC_URL`) and `https://api.pilot.example.com` for the API
   (`API_PUBLIC_URL`, `VITE_API_URL`, OAuth redirect URI).

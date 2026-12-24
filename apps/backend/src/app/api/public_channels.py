@@ -25,10 +25,9 @@ from app.agent_runtime.factory import (
     WorkflowRuntimeRequest,
 )
 from app.agent_runtime.persistence import runtime_session_id, runtime_user_id
-from app.api.public_chat import _public_run_context, _rate_limit_public_chat
+from app.api.public_chat import PublicSlots, _public_run_context, _rate_limit_public_chat
 from app.api.public_email import _collect_run_text
 from app.core.logging import get_logger
-from app.core.rate_limit import limiter
 from app.core.settings import get_settings
 from app.db.models import ChannelEvent, Role
 from app.db.repositories import (
@@ -146,7 +145,7 @@ async def _run_binding(
     member: slack_people.Member | None = None,
 ) -> tuple[str, bool]:
     settings = get_settings()
-    acquired = False
+    slots: PublicSlots | None = None
     as_member = (
         (lambda tenant: slack_people.member_context(tenant, member)) if member else None
     )
@@ -158,12 +157,11 @@ async def _run_binding(
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=context.user_id,
-                client_host=client_host,
+                channel=str(binding.provider),
             )
-            acquired = True
 
             from app.agent_runtime.agent_os import _start_runtime_trace
 
@@ -236,8 +234,8 @@ async def _run_binding(
                 logger.exception("public_channel_run_failed", error=str(exc))
                 return SORRY, False
         finally:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
 
 
 async def _decrypt_credential(

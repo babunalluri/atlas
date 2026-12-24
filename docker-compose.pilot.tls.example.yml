@@ -22,7 +22,14 @@ services:
         condition: service_started
 
   backend:
+    # Only Caddy reaches the API: its port answers on the VM itself, not the internet,
+    # so nobody can go around Caddy and write their own X-Forwarded-For.
+    ports: !override
+      - "127.0.0.1:7777:7777"
     environment:
+      # Caddy is on the compose network; take the client address it forwards, so the
+      # per-visitor limits see each visitor rather than one Caddy address for everyone.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
       CORS_ORIGINS: https://pilot.example.com
       APP_PUBLIC_URL: https://pilot.example.com
       API_PUBLIC_URL: https://api.pilot.example.com

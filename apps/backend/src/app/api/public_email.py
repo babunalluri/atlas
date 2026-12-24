@@ -19,9 +19,8 @@ from app.agent_runtime.factory import (
     WorkflowRuntimeRequest,
 )
 from app.agent_runtime.persistence import runtime_session_id, runtime_user_id
-from app.api.public_chat import _public_run_context, _rate_limit_public_chat
+from app.api.public_chat import PublicSlots, _public_run_context, _rate_limit_public_chat
 from app.core.logging import get_logger
-from app.core.rate_limit import limiter
 from app.core.redis_client import get_redis
 from app.core.settings import get_settings
 from app.db.repositories import (
@@ -86,6 +85,17 @@ async def _claim_email_id(email_id: str) -> bool:
         return False
     _MEMORY_PROCESSED.add(email_id)
     return True
+
+
+async def _forget_email_id(email_id: str) -> None:
+    key = f"public-email:processed:{email_id}"
+    _MEMORY_PROCESSED.discard(email_id)
+    client = await get_redis()
+    if client is not None:
+        try:
+            await client.delete(key)
+        except Exception:
+            logger.warning("public_email_idempotency_redis_failed")
 
 
 async def _resolve_resend_api_key(session: Any, context: Any) -> str:
@@ -354,6 +364,15 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
     if not await _claim_email_id(email_id):
         return JSONResponse({"ok": True, "duplicate": True})
 
+    try:
+        return await _answer_resend_email(settings, data, email_id)
+    except BaseException:
+        # Not answered (rate limit, an outage, a failed reply): let the provider's retry in.
+        await _forget_email_id(email_id)
+        raise
+
+
+async def _answer_resend_email(settings: Any, data: dict[str, Any], email_id: str) -> JSONResponse:
     inbound_domain = settings.email_inbound_domain.strip().lower()
     if not inbound_domain:
         raise HTTPException(status_code=503, detail="EMAIL_INBOUND_DOMAIN is not configured")
@@ -372,10 +391,9 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
     if not sender:
         raise HTTPException(status_code=400, detail="Missing from address")
 
-    host = request.client.host if request.client else "anon"
     guest_user_id = guest_user_id_for_email(sender)
     session_id = session_id_for_email(sender=sender, inbox=parsed.raw)
-    acquired = False
+    slots: PublicSlots | None = None
 
     async with _public_run_context(parsed.tenant_slug, guest_user_id=guest_user_id) as (
         session,
@@ -383,12 +401,11 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=guest_user_id,
-                client_host=host,
+                channel="email",
             )
-            acquired = True
 
             api_key = await _resolve_resend_api_key(session, context)
 
@@ -459,8 +476,8 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
                 }
             )
         finally:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
 
 
 @router.get("/email/address")

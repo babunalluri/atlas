@@ -205,6 +205,21 @@ class Settings(BaseSettings):
         default=20,
         validation_alias="PUBLIC_CHAT_RATE_LIMIT_PER_MINUTE",
     )
+    public_chat_ip_concurrency: int = Field(
+        default=4,
+        ge=1,
+        validation_alias="PUBLIC_CHAT_IP_CONCURRENCY",
+        description="Public runs one address may have in flight in one org.",
+    )
+    public_channel_rate_limit_per_minute: int = Field(
+        default=120,
+        ge=1,
+        validation_alias="PUBLIC_CHANNEL_RATE_LIMIT_PER_MINUTE",
+        description=(
+            "Public runs per minute one org takes from one channel (email, AgentMail, "
+            "Slack, Telegram, WhatsApp), all senders together."
+        ),
+    )
     rate_limits_enabled: bool = Field(
         default=True,
         validation_alias="RATE_LIMITS_ENABLED",

@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from app.core.rate_limit import limiter
@@ -559,7 +560,6 @@ async def test_authenticated_sender_is_verified(email_db, monkeypatch):
 
 @pytest.mark.parametrize("guest", ["mail_" + "a" * 32, "slack_" + "b" * 32, "WhatsApp_123456789"])
 def test_browser_cannot_take_a_channel_guest_id(guest):
-    from fastapi import HTTPException
 
     from app.api.public_chat import _guest_user_id
 
@@ -567,3 +567,61 @@ def test_browser_cannot_take_a_channel_guest_id(guest):
         _guest_user_id(guest, fallback_host="1.2.3.4")
     assert caught.value.status_code == 400
     assert _guest_user_id("a" * 32, fallback_host="1.2.3.4") == "guest:" + "a" * 32
+
+
+@pytest.mark.asyncio
+async def test_email_turned_away_when_busy_is_answered_on_retry(email_db, monkeypatch):
+    """A 429 must not mark the email as handled, or Resend's retry is dropped as a duplicate."""
+    from app.api.public_chat import PublicSlots
+
+    calls = {"n": 0}
+
+    async def busy_once(**_kwargs: Any) -> PublicSlots:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded")
+        return PublicSlots(())
+
+    monkeypatch.setattr("app.api.public_email._rate_limit_public_chat", busy_once)
+    await _published_team(email_db["factory"], email_db["tenant_a"], "support")
+    secret = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode()
+    body = json.dumps(
+        {
+            "type": "email.received",
+            "data": {
+                "email_id": "email_busy_1",
+                "from": "customer@example.com",
+                "to": ["team-acme.support@inbound.example.com"],
+                "subject": "Hi",
+                "text": "Hello?",
+            },
+        }
+    ).encode()
+
+    async def fake_answer(*_args: Any, **_kwargs: Any) -> tuple[str, bool]:
+        return "Hello!", False
+
+    async def fake_send(_api_key: str, **_kwargs: Any) -> dict[str, Any]:
+        return {"id": "re_1"}
+
+    monkeypatch.setattr("app.api.public_email.answer_email", fake_answer)
+    monkeypatch.setattr("app.api.public_email.send_resend_email", fake_send)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post(
+            "/public/webhooks/resend",
+            content=body,
+            headers={"content-type": "application/json", **_svix_headers(body, secret)},
+        )
+        retry = await client.post(
+            "/public/webhooks/resend",
+            content=body,
+            headers={"content-type": "application/json", **_svix_headers(body, secret)},
+        )
+        again = await client.post(
+            "/public/webhooks/resend",
+            content=body,
+            headers={"content-type": "application/json", **_svix_headers(body, secret)},
+        )
+    assert first.status_code == 429
+    assert retry.status_code == 200 and retry.json().get("kind") == "team", retry.text
+    assert again.json() == {"ok": True, "duplicate": True}

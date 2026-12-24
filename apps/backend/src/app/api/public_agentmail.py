@@ -21,7 +21,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app import agentmail
 from app.core.logging import get_logger
-from app.core.rate_limit import limiter
 from app.core.settings import get_settings
 from app.db import session as db_session
 from app.db.models import AgentMailEvent, AgentMailInbox, Tenant
@@ -156,13 +155,17 @@ async def answer(
     sender: str,
     message: dict[str, Any],
 ) -> None:
-    from app.api.public_chat import _public_run_context, _rate_limit_public_chat
+    from app.api.public_chat import (
+        PublicSlots,
+        _public_run_context,
+        _rate_limit_public_chat,
+    )
     from app.api.public_email import answer_email, guest_user_id_for_email
 
     message_id = str(message.get("message_id"))
     thread_id = str(message.get("thread_id") or message_id)
     guest_user_id = guest_user_id_for_email(sender)
-    acquired = False
+    slots: PublicSlots | None = None
     error: str | None = None
     try:
         async with _public_run_context(org_slug, guest_user_id=guest_user_id) as (
@@ -171,10 +174,9 @@ async def answer(
             context,
         ):
             try:
-                await _rate_limit_public_chat(
-                    tenant_id=tenant.id, guest_user_id=guest_user_id, client_host="agentmail"
+                slots = await _rate_limit_public_chat(
+                    tenant_id=tenant.id, guest_user_id=guest_user_id, channel="agentmail"
                 )
-                acquired = True
                 row = await session.get(AgentMailInbox, inbox_pk)
                 if row is None or not row.enabled or row.tenant_id != tenant.id:
                     return
@@ -220,8 +222,8 @@ async def answer(
                 )
                 await client.reply(inbox_id, message_id, reply_text)
             finally:
-                if acquired:
-                    await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+                if slots is not None:
+                    await slots.release()
     except HTTPException as exc:
         error = f"Could not answer: {exc.detail}"
     except agentmail.AgentMailError as exc:
