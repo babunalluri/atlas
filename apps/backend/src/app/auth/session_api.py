@@ -211,7 +211,9 @@ async def login(
     await limiter.async_hit(f"auth-login:user:{_digest(username)}", limit=10)
     async with db_session.SessionFactory() as db:
         try:
-            user = await accounts.authenticate(db, username, body.password, settings)
+            user = await accounts.authenticate(
+                db, username, body.password, settings, source=_client_ip(request)
+            )
         except accounts.InvalidCredentialsError as exc:
             await db.commit()  # keep the failed-attempt count
             raise HTTPException(status_code=401, detail=exc.message) from exc

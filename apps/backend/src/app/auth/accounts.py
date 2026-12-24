@@ -174,27 +174,51 @@ async def set_password(
     await db.flush()
 
 
+# Wrong passwords lock an account for the address they came from. Locking it for
+# everyone takes this many times as many, from all addresses together: enough to stop
+# guessing spread over many machines, too many for one stranger to lock someone out.
+ACCOUNT_LOCK_FACTOR = 10
+
+
 async def authenticate(
-    db: AsyncSession, email: str, password: str, settings: Settings | None = None
+    db: AsyncSession,
+    email: str,
+    password: str,
+    settings: Settings | None = None,
+    *,
+    source: str | None = None,
 ) -> AuthUser:
     """The user for these credentials, or ``InvalidCredentialsError``.
 
     Unknown accounts, wrong passwords, disabled and locked accounts all fail the
-    same way and take the same time, so the answer reveals nothing.
+    same way and take the same time, so the answer reveals nothing. ``source`` (the
+    caller's address) keeps one address's failures from locking the account for all.
     """
+    from app.core.rate_limit import limiter
+
     settings = settings or get_settings()
     user = await find_by_email(db, email)
     candidate = password.strip()
     if user is None:
         passwords.verify_password(None, candidate)
         raise InvalidCredentialsError()
+    window = settings.auth_lockout_minutes * 60
+    source_key = f"auth-fail:{user.id}:{source}" if source else None
+    source_locked = (
+        source_key is not None
+        and await limiter.async_count(source_key, window_seconds=window)
+        >= settings.auth_max_failed_logins
+    )
     locked = aware(user.locked_until)
-    if locked is not None and locked > now():
+    if source_locked or (locked is not None and locked > now()):
         passwords.verify_password(None, candidate)
         raise InvalidCredentialsError()
     if not passwords.verify_password(user.password_hash, candidate) or not user.is_active:
+        if source_key is not None:
+            await limiter.async_count(source_key, window_seconds=window, add=True)
         user.failed_logins = (user.failed_logins or 0) + 1
-        if user.failed_logins >= settings.auth_max_failed_logins:
+        limit = settings.auth_max_failed_logins * (ACCOUNT_LOCK_FACTOR if source_key else 1)
+        if user.failed_logins >= limit:
             user.locked_until = now() + timedelta(minutes=settings.auth_lockout_minutes)
             user.failed_logins = 0
         await db.flush()

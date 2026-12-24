@@ -439,3 +439,37 @@ async def test_grace_window_reuse_does_not_leave_a_second_chain(own_auth, monkey
         assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 401
         client.cookies.set("atlas_rt", latest, domain="api.example.test", path="/auth")
         assert (await client.post("/auth/refresh", headers=AUTH)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_cannot_lock_someone_out(own_auth, monkeypatch):
+    """Wrong passwords lock the account for the address they came from, not for its owner;
+    many addresses together still lock it for everyone."""
+    from app.core.rate_limit import limiter
+
+    async def unlimited(*_args, **_kwargs):
+        return None
+
+    # Per-request limits are a separate guard; this is about the lockout alone.
+    monkeypatch.setattr(limiter, "async_hit", unlimited)
+    await _make_user(own_auth)
+    tries = get_settings().auth_max_failed_logins
+
+    def at(ip: str) -> AsyncClient:
+        return AsyncClient(
+            transport=ASGITransport(app=app, client=(ip, 1234)),
+            base_url="https://api.example.test",
+        )
+
+    async with at("6.6.6.6") as stranger:
+        for _ in range(tries):
+            assert (await _login(stranger, password="nope-nope-1")).status_code == 401
+        assert (await _login(stranger)).status_code == 401  # locked for this address
+    async with at("10.0.0.1") as owner:
+        assert (await _login(owner)).status_code == 200
+    # Guessing spread over many addresses still locks the account for everyone.
+    for n in range(tries * accounts.ACCOUNT_LOCK_FACTOR):
+        async with at(f"7.7.{n // 200}.{n % 200}") as guesser:
+            await _login(guesser, password="nope-nope-1")
+    async with at("10.0.0.2") as owner:
+        assert (await _login(owner)).status_code == 401
