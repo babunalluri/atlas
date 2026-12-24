@@ -6,12 +6,20 @@ Keeps native AgentOS /agents/.../resume routes blocked; product traffic uses
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from app.core.logging import get_logger
+
 EventHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+logger = get_logger(__name__)
+# Keeps background-run watchdogs alive until they finish.
+_WATCHDOGS: set[asyncio.Future[None]] = set()
 
 
 def _event_tools():
@@ -49,6 +57,52 @@ def _format_atlas_sse(payload: dict[str, Any]) -> bytes:
     return f"data: {body}\n\n".encode()
 
 
+# Which conversation each run started here belongs to (run_id -> the run's
+# tenant-prefixed session id). Agno's event buffer and cancellation work by
+# run_id alone, across organizations: resume and cancel check this first.
+_RUN_OWNERS: OrderedDict[str, str] = OrderedDict()
+MAX_TRACKED_RUNS = 50_000
+
+
+def remember_run(run_id: str, session_id: str) -> None:
+    _RUN_OWNERS[run_id] = session_id
+    _RUN_OWNERS.move_to_end(run_id)
+    while len(_RUN_OWNERS) > MAX_TRACKED_RUNS:
+        _RUN_OWNERS.popitem(last=False)
+
+
+async def run_in_session(component: Any, run_id: str, session_id: str) -> bool:
+    """Whether ``run_id`` is a run of the conversation ``session_id``."""
+    owner = _RUN_OWNERS.get(run_id)
+    if owner is not None:
+        return owner == session_id
+    # Started elsewhere (another worker, before a restart): only a run stored
+    # in this conversation counts.
+    if hasattr(component, "aget_run_output"):
+        try:
+            found = await component.aget_run_output(run_id=run_id, session_id=session_id)
+        except Exception:  # noqa: BLE001
+            return False
+        return found is not None
+    return False
+
+
+async def _stop_after(component: Any, run_id: str, seconds: int) -> None:
+    """Background runs outlive their request; they get the same time limit."""
+    await asyncio.sleep(seconds)
+    try:
+        from agno.os.managers import event_buffer
+        from agno.run.base import RunStatus
+
+        status = event_buffer.get_run_status(run_id)
+        if status in (RunStatus.completed, RunStatus.error, RunStatus.cancelled):
+            return
+    except Exception:  # noqa: BLE001
+        logger.debug("run.watchdog_status_unknown", run_id=run_id)
+    with contextlib.suppress(Exception):
+        await _cancel(component, run_id)
+
+
 async def iter_component_sse(
     component: Any,
     message: str,
@@ -62,21 +116,21 @@ async def iter_component_sse(
     session_state: dict[str, Any] | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream a component run as Atlas SSE frames (optional Agno background)."""
-    import asyncio
     import inspect
 
     from app.core.settings import get_settings
 
     event_payload, _ = _event_tools()
+    run_id = run_id or new_run_id()
+    remember_run(run_id, session_id)
     run_kwargs: dict[str, Any] = {
         "stream": True,
         "stream_events": True,
         "user_id": user_id,
         "session_id": session_id,
         "background": background,
+        "run_id": run_id,
     }
-    if run_id:
-        run_kwargs["run_id"] = run_id
     if session_state is not None:
         run_kwargs["session_state"] = session_state
 
@@ -106,6 +160,10 @@ async def iter_component_sse(
         raise RuntimeError("arun did not return an async iterator")
 
     terminal = False
+    if background:
+        watchdog = asyncio.ensure_future(_stop_after(component, run_id, limit))
+        _WATCHDOGS.add(watchdog)
+        watchdog.add_done_callback(_WATCHDOGS.discard)
     try:
         if background:
             async for event in result:
@@ -184,6 +242,13 @@ async def iter_resume_sse(
             payload = await event_handler(payload)
         yield _format_atlas_sse(payload)
 
+    # The buffer is shared by every organization's runs: only this
+    # conversation's own run may be followed.
+    if buffer_status is not None and _RUN_OWNERS.get(run_id) != session_id:
+        async for frame in _emit({"event": "RunError", "error": "Run not found"}):
+            yield frame
+        return
+
     if buffer_status is None:
         run_output = None
         if hasattr(component, "aget_run_output"):
@@ -191,10 +256,9 @@ async def iter_resume_sse(
                 run_output = await component.aget_run_output(
                     run_id=run_id, session_id=session_id, user_id=user_id
                 )
-            except Exception as exc:  # noqa: BLE001
-                async for frame in _emit(
-                    {"event": "RunError", "error": f"Failed to fetch run: {exc}"}
-                ):
+            except Exception:  # noqa: BLE001
+                logger.exception("run.resume_fetch_failed")
+                async for frame in _emit({"event": "RunError", "error": "Run not found"}):
                     yield frame
                 return
         if run_output and getattr(run_output, "events", None):
@@ -216,12 +280,7 @@ async def iter_resume_sse(
                 async for frame in _emit(payload):
                     yield frame
             return
-        async for frame in _emit(
-            {
-                "event": "RunError",
-                "error": f"Run {run_id} not found in buffer or database",
-            }
-        ):
+        async for frame in _emit({"event": "RunError", "error": "Run not found"}):
             yield frame
         return
 
@@ -307,8 +366,14 @@ async def iter_resume_sse(
         sse_subscriber_manager.unsubscribe(run_id, queue)
 
 
-async def cancel_component_run(component: Any, run_id: str) -> bool:
-    """Cancel a run via Agno's cancellation API."""
+async def cancel_component_run(component: Any, run_id: str, *, session_id: str) -> bool:
+    """Cancel a run of the conversation ``session_id`` (never another one's)."""
+    if not await run_in_session(component, run_id, session_id):
+        return False
+    return await _cancel(component, run_id)
+
+
+async def _cancel(component: Any, run_id: str) -> bool:
     if hasattr(component, "acancel_run"):
         return bool(await component.acancel_run(run_id=run_id))
     try:

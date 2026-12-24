@@ -115,7 +115,7 @@ from app.db.session import SessionFactory
 from app.observability.repository import TraceRepository
 from app.observability.tracing import redact
 from app.scheduler.service import SchedulerWorker
-from app.tenancy.context import current_tenant, set_tenant_context
+from app.tenancy.context import TenantContext, current_tenant, set_tenant_context
 
 logger = get_logger(__name__)
 
@@ -373,6 +373,13 @@ def drop_agno_routes(app: FastAPI) -> None:
     """
     app.router.routes[:] = [r for r in app.router.routes if not _is_agno_route(r)]
     app.openapi_schema = None
+
+
+async def _require_own_session(session: Any, context: TenantContext, session_id: str) -> None:
+    """Resume and cancel act only on the caller's own conversation."""
+    row = await SessionRepository(session, context).get_by_external(session_id)
+    if row is None or row.user_id != context.user_id:
+        raise LookupError("Run not found")
 
 
 async def _sse_from_agent(
@@ -1267,6 +1274,11 @@ def create_app() -> FastAPI:
                 team_config = await teams.get_config(team_uuid)
                 if team_config is None or team_config.published_version_id is None:
                     raise LookupError("Published team not found")
+                # A step runs for people who may run its flow, or the team itself.
+                try:
+                    await require_run_access(session, context, "workflow", workflow_uuid)
+                except PermissionError:
+                    await require_run_access(session, context, "team", team_uuid)
 
                 existing = await session_repo.get_by_external(external_session_id)
                 if new_session and existing is not None:
@@ -1507,6 +1519,10 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            try:
+                await _require_own_session(session, context, session_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
             await session.commit()
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -1546,6 +1562,7 @@ def create_app() -> FastAPI:
                 )
             session.info["tenant_id"] = context.tenant_id
             try:
+                await _require_own_session(session, context, session_id)
                 if "/agents/" in path:
                     resolved = version_id
                     if resolved is None and agent_config_id:
@@ -1609,7 +1626,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            cancelled = await cancel_component_run(component, run_id)
+            cancelled = await cancel_component_run(
+                component, run_id, session_id=runtime_session_id(context, session_id)
+            )
             await SessionRepository(session, context).touch_run(
                 session_id, run_id=run_id, status="cancelled"
             )

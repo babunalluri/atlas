@@ -703,7 +703,9 @@ async def cancel_public_team(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        cancelled = await cancel_component_run(team, run_id)
+        cancelled = await cancel_component_run(
+            team, run_id, session_id=runtime_session_id(context, session_id)
+        )
         await session_repo.touch_run(session_id, run_id=run_id, status="cancelled")
         await session.commit()
         if not cancelled:
@@ -769,7 +771,9 @@ async def cancel_public_workflow(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        cancelled = await cancel_component_run(workflow, run_id)
+        cancelled = await cancel_component_run(
+            workflow, run_id, session_id=runtime_session_id(context, session_id)
+        )
         await session_repo.touch_run(session_id, run_id=run_id, status="cancelled")
         await session.commit()
         if not cancelled:
