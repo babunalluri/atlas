@@ -462,6 +462,38 @@ Platform Secrets (`/admin/platform-secrets`, platform admins only) are the secre
 - **Not done:** `{{pv.NAME}}` templating in HTTP tool headers. Tool configs refuse secret-bearing headers by design.
 - Migration 0026 adds the override setting.
 
+## AgentMail
+
+AgentMail (`/admin/agent-mail`, platform admins only) gives an org's agents an email inbox on [AgentMail](https://agentmail.to).
+
+- **Columns:**
+  - Inbox ID, with the last mail received and any last error;
+  - organization;
+  - API Key (always "Set");
+  - Webhook Secret ("Set" or —);
+  - Answers with;
+  - status;
+  - actions: check the key, copy the webhook URL, edit, enable/disable, delete.
+- **Add New Inbox:** organization, inbox ID (its email address), AgentMail API key, webhook secret (optional), and the team or flow that answers mail. The button is **Create Configuration**.
+- **One org per inbox:** the same inbox can't be set up for two orgs.
+- **What the org's agents get:** a managed tool, `agentmail-<inbox>`, with four functions: recent messages, read one, send, and reply.
+  - Send and reply always wait for a person's approval. Incoming mail is untrusted, so an agent must not be able to send data out because an email told it to.
+  - Read wraps the message as `untrusted_email`.
+  - Org admins see the tool under Tools → Connected apps as "Managed by the platform". They can't edit, delete or create one.
+  - Disabling or deleting the inbox deactivates the tool.
+- **Incoming mail:**
+  - Add a webhook in AgentMail for the event `message.received`, with the URL shown after you create the inbox: `{API_PUBLIC_URL}/public/webhooks/agentmail/{org-slug}/{inbox-id}`.
+  - Save the webhook's signing secret (`whsec_…`) on the inbox. Every request is checked against it, Svix-style, within 5 minutes.
+  - Each event is handled once.
+  - Mail sent by the inbox itself, other event types, and mail for other inboxes are ignored.
+  - The chosen published team or flow answers in the same thread. It runs after AgentMail gets its 200, with the public chat rate limits. Each sender and thread keeps one conversation.
+- **Secrets are write-only:** the API key and webhook secret are stored encrypted and never sent back. An edit that leaves them empty keeps them. Every change is in the platform audit log, without them.
+- **Differences from Command:**
+  - No mail is taken in without a webhook secret.
+  - No reply is sent without a team or flow.
+- **Not verified:** the real AgentMail service. Tests and local checks use a mock, and the key check calls AgentMail only when you press it.
+- Migration 0027 adds `agentmail_inboxes` (tenant-scoped, RLS), `agentmail_events`, and the `agentmail` tool kind.
+
 ## Isolation model
 
 **Chosen default:** shared Postgres with `tenant_id` + RLS, one AgentOS deployment.

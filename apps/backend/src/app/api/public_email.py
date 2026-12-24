@@ -196,6 +196,122 @@ async def _collect_run_text(
     return text, paused
 
 
+async def answer_email(
+    session: Any,
+    context: Any,
+    *,
+    kind: str,
+    config: Any,
+    sender: str,
+    message: str,
+    session_id: str,
+) -> tuple[str, bool]:
+    """Run a published team or flow on an incoming email; the reply text, and whether the
+    run paused for approval. The sender becomes (or is matched to) an email end user."""
+    from app.agent_runtime.agent_os import _start_runtime_trace
+    from app.identity.service import IdentityService
+    from app.identity.tools import attach_identity_tools
+    from app.tenancy.context import TenantContext, set_tenant_context
+
+    settings = get_settings()
+    if config is None or config.published_version_id is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Published team not found" if kind == "team" else "Published workflow not found",
+        )
+    guest_user_id = context.user_id
+    end_user = await IdentityService(session, context).ensure_email_identity(sender)
+    await EndUserSessionBindRepository(session, context).upsert(
+        external_session_id=session_id,
+        guest_user_id=guest_user_id,
+        end_user_id=end_user.id,
+    )
+    context = TenantContext(
+        tenant_id=context.tenant_id,
+        user_id=context.user_id,
+        role=context.role,
+        auth_org_id=context.auth_org_id,
+        scopes=context.scopes,
+        principal_type=context.principal_type,
+        verified_end_user_id=end_user.id,
+        verified_email=end_user.email,
+    )
+    set_tenant_context(context)
+
+    if kind == "team":
+        runtime = await TeamFactoryService(AgentFactoryService(session, context)).create(
+            TeamRuntimeRequest(
+                version_id=config.published_version_id,
+                session_id=session_id,
+                preview=False,
+            )
+        )
+        metadata = dict(getattr(runtime, "_saas_metadata", {}) or {})
+        metadata["public_email"] = True
+        target_id = uuid.UUID(str(metadata["team_id"]))
+        trace_name = "Public team email"
+    else:
+        runtime = await WorkflowFactoryService(AgentFactoryService(session, context)).create(
+            WorkflowRuntimeRequest(
+                version_id=config.published_version_id,
+                session_id=session_id,
+                preview=False,
+            )
+        )
+        metadata = dict(getattr(runtime, "_saas_metadata", {}) or {})
+        metadata["public_email"] = True
+        target_id = uuid.UUID(str(metadata["workflow_id"]))
+        trace_name = "Public workflow email"
+    version_id = config.published_version_id
+
+    attach_identity_tools(runtime, session, context)
+    metadata["verified_end_user_id"] = str(end_user.id)
+    metadata["verified_email"] = end_user.email
+    await session.commit()
+
+    durable_user_id = runtime_user_id(context)
+    durable_session_id = runtime_session_id(context, session_id)
+    trace_id = await _start_runtime_trace(
+        context=context,
+        external_session_id=session_id,
+        target_id=target_id,
+        version_id=version_id,
+        name=trace_name,
+        message=message,
+        metadata=metadata,
+        channel="email",
+    )
+
+    try:
+        reply_text, paused = await _collect_run_text(
+            runtime,
+            message,
+            user_id=durable_user_id,
+            session_id=durable_session_id,
+            context=context,
+            trace_id=trace_id,
+            external_session_id=session_id,
+            wall_seconds=settings.public_email_run_wall_seconds,
+        )
+    except Exception as exc:
+        logger.exception("public_email_run_failed", error=str(exc))
+        reply_text = (
+            "Sorry — we could not complete your request. "
+            "Please try again later or use the chat link."
+        )
+        paused = False
+
+    if paused:
+        approvals_url = f"{settings.app_public_url.rstrip('/')}/admin/approvals"
+        reply_text = (
+            "Your request is waiting for staff approval before we can continue.\n"
+            f"An operator will review it here: {approvals_url}"
+        )
+    elif not reply_text.strip():
+        reply_text = "Your request completed, but there was no text response."
+    return reply_text, paused
+
+
 @router.post("/webhooks/resend")
 async def resend_inbound_webhook(request: Request) -> JSONResponse:
     settings = get_settings()
@@ -293,119 +409,24 @@ async def resend_inbound_webhook(request: Request) -> JSONResponse:
                 )
                 return JSONResponse({"ok": True, "empty_body": True})
 
-            from app.agent_runtime.agent_os import _start_runtime_trace
-            from app.identity.service import IdentityService
-            from app.identity.tools import attach_identity_tools
-            from app.tenancy.context import TenantContext, set_tenant_context
-
-            end_user = await IdentityService(session, context).ensure_email_identity(
-                sender
-            )
-            await EndUserSessionBindRepository(session, context).upsert(
-                external_session_id=session_id,
-                guest_user_id=guest_user_id,
-                end_user_id=end_user.id,
-            )
-            context = TenantContext(
-                tenant_id=context.tenant_id,
-                user_id=context.user_id,
-                role=context.role,
-                auth_org_id=context.auth_org_id,
-                scopes=context.scopes,
-                principal_type=context.principal_type,
-                verified_end_user_id=end_user.id,
-                verified_email=end_user.email,
-            )
-            set_tenant_context(context)
-
+            config: Any
             if parsed.kind == "team":
-                repo = TeamRepository(session, context)
-                config = await repo.get_config_by_slug(parsed.resource_slug)
-                if config is None or config.published_version_id is None:
-                    raise HTTPException(status_code=404, detail="Published team not found")
-                runtime = await TeamFactoryService(
-                    AgentFactoryService(session, context)
-                ).create(
-                    TeamRuntimeRequest(
-                        version_id=config.published_version_id,
-                        session_id=session_id,
-                        preview=False,
-                    )
+                config = await TeamRepository(session, context).get_config_by_slug(
+                    parsed.resource_slug
                 )
-                metadata = dict(getattr(runtime, "_saas_metadata", {}) or {})
-                metadata["public_email"] = True
-                target_id = uuid.UUID(str(metadata["team_id"]))
-                version_id = config.published_version_id
-                trace_name = "Public team email"
             else:
-                repo = WorkflowRepository(session, context)
-                config = await repo.get_config_by_slug(parsed.resource_slug)
-                if config is None or config.published_version_id is None:
-                    raise HTTPException(
-                        status_code=404, detail="Published workflow not found"
-                    )
-                runtime = await WorkflowFactoryService(
-                    AgentFactoryService(session, context)
-                ).create(
-                    WorkflowRuntimeRequest(
-                        version_id=config.published_version_id,
-                        session_id=session_id,
-                        preview=False,
-                    )
+                config = await WorkflowRepository(session, context).get_config_by_slug(
+                    parsed.resource_slug
                 )
-                metadata = dict(getattr(runtime, "_saas_metadata", {}) or {})
-                metadata["public_email"] = True
-                target_id = uuid.UUID(str(metadata["workflow_id"]))
-                version_id = config.published_version_id
-                trace_name = "Public workflow email"
-
-            attach_identity_tools(runtime, session, context)
-            metadata["verified_end_user_id"] = str(end_user.id)
-            metadata["verified_email"] = end_user.email
-            await session.commit()
-
-            durable_user_id = runtime_user_id(context)
-            durable_session_id = runtime_session_id(context, session_id)
-            trace_id = await _start_runtime_trace(
-                context=context,
-                external_session_id=session_id,
-                target_id=target_id,
-                version_id=version_id,
-                name=trace_name,
+            reply_text, paused = await answer_email(
+                session,
+                context,
+                kind=parsed.kind,
+                config=config,
+                sender=sender,
                 message=message,
-                metadata=metadata,
-                channel="email",
+                session_id=session_id,
             )
-
-            try:
-                reply_text, paused = await _collect_run_text(
-                    runtime,
-                    message,
-                    user_id=durable_user_id,
-                    session_id=durable_session_id,
-                    context=context,
-                    trace_id=trace_id,
-                    external_session_id=session_id,
-                    wall_seconds=settings.public_email_run_wall_seconds,
-                )
-            except Exception as exc:
-                logger.exception("public_email_run_failed", error=str(exc))
-                reply_text = (
-                    "Sorry — we could not complete your request. "
-                    "Please try again later or use the chat link."
-                )
-                paused = False
-
-            if paused:
-                approvals_url = (
-                    f"{settings.app_public_url.rstrip('/')}/admin/approvals"
-                )
-                reply_text = (
-                    "Your request is waiting for staff approval before we can continue.\n"
-                    f"An operator will review it here: {approvals_url}"
-                )
-            elif not reply_text.strip():
-                reply_text = "Your request completed, but there was no text response."
 
             await send_resend_email(
                 api_key,

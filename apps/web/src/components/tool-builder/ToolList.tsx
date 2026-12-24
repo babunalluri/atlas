@@ -49,7 +49,7 @@ const FAMILY_KINDS: Record<ToolFamily, ReadonlyArray<ToolDefinition["kind"]>> = 
   python: ["tenant_python"],
   mcp: ["mcp"],
   toolkits: ["python_toolkit", "custom_python"],
-  apps: ["integration"],
+  apps: ["integration", "agentmail"],
 };
 
 const FAMILY_CREATE_KIND: Record<
@@ -85,9 +85,28 @@ function kindLabel(tool: ToolDefinition): string {
       return "Custom Python";
     case "integration":
       return "Connected app";
+    case "agentmail":
+      return "Email inbox";
     default:
       return String(tool.kind).replaceAll("_", " ");
   }
+}
+
+const ROW_CLASS =
+  "grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr]";
+
+/** A tool's row opens its editor; managed tools open where they are managed, or nowhere. */
+function ToolRowLink({ tool, children }: { tool: ToolDefinition; children: React.ReactNode }) {
+  // An AgentMail inbox's tools are set up by platform admins; there is nothing to open here.
+  if (tool.kind === "agentmail") return <div className={ROW_CLASS}>{children}</div>;
+  return (
+    <Link
+      href={tool.kind === "integration" ? "/admin/integrations" : `/admin/tools/${tool.id}`}
+      className={ROW_CLASS}
+    >
+      {children}
+    </Link>
+  );
 }
 
 function truncate(text: string, max = 120): string {
@@ -499,12 +518,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
           {pageItems.map((tool) => (
             <li key={tool.id} className="border-b border-line/60 last:border-0">
               <div className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-mist/70">
-                <Link
-                  href={
-                    tool.kind === "integration" ? "/admin/integrations" : `/admin/tools/${tool.id}`
-                  }
-                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr]"
-                >
+                <ToolRowLink tool={tool}>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{tool.name}</p>
                     <p className="mt-0.5 line-clamp-2 text-xs text-slate-muted">
@@ -527,9 +541,11 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                       {formatRelative(tool.updatedAt)}
                     </span>
                   </div>
-                </Link>
+                </ToolRowLink>
                 {tool.kind === "integration" ? (
                   <span className="shrink-0 text-xs text-slate-muted">Managed in Integrations</span>
+                ) : tool.kind === "agentmail" ? (
+                  <span className="shrink-0 text-xs text-slate-muted">Managed by the platform</span>
                 ) : (
                   <div className="flex shrink-0 items-center justify-end gap-0.5">
                     <Link

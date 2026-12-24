@@ -303,6 +303,7 @@
       "mcpServerHint": "Model Context Protocol 端点",
       "organizations": "组织",
       "platformSecrets": "平台密钥",
+      "agentMail": "AgentMail 邮箱",
       "superAdmin": "超级管理员",
       "superAdminHint": "租户与平台审计",
       "sandboxPackages": "沙箱软件包",

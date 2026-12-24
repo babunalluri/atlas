@@ -264,6 +264,30 @@ class AgentFactoryService:
 
         return await feature_on(self.context.tenant_id, key)
 
+    async def _agentmail_access(self, config: Any) -> Any:
+        """The inbox behind an AgentMail tool, if it is still set up and on."""
+        from sqlalchemy import select
+
+        from app.agentmail import InboxAccess, inbox_uuid
+        from app.db.models import AgentMailInbox
+        from app.variables import decrypt
+
+        inbox_id = inbox_uuid(dict(config))
+        if inbox_id is None:
+            return None
+        row = await self.session.scalar(
+            select(AgentMailInbox).where(
+                AgentMailInbox.id == inbox_id,
+                AgentMailInbox.tenant_id == self.context.tenant_id,
+                AgentMailInbox.enabled.is_(True),
+            )
+        )
+        if row is None:
+            return None
+        return InboxAccess(
+            row.inbox_id, await decrypt(row.encrypted_api_key, row.api_key_version)
+        )
+
     async def _platform_values_map(self, tool_key: str) -> dict[str, str]:
         from app.variables.platform import load_platform_tool_values
 
@@ -610,7 +634,7 @@ class AgentFactoryService:
         """
         if binding.tool_definition_id is not None:
             definition = await self.tool_definitions.get(binding.tool_definition_id)
-            if definition is not None and definition.kind == "integration" and (
+            if definition is not None and definition.kind in {"integration", "agentmail"} and (
                 not definition.active
             ):
                 # An admin turned the connected app off: its tools just go away.
@@ -707,6 +731,9 @@ class AgentFactoryService:
                             str(config.get("custom_tool", ""))
                         )
                         if provider_key == "custom_python"
+                        else None,
+                        agentmail=await self._agentmail_access(config)
+                        if provider_key == "agentmail"
                         else None,
                         integration_access=PersonAccess(
                             self.context.tenant_id,

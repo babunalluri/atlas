@@ -198,6 +198,12 @@ const icons = {
       <path d="M12 15v2" />
     </>,
   ),
+  mail: icon(
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+    </>,
+  ),
   integrations: icon(
     <>
       <path d="M8 3v5" />
@@ -372,6 +378,7 @@ function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builder
         items: [
           item("/admin/organizations", "organizations", icons.platform),
           item("/admin/platform-secrets", "platformSecrets", icons.secrets),
+          item("/admin/agent-mail", "agentMail", icons.mail),
           item(
             "/admin/platform/sandbox-packages",
             "sandboxPackages",

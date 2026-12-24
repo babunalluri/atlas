@@ -10,6 +10,7 @@
 export const PLATFORM_ADMIN_ONLY_NAV_KEYS = [
   "organizations",
   "platformSecrets",
+  "agentMail",
   "superAdmin",
   "sandboxPackages",
   "evaluations",

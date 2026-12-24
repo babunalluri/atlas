@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
@@ -307,6 +308,12 @@ class MCPConfig(BaseModel):
         return self
 
 
+class AgentMailConfig(BaseModel):
+    """An AgentMail inbox's tools; made and managed by the platform's AgentMail page."""
+
+    inbox: uuid.UUID
+
+
 class IntegrationConfig(BaseModel):
     """A connected app's tools (app.integrations); managed by the Integrations page."""
 
@@ -330,6 +337,7 @@ PROVIDER_CONFIG_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "tenant_python": TypeAdapter(TenantPythonConfig),
     "mcp": TypeAdapter(MCPConfig),
     "integration": TypeAdapter(IntegrationConfig),
+    "agentmail": TypeAdapter(AgentMailConfig),
 }
 
 
@@ -362,6 +370,8 @@ class ProviderBuildContext:
     org_values: dict[str, str] | None = None
     # For the platform's own (source-controlled) tools: the Platform Secrets they receive.
     platform_values: dict[str, str] | None = None
+    # For "agentmail" tools: the inbox and its API key (app.agentmail.InboxAccess).
+    agentmail: Any = None
     # For "integration" tools: fetches the running person's token when a tool runs.
     integration_access: Any = None
     # Who is running the tool, and which tool (for editable Python's self.storage).
@@ -1200,6 +1210,41 @@ class IntegrationProvider(BaseProvider):
         return integration_tools.build(spec, context.integration_access)
 
 
+class AgentMailProvider(BaseProvider):
+    key = "agentmail"
+    label = "Email inbox (AgentMail)"
+
+    async def enumerate_tools(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> list[Capability]:
+        from app.agentmail import CAPABILITIES
+
+        AgentMailConfig.model_validate(config)
+        return [
+            Capability(name=name, description=description, approval_required=needs_approval)
+            for name, description, needs_approval in CAPABILITIES
+        ]
+
+    async def test_connection(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> ConnectionResult:
+        return ConnectionResult(
+            ok=True,
+            message="Set up by the platform on the AgentMail page",
+            capabilities=await self.enumerate_tools(config, client, headers),
+        )
+
+    async def build_tools(
+        self, config: Mapping[str, Any], context: ProviderBuildContext
+    ) -> list[Any]:
+        from app.agentmail import build_tools as agentmail_tools
+
+        AgentMailConfig.model_validate(config)
+        if context.agentmail is None:
+            return []
+        return agentmail_tools(context.agentmail, context.prefix)
+
+
 PROVIDERS: dict[str, ToolProvider] = {
     provider.key: provider
     for provider in (
@@ -1210,6 +1255,7 @@ PROVIDERS: dict[str, ToolProvider] = {
         TenantPythonProvider(),
         MCPProvider(),
         IntegrationProvider(),
+        AgentMailProvider(),
     )
 }
 
@@ -1223,8 +1269,8 @@ def provider_catalog() -> list[dict[str, Any]]:
             "remote": provider.key in {"http", "openapi", "mcp", "tenant_python"},
         }
         for provider in PROVIDERS.values()
-        # Connected apps' tools come from the Integrations page, not the tool builder.
-        if provider.key != "integration"
+        # Connected apps' and inboxes' tools are managed elsewhere, not in the tool builder.
+        if provider.key not in {"integration", "agentmail"}
     ]
 
 

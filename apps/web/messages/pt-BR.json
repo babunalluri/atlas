@@ -303,6 +303,7 @@
       "mcpServerHint": "Endpoint do Model Context Protocol",
       "organizations": "Organizações",
       "platformSecrets": "Segredos da plataforma",
+      "agentMail": "AgentMail",
       "superAdmin": "Superadmin",
       "superAdminHint": "Inquilinos e auditoria da plataforma",
       "sandboxPackages": "Pacotes sandbox",

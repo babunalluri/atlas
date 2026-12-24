@@ -40,6 +40,7 @@ from app.agent_runtime.run_access import require_run_access
 from app.agent_runtime.run_control import cancel_component_run, iter_resume_sse, new_run_id
 from app.api import activities as activities_api
 from app.api import admin_vault as admin_vault_api
+from app.api import agent_mail as agent_mail_api
 from app.api import agents as agents_api
 from app.api import alerts as alerts_api
 from app.api import api_keys as api_keys_api
@@ -67,6 +68,7 @@ from app.api import organizations as organizations_api
 from app.api import platform as platform_api
 from app.api import platform_secrets as platform_secrets_api
 from app.api import public as public_api
+from app.api import public_agentmail as public_agentmail_api
 from app.api import public_channels as public_channels_api
 from app.api import public_chat as public_chat_api
 from app.api import public_email as public_email_api
@@ -691,6 +693,8 @@ def create_app() -> FastAPI:
     base_app.include_router(secrets_variables_api.router)
     base_app.include_router(organizations_api.router)
     base_app.include_router(platform_secrets_api.router)
+    base_app.include_router(agent_mail_api.router)
+    base_app.include_router(public_agentmail_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)

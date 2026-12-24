@@ -148,6 +148,8 @@ class ToolDefinitionBase(BaseModel):
         "webhook",
         # Made and managed by the Integrations page; never created here.
         "integration",
+        # Made and managed by the platform's AgentMail page; never created here.
+        "agentmail",
     ] = "http"
     # Legacy HTTP fields remain accepted during the compatibility window.
     http_method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] | None = None
@@ -218,6 +220,8 @@ class ToolDefinitionCreateIn(ToolDefinitionBase):
     def not_an_integration(self) -> "ToolDefinitionCreateIn":
         if self.kind == "integration":
             raise ValueError("Connected apps' tools come from Integrations: turn the app on there")
+        if self.kind == "agentmail":
+            raise ValueError("Email inbox tools come from the platform's AgentMail setup")
         return self
 
 

@@ -1112,6 +1112,46 @@ class OrgSamlSettings(Base, TenantScoped, TimestampMixin):
     __table_args__ = (UniqueConstraint("tenant_id", name="uq_org_saml_settings_tenant"),)
 
 
+class AgentMailInbox(Base, TenantScoped, TimestampMixin):
+    """An AgentMail inbox an organization's agents send from and receive at.
+
+    Set up by platform admins. The API key and webhook secret are encrypted and never
+    returned. Incoming mail goes to ``target`` (a published team or flow) when one is set.
+    """
+
+    __tablename__ = "agentmail_inboxes"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # AgentMail's inbox id: the address the inbox was created with. One org per inbox.
+    inbox_id: Mapped[str] = mapped_column(String(320), nullable=False)
+    encrypted_api_key: Mapped[str] = mapped_column(Text, nullable=False)
+    api_key_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    encrypted_webhook_secret: Mapped[str | None] = mapped_column(Text)
+    webhook_key_version: Mapped[str | None] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    target_kind: Mapped[str | None] = mapped_column(String(16))
+    target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    created_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("inbox_id", name="uq_agentmail_inboxes_inbox_id"),
+        CheckConstraint(
+            "target_kind IS NULL OR target_kind IN ('team', 'workflow')",
+            name="ck_agentmail_inboxes_target_kind",
+        ),
+    )
+
+
+class AgentMailEvent(Base):
+    """AgentMail webhook events already handled (retries reuse the event id)."""
+
+    __tablename__ = "agentmail_events"
+    event_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class SamlSeenAssertion(Base):
     """SAML assertions already used, kept until they expire, so none is accepted twice."""
 

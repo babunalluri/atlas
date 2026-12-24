@@ -503,6 +503,11 @@ def _not_managed(row: ToolDefinition) -> None:
             status_code=409,
             detail="This tool comes from Integrations: turn the app on or off there",
         )
+    if row.kind == "agentmail":
+        raise HTTPException(
+            status_code=409,
+            detail="This tool comes from the platform's AgentMail setup",
+        )
 
 
 @router.post("/{tool_id}/clone", response_model=ToolDefinitionOut, status_code=201)

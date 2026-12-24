@@ -225,7 +225,9 @@ export interface ToolDefinition {
     | "tenant_python"
     | "mcp"
     /** A connected app's tools; managed on the Integrations page. */
-    | "integration";
+    | "integration"
+    /** An AgentMail inbox's tools; managed by platform admins on the AgentMail page. */
+    | "agentmail";
   httpMethod: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | null;
   baseUrl: string | null;
   path: string | null;
