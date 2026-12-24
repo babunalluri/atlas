@@ -458,24 +458,29 @@ async def forgot_password(
     email = body.email.strip().lower()
     await limiter.async_hit(f"auth-forgot:ip:{_client_ip(request)}", limit=10, window_seconds=900)
     await limiter.async_hit(f"auth-forgot:user:{_digest(email)}", limit=3, window_seconds=900)
-    async with db_session.SessionFactory() as db:
-        user = await accounts.find_by_email(db, email)
-        if user is not None and user.is_active:
+    # Everything that depends on whether the account exists (the lookup, the token, the
+    # email) happens after the response, so its timing can't tell.
+    background.add_task(_send_reset, settings, email)
+    return {"detail": "If an account exists for that email, we sent a link to reset the password."}
+
+
+async def _send_reset(settings: Any, email: str) -> None:
+    from app.auth.mail import send_link_email
+
+    try:
+        async with db_session.SessionFactory() as db:
+            user = await accounts.find_by_email(db, email)
+            if user is None or not user.is_active:
+                return
             token, _ = await accounts.create_action_token(
                 db, user, "reset_password", created_by="self"
             )
             await db.commit()
-            from app.auth.mail import send_link_email
-
-            # Sent after the response, so timing does not reveal whether the account exists.
-            background.add_task(
-                send_link_email,
-                settings,
-                user.email,
-                link_url(settings, token, "reset_password"),
-                "reset",
-            )
-    return {"detail": "If an account exists for that email, we sent a link to reset the password."}
+        await send_link_email(
+            settings, user.email, link_url(settings, token, "reset_password"), "reset"
+        )
+    except Exception:  # noqa: BLE001 - after the response: record, don't raise
+        logger.exception("password_reset_send_failed")
 
 
 @router.post("/password/check")

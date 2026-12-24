@@ -473,3 +473,43 @@ async def test_a_stranger_cannot_lock_someone_out(own_auth, monkeypatch):
             await _login(guesser, password="nope-nope-1")
     async with at("10.0.0.2") as owner:
         assert (await _login(owner)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_does_the_same_work_for_any_email(own_auth, monkeypatch):
+    """Whether the account exists is decided only after the response, so the
+    response can't differ in timing between a real and a made-up address."""
+    await _make_user(own_auth)
+    looked_up: list[str] = []
+    real_find = accounts.find_by_email
+
+    async def find(db, email):
+        looked_up.append(email)
+        return await real_find(db, email)
+
+    monkeypatch.setattr(accounts, "find_by_email", find)
+    scheduled: list[str] = []
+    real_send = session_api._send_reset
+
+    async def send(settings, email):
+        scheduled.append(email)
+        assert looked_up == [], "the account was looked up before the response"
+        await real_send(settings, email)
+
+    monkeypatch.setattr(session_api, "_send_reset", send)
+    sent: list[str] = []
+
+    async def fake_mail(_settings, to, _url, _kind):
+        sent.append(to)
+        return True
+
+    monkeypatch.setattr("app.auth.mail.send_link_email", fake_mail)
+    async with _client() as client:
+        for email in ("ops@acme.test", "nobody@acme.test"):
+            looked_up.clear()
+            response = await client.post(
+                "/auth/password/forgot", json={"email": email}, headers=AUTH
+            )
+            assert response.status_code == 202
+    assert scheduled == ["ops@acme.test", "nobody@acme.test"]
+    assert sent == ["ops@acme.test"]
