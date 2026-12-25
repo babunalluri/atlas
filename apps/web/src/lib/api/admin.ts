@@ -466,6 +466,7 @@ function mapAgent(raw: BackendAgent): AgentConfig {
 
 function backendDraft(draft: AgentDraftInput) {
   return {
+    slug: draft.slug,
     name: draft.name,
     description: draft.description,
     instructions: draft.instructions,

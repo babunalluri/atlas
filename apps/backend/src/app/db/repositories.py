@@ -326,6 +326,7 @@ class AgentRepository(TenantRepository):
         self,
         config_id: uuid.UUID,
         *,
+        slug: str | None = None,
         name: str | None = None,
         description: str | None = None,
         category: str | None = None,
@@ -334,6 +335,13 @@ class AgentRepository(TenantRepository):
         config = await self.get_config(config_id)
         if config is None:
             return None
+        if slug is not None:
+            normalized = validate_slug(slug)
+            if normalized != config.slug:
+                existing = await self.get_config_by_slug(normalized)
+                if existing is not None and existing.id != config.id:
+                    raise ValueError(f"Agent slug '{normalized}' is already in use")
+                config.slug = normalized
         if name is not None:
             config.name = name
         if description is not None:

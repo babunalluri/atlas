@@ -501,3 +501,35 @@ async def test_binding_another_orgs_tool_is_refused_not_a_crash(http_db):
             f"/admin/agents/{mine.json()['id']}", json={"tools": binding}, headers=admin
         )
         assert patched.status_code == 400, patched.text
+
+
+@pytest.mark.asyncio
+async def test_an_agents_slug_can_be_changed(http_db):
+    admin = _headers(http_db["tenant_id"])
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post("/admin/agents", json={"slug": "first", "name": "A"}, headers=admin)
+        second = await client.post(
+            "/admin/agents", json={"slug": "second", "name": "B"}, headers=admin
+        )
+        agent_id = first.json()["id"]
+        renamed = await client.patch(
+            f"/admin/agents/{agent_id}", json={"slug": "renamed"}, headers=admin
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["slug"] == "renamed"
+        fetched = await client.get(f"/admin/agents/{agent_id}", headers=admin)
+        assert fetched.json()["slug"] == "renamed"
+
+        taken = await client.patch(
+            f"/admin/agents/{agent_id}", json={"slug": second.json()["slug"]}, headers=admin
+        )
+        assert taken.status_code == 400
+        assert "already in use" in taken.json()["detail"]
+        bad = await client.patch(
+            f"/admin/agents/{agent_id}", json={"slug": "Not A Slug!"}, headers=admin
+        )
+        assert bad.status_code == 400
+        same = await client.patch(
+            f"/admin/agents/{agent_id}", json={"slug": "renamed", "name": "A2"}, headers=admin
+        )
+        assert same.status_code == 200 and same.json()["name"] == "A2"

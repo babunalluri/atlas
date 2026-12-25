@@ -358,9 +358,16 @@ async def update_agent(
     session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
     repo = AgentRepository(session, context)
-    config = await repo.update_config(
-        agent_id, name=body.name, description=body.description, category=body.category
-    )
+    try:
+        config = await repo.update_config(
+            agent_id,
+            slug=body.slug,
+            name=body.name,
+            description=body.description,
+            category=body.category,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if config is None:
         raise HTTPException(status_code=404, detail="Agent not found")
     await _check_storages(session, context, body.settings)

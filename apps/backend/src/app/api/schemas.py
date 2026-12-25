@@ -351,6 +351,8 @@ class AgentCreateIn(BaseModel):
 
 
 class AgentUpdateIn(BaseModel):
+    # Checked like a new agent's slug: a bad one is a 400.
+    slug: str | None = Field(default=None, max_length=100)
     name: str | None = None
     description: str | None = None
     # "" clears the category; leaving it out keeps it.
