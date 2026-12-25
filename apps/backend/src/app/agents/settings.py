@@ -95,7 +95,10 @@ def runtime_kwargs(settings: AgentSettings) -> dict[str, Any]:
     if settings.expected_output.strip():
         values["expected_output"] = settings.expected_output.strip()
     if settings.output_schema:
-        values["output_schema"] = settings.output_schema
+        # As a model, so Agno asks each provider for it in that provider's way.
+        from app.agents.output_schema import output_model
+
+        values["output_schema"] = output_model(settings.output_schema)
     if settings.learning:
         values["learning"] = True
         values["add_learnings_to_context"] = True

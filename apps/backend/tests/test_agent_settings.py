@@ -52,11 +52,12 @@ def test_runtime_kwargs():
             learning=True,
         )
     )
+    model = values.pop("output_schema")
+    assert model.model_json_schema()["required"] == SCHEMA.get("required", [])
     assert values == {
         "tool_call_limit": 7,
         "additional_context": "Your goal: Close tickets",
         "expected_output": "A short reply",
-        "output_schema": SCHEMA,
         "learning": True,
         "add_learnings_to_context": True,
     }
@@ -147,7 +148,7 @@ async def test_factory_applies_settings(session, tenant_a, monkeypatch):
         RuntimeRequest(version_id=version.id, session_id="s", preview=True, pin_session=False)
     )
     assert agent.kwargs["tool_call_limit"] == 4
-    assert agent.kwargs["output_schema"] == SCHEMA
+    assert agent.kwargs["output_schema"].model_json_schema()["required"] == ["verdict"]
     assert agent.kwargs["additional_context"] == "Your goal: Judge"
 
 
@@ -419,3 +420,44 @@ async def test_generator_keeps_only_known_tools(http_db, monkeypatch):
             "/admin/agent-assist/generate", json={"prompt": "x" * 20}, headers=end_user
         )
         assert denied.status_code == 403
+
+
+def test_an_output_schema_reaches_the_model_as_a_json_schema_request():
+    """Regression: the saved JSON Schema went to Agno as a dict, which Agno passes
+    to the provider as-is as its response format ({"type": "object", ...}): not a
+    format OpenAI (or any provider) takes, so structured output never happened."""
+    from agno.agent import Agent
+    from agno.agent._response import get_response_format
+    from agno.models.openai import OpenAIChat
+    from agno.run import RunContext
+
+    schema = {
+        "type": "object",
+        "title": "Ticket reply",
+        "properties": {
+            "answer": {"type": "string", "description": "What to tell them"},
+            "score": {"type": "integer"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "status": {"enum": ["open", "closed"]},
+            "owner": {"type": ["string", "null"]},
+            "meta": {"type": "object", "properties": {"source": {"type": "string"}}},
+        },
+        "required": ["answer", "score"],
+    }
+    kwargs = runtime_kwargs(AgentSettings(output_schema=schema))
+    model = OpenAIChat(id="gpt-4.1", api_key="sk-test")
+    agent = Agent(model=model, **kwargs)
+    context = RunContext(run_id="r", session_id="s", output_schema=kwargs["output_schema"])
+    requested = model.get_request_params(
+        response_format=get_response_format(agent, model, context)
+    )["response_format"]
+    assert requested["type"] == "json_schema"
+    sent = requested["json_schema"]["schema"]
+    assert set(sent["properties"]) == {"answer", "score", "tags", "status", "owner", "meta"}
+    assert sent["properties"]["score"]["type"] == "integer"
+
+    parsed = kwargs["output_schema"].model_validate(
+        {"answer": "hi", "score": 2, "tags": ["a"], "status": "open", "owner": None,
+         "meta": {"source": "web"}}
+    )
+    assert parsed.model_dump()["meta"] == {"source": "web"}
