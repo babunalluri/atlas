@@ -119,9 +119,13 @@ def _base(context: TenantContext) -> Select[Any]:
 
 
 def _search(statement: Select[Any], q: str) -> Select[Any]:
-    term = q.strip().lstrip("#")
+    text = q.strip()
+    term = text.lstrip("#")
     if not term:
         return statement
+    if text.startswith("#") and term.isdigit():
+        # "#12" names a ticket; its digits aren't searched for in text and ids.
+        return statement.where(SupportTicket.number == int(term))
     like = f"%{term}%"
     requester = Membership.__table__.alias("requester")
     statement = statement.outerjoin(

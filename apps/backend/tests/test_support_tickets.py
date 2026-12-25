@@ -174,7 +174,9 @@ async def test_list_tabs_counts_and_search(http_db):  # noqa: F811
     admin = _headers(tenant_id)
     async with _client() as client:
         chat = await _raise(client, tenant_id, ids["chat"])
-        slack = await _raise(client, tenant_id, ids["slack"], message="Slack bot is stuck")
+        slack = await _raise(
+            client, tenant_id, ids["slack"], message="Slack bot is stuck since 10:15"
+        )
         await client.post(f"{BASE}/{chat['id']}/work", headers=admin)
 
         page = (await client.get(BASE, headers=admin)).json()
@@ -200,7 +202,11 @@ async def test_list_tabs_counts_and_search(http_db):  # noqa: F811
         assert await numbers(q="stuck") == [2]
         assert await numbers(q="refund order") == [1]  # activity title
         assert await numbers(q="Crew") == [2]  # the team behind the activity
+        # "#N" is that ticket only, even where N appears in another ticket's text;
+        # bare digits search the text too.
         assert await numbers(q="#1") == [1]
+        assert await numbers(q=" #2 ") == [2]
+        assert await numbers(q="10:15") == [2]
         assert await numbers(activity_id=str(ids["slack"])) == [2]
         assert (await client.get(BASE, params={"tab": "nope"}, headers=admin)).status_code == 422
 
