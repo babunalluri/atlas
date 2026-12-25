@@ -1,8 +1,9 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_runtime.run_access import require_run_access
 from app.api.public import workflow_surface
 from app.auth.dependencies import require_tenant
 from app.db.models import Tenant
@@ -69,4 +70,12 @@ async def get_workflow_surface_for_user(
     tenant = await session.get(Tenant, context.tenant_id)
     if not allowed or tenant is None or not tenant.is_active:
         raise HTTPException(status_code=404, detail="Published flow not found")
-    return await workflow_surface(session, context, tenant, config)
+
+    async def may_run_team(team: Any) -> bool:
+        try:
+            await require_run_access(session, context, "team", team.id)
+        except PermissionError:
+            return False
+        return True
+
+    return await workflow_surface(session, context, tenant, config, may_run_team=may_run_team)

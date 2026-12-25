@@ -373,6 +373,54 @@ async def test_people_open_the_chat_page_of_teams_and_flows_they_were_given(http
             assert (await client.get(path, headers=builder)).status_code == status, path
 
 
+@pytest.mark.asyncio
+async def test_a_flow_page_offers_only_the_team_steps_the_viewer_may_run(http_db, monkeypatch):
+    """Regression: a flow's chat page offered every team step to chat with on its
+    own, though running a team a person wasn't given is refused (403)."""
+    monkeypatch.setattr("app.api.public.SessionFactory", http_db["factory"])
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        given, _ = await _published_team(session, admin_ctx, "front-desk")
+        kept, _ = await _published_team(session, admin_ctx, "back-office")
+        flows = WorkflowRepository(session, admin_ctx)
+        flow = await flows.create_config(slug="handoff", name="Handoff")
+        version = await flows.create_draft(
+            config_id=flow.id,
+            mode="sequential",
+            steps=[
+                {"name": "Front", "target_type": "team", "target_config_id": given.id},
+                {"name": "Back", "target_type": "team", "target_config_id": kept.id},
+            ],
+        )
+        await flows.publish(version.id)
+        await _member(session, admin_ctx, "end-1")
+        wings = WingRepository(session, admin_ctx)
+        wing = await wings.create(slug="desk", name="Desk", status=WingStatus.active)
+        await wings.set_members(
+            wing.id, [WingTarget("team", given.id), WingTarget("workflow", flow.id)]
+        )
+        await wings.set_assignments(wing.id, ["end-1"])
+        # Open to the public: the flow and only the back office.
+        flow.public_access = True
+        kept.public_access = True
+        await session.commit()
+
+    def team_steps(response) -> list[str]:
+        assert response.status_code == 200, response.text
+        return [team["stepName"] for team in response.json()["workflow"]["teams"]]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        person = _headers(tenant_id, "end-1", Role.end_user)
+        builder = _headers(tenant_id, "builder-1", Role.builder)
+        page = await client.get("/api/workflows/handoff/surface", headers=person)
+        assert team_steps(page) == ["Front"]
+        page = await client.get("/api/workflows/handoff/surface", headers=builder)
+        assert team_steps(page) == ["Front", "Back"]
+        assert team_steps(await client.get("/public/t/acme/workflows/handoff")) == ["Back"]
+
+
 # ---- custom dashboards and the tool bridge ----------------------------------
 
 

@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -103,9 +104,19 @@ async def team_surface(
 
 
 async def workflow_surface(
-    session: AsyncSession, context: TenantContext, tenant: Any, config: Any
+    session: AsyncSession,
+    context: TenantContext,
+    tenant: Any,
+    config: Any,
+    *,
+    may_run_team: Callable[[Any], Awaitable[bool]],
 ) -> dict[str, object]:
-    """Branding and published metadata for a flow's chat page (see ``team_surface``)."""
+    """Branding and published metadata for a flow's chat page (see ``team_surface``).
+
+    The page offers to chat with each of the flow's team steps on its own; it
+    lists only the teams the viewer may run by themselves (``may_run_team``), as
+    being given a flow is not being given its teams.
+    """
     repo = WorkflowRepository(session, context)
     team_repo = TeamRepository(session, context)
     teams: list[dict[str, object]] = []
@@ -113,7 +124,11 @@ async def workflow_surface(
         if step.target_type != "team" or step.team_config_id is None:
             continue
         team = await team_repo.get_config(step.team_config_id)
-        if team is None:
+        if (
+            team is None
+            or team.published_version_id is None
+            or not await may_run_team(team)
+        ):
             continue
         teams.append(
             {
@@ -153,6 +168,10 @@ async def get_team_chat_surface(tenant_slug: str, team_slug: str) -> dict[str, o
         await session.close()
 
 
+async def _opened_to_the_public(team: Any) -> bool:
+    return is_public(team)
+
+
 @router.get("/t/{tenant_slug}/workflows/{workflow_slug}")
 async def get_workflow_surface(tenant_slug: str, workflow_slug: str) -> dict[str, object]:
     """Return non-sensitive branding and published workflow metadata."""
@@ -161,7 +180,9 @@ async def get_workflow_surface(tenant_slug: str, workflow_slug: str) -> dict[str
         config = await WorkflowRepository(session, context).get_config_by_slug(workflow_slug)
         if not is_public(config):
             raise HTTPException(status_code=404, detail="Published workflow not found")
-        return await workflow_surface(session, context, tenant, config)
+        return await workflow_surface(
+            session, context, tenant, config, may_run_team=_opened_to_the_public
+        )
     finally:
         await session.close()
 
