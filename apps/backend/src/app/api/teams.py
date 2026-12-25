@@ -189,7 +189,14 @@ async def create_team(
 ) -> TeamConfigOut:
     repo = TeamRepository(session, context)
     await _check_knowledge(session, context, body.settings)
-    config = await repo.create_config(slug=body.slug, name=body.name, description=body.description)
+    if await repo.get_config_by_slug(body.slug) is not None:
+        raise HTTPException(status_code=409, detail="A team with that slug already exists")
+    try:
+        config = await repo.create_config(
+            slug=body.slug, name=body.name, description=body.description
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         await repo.create_draft(
             config_id=config.id,

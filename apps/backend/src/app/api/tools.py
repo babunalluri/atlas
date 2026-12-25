@@ -455,11 +455,14 @@ async def create_tool(
     await _validate_custom_python_credential(
         body.kind, body.config, body.credential_id, context, session
     )
+    tools = ToolDefinitionRepository(session, context)
+    if await tools.get_by_slug(body.slug) is not None:
+        raise HTTPException(status_code=409, detail="A tool with that slug already exists")
     values = body.model_dump()
     if body.kind == "tenant_python":
         values["config"] = {**values["config"], "version_status": "draft"}
     try:
-        row = await ToolDefinitionRepository(session, context).create(values)
+        row = await tools.create(values)
     except LookupError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await _sync_tenant_python_draft(row, context, session)

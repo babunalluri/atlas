@@ -258,9 +258,14 @@ async def create_workflow(
     session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
-    config = await repo.create_config(
-        slug=body.slug, name=body.name, description=body.description
-    )
+    if await repo.get_config_by_slug(body.slug) is not None:
+        raise HTTPException(status_code=409, detail="A flow with that slug already exists")
+    try:
+        config = await repo.create_config(
+            slug=body.slug, name=body.name, description=body.description
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if body.steps:
         try:
             await repo.create_draft(
