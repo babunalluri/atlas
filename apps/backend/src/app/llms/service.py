@@ -41,6 +41,14 @@ def parse_llm_model_id(model_id: str) -> uuid.UUID | None:
         raise ValueError("Unknown workspace model") from exc
 
 
+def in_use_message(count: int) -> str:
+    """Why a model in use can't be deleted."""
+    versions = (
+        "1 agent or team version uses" if count == 1 else f"{count} agent or team versions use"
+    )
+    return f"{versions} this model. Switch them to another model first, or turn this one off."
+
+
 class LLMRepository(TenantRepository):
     async def list(self) -> Sequence[TenantLLM]:
         rows = await self.session.scalars(
@@ -148,10 +156,7 @@ class LLMRepository(TenantRepository):
     async def delete(self, row: TenantLLM) -> None:
         in_use = (await self.usage([row.id]))[row.id]
         if in_use:
-            raise ValueError(
-                f"{in_use} agent or team version{'s' if in_use != 1 else ''} use this model. "
-                "Switch them to another model first, or turn this one off."
-            )
+            raise ValueError(in_use_message(in_use))
         await self.session.delete(row)
         await self.session.flush()
         await self.audit(

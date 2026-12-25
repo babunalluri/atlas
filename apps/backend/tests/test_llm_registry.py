@@ -20,7 +20,7 @@ from app.db.models import AgentVersion, Role, TeamVersion, Tenant, TenantLLM
 from app.db.repositories import CredentialRepository
 from app.llms.providers import build_model
 from app.llms.service import TestOutcome as Outcome
-from app.llms.service import assist_model_id, default_model_id
+from app.llms.service import assist_model_id, default_model_id, in_use_message
 from app.main import app
 from app.tenancy.context import TenantContext
 
@@ -201,6 +201,7 @@ async def test_new_teams_use_the_default_and_usage_blocks_delete(http_db):  # no
         assert listed[llm["id"]]["usage_count"] == 2
         blocked = await client.delete(f"/admin/llms/{llm['id']}", headers=admin)
         assert blocked.status_code == 409
+        assert blocked.json()["detail"].startswith("2 agent or team versions use this model.")
 
         # A model that is off cannot be chosen.
         await client.patch(f"/admin/llms/{lite['id']}", json={"active": False}, headers=admin)
@@ -369,3 +370,11 @@ async def test_end_users_cannot_manage_models(http_db):  # noqa: F811
         created = await client.post("/admin/llms", json=llm_values(), headers=user)
         assert created.status_code == 403
         assert (await client.post("/admin/llms/test", json={}, headers=user)).status_code == 403
+
+
+def test_a_model_used_once_says_so_in_good_english():
+    assert in_use_message(1) == (
+        "1 agent or team version uses this model. "
+        "Switch them to another model first, or turn this one off."
+    )
+    assert in_use_message(3).startswith("3 agent or team versions use this model.")
