@@ -82,17 +82,24 @@ export class Api {
   }
 }
 
+/** A seeded account by its key, or any account by its email (all use the seeded password). */
+export type Who = RoleKey | { email: string };
+
+export function emailOf(who: Who): string {
+  return typeof who === "string" ? ACCOUNTS[who].email : who.email;
+}
+
 /** Sign in with the real password check; the response is what /auth/login returns. */
-export async function signInToken(request: APIRequestContext, role: RoleKey): Promise<string> {
+export async function signInToken(request: APIRequestContext, who: Who): Promise<string> {
   const response = await request.post(`${API_URL}/e2e/sign-in`, {
-    data: { email: ACCOUNTS[role].email, password: PASSWORD },
+    data: { email: emailOf(who), password: PASSWORD },
   });
   const body = await json<{ access_token: string }>(response, 200);
   return body.access_token;
 }
 
-export async function apiAs(request: APIRequestContext, role: RoleKey): Promise<Api> {
-  return new Api(request, await signInToken(request, role));
+export async function apiAs(request: APIRequestContext, who: Who): Promise<Api> {
+  return new Api(request, await signInToken(request, who));
 }
 
 /** The test-only endpoints: outbox, scripted model, stand-in data. */
@@ -114,6 +121,14 @@ export class Standins {
       }, { timeout })
       .toBe(true);
     return found!;
+  }
+
+  /** A new person in a new organization with no workspace yet. */
+  async newPerson(options: { platformAdmin?: boolean } = {}): Promise<{ email: string; org_id: string; tag: string }> {
+    return json(
+      await this.request.post(`${API_URL}/e2e/accounts/new`, { data: { platform_admin: Boolean(options.platformAdmin) } }),
+      200,
+    );
   }
 
   async queueModel(answers: ModelAnswer[]): Promise<void> {

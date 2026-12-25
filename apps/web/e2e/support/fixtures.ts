@@ -11,8 +11,7 @@ import path from "node:path";
 
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
 
-import { type RoleKey } from "./accounts";
-import { Api, apiAs as signedApi, signInToken, Standins } from "./api";
+import { Api, apiAs as signedApi, signInToken, Standins, type Who } from "./api";
 import { API_URL, LOCALE } from "./env";
 
 export const RUN_DIR = path.resolve(__dirname, "../.run");
@@ -22,8 +21,8 @@ export const PAGE_VISITS_DIR = path.join(RUN_DIR, "pages");
 export const PLACEHOLDER_IDS = { type: "placeholder-ids" } as const;
 
 type Fixtures = {
-  pageAs: (role: RoleKey) => Promise<Page>;
-  apiAs: (role: RoleKey) => Promise<Api>;
+  pageAs: (who: Who) => Promise<Page>;
+  apiAs: (who: Who) => Promise<Api>;
   anonApi: Api;
   standins: Standins;
 };
@@ -89,12 +88,12 @@ export const test = base.extend<Fixtures>({
     const contexts: BrowserContext[] = [];
     const errors: string[] = [];
     const outside: string[] = [];
-    await use(async (role) => {
+    await use(async (who) => {
       const context = await browser.newContext();
       contexts.push(context);
       await sealOff(context, outside);
       // Signing in through the context's own request sets the refresh cookie in it.
-      await signInToken(context.request, role);
+      await signInToken(context.request, who);
       const page = await context.newPage();
       watch(page, errors);
       return page;
@@ -106,10 +105,10 @@ export const test = base.extend<Fixtures>({
 
   apiAs: async ({ playwright }, use) => {
     const requests: Awaited<ReturnType<typeof playwright.request.newContext>>[] = [];
-    await use(async (role) => {
+    await use(async (who) => {
       const request = await playwright.request.newContext();
       requests.push(request);
-      return signedApi(request, role);
+      return signedApi(request, who);
     });
     for (const request of requests) await request.dispose();
   },

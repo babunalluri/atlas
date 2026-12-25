@@ -29,6 +29,10 @@ class Restore(BaseModel):
     email: str
 
 
+class NewPerson(BaseModel):
+    platform_admin: bool = False
+
+
 class IdpAuthorize(BaseModel):
     authorize_url: str
     account: dict[str, Any] | None = None
@@ -212,3 +216,28 @@ async def restore_account(body: Restore) -> dict[str, bool]:
     for key in [k for k in events if k.startswith(marks)]:
         events.pop(key, None)
     return {"ok": True}
+
+
+@router.post("/accounts/new")
+async def new_person(body: NewPerson) -> dict[str, str]:
+    """A new person in a new organization that has no workspace yet: what someone
+    meets before their workspace exists (onboarding). Each call makes a fresh one, so
+    a test can run again; they all use the seeded password."""
+    import secrets
+
+    from app.e2e import seed
+
+    tag = secrets.token_hex(4)
+    email = f"new-{tag}@fresh-{tag}.example.com"
+    org_id = f"org_e2e_{tag}"
+    async with db_session.SessionFactory() as db:
+        await accounts.create_user(
+            db,
+            email=email,
+            display_name=f"New Person {tag}",
+            password=seed.PASSWORD,
+            org_id=org_id,
+            platform_admin=body.platform_admin,
+        )
+        await db.commit()
+    return {"email": email, "org_id": org_id, "tag": tag}

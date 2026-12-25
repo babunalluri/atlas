@@ -13,7 +13,6 @@
   "/:locale/admin/teams/:teamId",
   "/:locale/admin/tools/:toolId",
   "/:locale/admin/users/:userId",
-  "/:locale/admin/wings/:wingId",
   "/:locale/admin/wings/:wingId/dashboards/:dashboardId",
   "/:locale/admin/workflows/:workflowId",
   "/:locale/embed/:tenantSlug/agent/:agentSlug",

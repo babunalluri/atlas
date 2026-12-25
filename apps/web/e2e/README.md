@@ -68,6 +68,7 @@ E2E mode is `E2E_STANDINS=true` in the API. Settings refuse it outside developme
   | `/e2e/probe` | make one outside call from inside the API |
   | `/e2e/routes` | list every API route |
   | `/e2e/reset` | empty the outbox, fixtures and model queue |
+  | `/e2e/accounts/new` | a new person in a new organization with no workspace yet (onboarding); `platform_admin` to let them create it |
   | `/e2e/accounts/restore` | put one seeded account back as seeded (password, active, no lockout, no linked provider, no sessions) |
   | `/e2e/idp/authorize` | the stand-in provider's sign-in page: answers where the browser goes back to |
 
@@ -109,10 +110,10 @@ Import `test` and the helpers from `support/fixtures.ts`:
 
 | Helper | What it gives you |
 | --- | --- |
-| `pageAs(role)` | a signed-in browser page |
-| `apiAs(role)` | the API as that person |
+| `pageAs(who)` | a signed-in browser page, as a seeded role or `{ email }` |
+| `apiAs(who)` | the API as that person |
 | `anonApi` | the API with no one signed in |
-| `standins` | the outbox, the model queue and stand-in fixtures |
+| `standins` | the outbox, the model queue, stand-in fixtures, and `newPerson()` |
 | `expectRendered(page)` | asserts the page rendered and counts it as covered |
 | `expectRedirect(page, from, to)` | asserts a page forwarded somewhere and counts `from` as covered |
 | `expectSignIn(page)` | asserts the visitor was sent to sign in |
