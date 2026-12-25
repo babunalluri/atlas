@@ -455,7 +455,8 @@ export function ToolEditor({
       setBanner("Complete the required provider fields");
       return;
     }
-    if (form.kind === "tenant_python") {
+    // Only a saved tool has a version that a big change replaces.
+    if (form.kind === "tenant_python" && initial) {
       const nextSource = String(form.config.source_code ?? "");
       if (
         Math.abs(nextSource.length - savedSource.length) > SUBSTANTIAL_SOURCE_DELTA &&
