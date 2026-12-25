@@ -116,18 +116,22 @@ export function KnowledgeEditor({
           const token = await getAccessToken();
           const detail = await getKnowledgeBase(token, base.id);
           if (cancelled) return;
-          setBase(detail);
           const latest = detail.crawls[0] ?? null;
-          setCrawl(latest);
           const indexed = latest ? latest.pages_indexed : -1;
           const finished = !isCrawlActive(latest);
           const changed = indexed !== lastIndexed.current || detail.processing > 0;
+          // Load the list before showing the crawl as ended: that ends this effect,
+          // and a list arriving after it would be dropped.
+          let rows: Source[] | null = null;
           if (finished || (changed && Date.now() - lastLoad >= SOURCES_MS)) {
             lastIndexed.current = indexed;
             lastLoad = Date.now();
-            const rows = await listSources(token, base.id);
-            if (!cancelled) setSources(rows);
+            rows = await listSources(token, base.id);
+            if (cancelled) return;
           }
+          setBase(detail);
+          setCrawl(latest);
+          if (rows) setSources(rows);
         } catch {
           // A missed poll (or a rate-limit answer) is fine; the next one tries again.
         }
