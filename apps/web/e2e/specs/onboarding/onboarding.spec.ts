@@ -1,7 +1,7 @@
 /** Onboarding: a new organization creates its workspace, then the setup guide. */
 import type { Page } from "@playwright/test";
 
-import type { Api } from "../../support/api";
+import { freshWorkspace } from "../../support/build";
 import { at, expect, expectRendered, pathOf, test } from "../../support/fixtures";
 
 type Status = { provisioned: boolean; can_create: boolean; org_id: string | null; tenant_slug: string | null; tenant_name: string | null };
@@ -17,16 +17,6 @@ const TITLES: Record<string, string> = {
   people: "People & Access",
   integrations: "Integrations",
 };
-
-/** A new organization's admin, signed in, with a workspace created through the API. */
-async function freshWorkspace(standins: { newPerson: (o: { platformAdmin?: boolean }) => Promise<{ email: string; tag: string }> }, apiAs: (who: { email: string }) => Promise<Api>) {
-  const person = await standins.newPerson({ platformAdmin: true });
-  const api = await apiAs(person);
-  const name = `Fresh Works ${person.tag}`;
-  const slug = `fresh-works-${person.tag}`;
-  await api.post("/admin/onboarding/workspace", { name, slug }, 201);
-  return { person, api, name, slug };
-}
 
 function stepButton(page: Page, key: string) {
   return page.getByRole("complementary", { name: "Setup steps" }).getByRole("button", { name: new RegExp(`^\\d*\\s*${TITLES[key].replace("&", "\\&")}`) });

@@ -7,7 +7,7 @@
 import { expect } from "@playwright/test";
 
 import { ACCOUNTS, type RoleKey } from "./accounts";
-import type { Api } from "./api";
+import type { Api, Standins } from "./api";
 import { API_URL } from "./env";
 
 let counter = 0;
@@ -19,6 +19,17 @@ export function unique(prefix: string): string {
 }
 
 export type Made = { id: string; slug: string; name: string };
+
+/** A new organization's admin, signed in, with a workspace created through the API.
+ * For tests that change workspace-wide settings other tests would feel. */
+export async function freshWorkspace(standins: Standins, apiAs: (who: { email: string }) => Promise<Api>) {
+  const person = await standins.newPerson({ platformAdmin: true });
+  const api = await apiAs(person);
+  const name = `Fresh Works ${person.tag}`;
+  const slug = `fresh-works-${person.tag}`;
+  await api.post("/admin/onboarding/workspace", { name, slug }, 201);
+  return { person, api, name, slug };
+}
 
 export async function publishedAgent(api: Api, name = "Helper Agent"): Promise<Made> {
   const slug = unique("agent");
