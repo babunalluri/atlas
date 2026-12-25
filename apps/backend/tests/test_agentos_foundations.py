@@ -127,8 +127,9 @@ async def test_approval_resolution_continues_exact_mocked_run(session, tenant_a,
     continued = False
 
     class FakeComponent:
-        async def aget_run_output(self, **kwargs):
-            assert kwargs["run_id"] == "run-continue"
+        # Agno's own signature (Agent, Team and Workflow alike): no user_id.
+        async def aget_run_output(self, run_id: str, session_id: str | None = None):
+            assert run_id == "run-continue"
             return RunOutput(
                 run_id="run-continue",
                 session_id=conversation.runtime_session_id,

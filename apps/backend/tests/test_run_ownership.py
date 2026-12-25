@@ -84,6 +84,34 @@ async def test_cancel_refuses_another_conversations_run():
 
 
 @pytest.mark.asyncio
+async def test_resume_replays_a_stored_run_of_this_conversation(monkeypatch):
+    """Regression: the stored-run lookup passed ``user_id``, which Agno's
+    ``aget_run_output`` doesn't take, so every finished run read "Run not found"."""
+    from types import SimpleNamespace
+
+    from agno.os.managers import event_buffer
+
+    monkeypatch.setattr(event_buffer, "get_run_status", lambda run_id: None)
+    monkeypatch.setattr(run_control, "_event_tools", lambda: (lambda e: dict(e), None))
+    stored = SimpleNamespace(
+        events=[{"event": "RunContent", "content": "kept"}],
+        status=SimpleNamespace(value="completed"),
+    )
+    frames = [
+        _data(frame)
+        async for frame in iter_resume_sse(
+            _Component(stored={("run-old", MINE): stored}),
+            run_id="run-old",
+            session_id=MINE,
+            user_id="u",
+            last_event_index=None,
+        )
+    ]
+    assert frames[0]["event"] == "replay"
+    assert frames[1]["content"] == "kept"
+
+
+@pytest.mark.asyncio
 async def test_resume_refuses_another_conversations_live_run(monkeypatch):
     from agno.os.managers import event_buffer
     from agno.run.base import RunStatus

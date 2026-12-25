@@ -130,10 +130,10 @@ async def resolve_approval(
             )
         )
 
+    # Agno looks a run up by its session alone (the session is this person's).
     run_output = await component.aget_run_output(
         run_id=row.run_id,
         session_id=conversation.runtime_session_id,
-        user_id=conversation.runtime_user_id,
     )
     if run_output is None:
         raise HTTPException(status_code=409, detail="Paused run was not found or expired")

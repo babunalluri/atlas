@@ -254,7 +254,7 @@ async def iter_resume_sse(
         if hasattr(component, "aget_run_output"):
             try:
                 run_output = await component.aget_run_output(
-                    run_id=run_id, session_id=session_id, user_id=user_id
+                    run_id=run_id, session_id=session_id
                 )
             except Exception:  # noqa: BLE001
                 logger.exception("run.resume_fetch_failed")
