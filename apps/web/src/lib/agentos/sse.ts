@@ -401,3 +401,24 @@ export function isTerminalRunEvent(event: RunEventBase): boolean {
 export function isPausedRunEvent(event: RunEventBase): boolean {
   return event.event === "RunPaused";
 }
+
+/**
+ * A flow or team also streams its steps' and members' events, each carrying its
+ * own run id. The first id seen is the run the caller started: keep that one, as
+ * stopping, resuming and approvals all address the run the caller started.
+ */
+export function rootRunId(
+  current: string | null,
+  event: RunEventBase,
+): string | null {
+  if (current) return current;
+  return typeof event.run_id === "string" ? event.run_id : null;
+}
+
+/** True for an event of the run the caller started, not of one of its steps. */
+export function isRootRunEvent(
+  event: RunEventBase,
+  rootId: string | null,
+): boolean {
+  return !rootId || typeof event.run_id !== "string" || event.run_id === rootId;
+}

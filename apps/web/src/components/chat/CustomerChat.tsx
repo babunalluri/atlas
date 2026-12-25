@@ -18,7 +18,9 @@ import { useSurfaceTheme } from "@/components/layout/ThemeToggle";
 import {
   extractTextContent,
   isPausedRunEvent,
+  isRootRunEvent,
   isTerminalRunEvent,
+  rootRunId,
   type RunEventBase,
 } from "@/lib/agentos/sse";
 import {
@@ -339,9 +341,7 @@ export function CustomerChat({
     setStreaming(true);
 
     const trackEvent = (event: RunEventBase, frame?: { id?: string }) => {
-      if (typeof event.run_id === "string") {
-        runIdRef.current = event.run_id;
-      }
+      runIdRef.current = rootRunId(runIdRef.current, event);
       if (frame?.id) {
         lastEventIdRef.current = frame.id;
       }
@@ -374,10 +374,7 @@ export function CustomerChat({
                     ...s,
                     pausedForApproval: true,
                     status: "paused",
-                    lastRunId:
-                      typeof event.run_id === "string"
-                        ? event.run_id
-                        : s.lastRunId,
+                    lastRunId: runIdRef.current ?? s.lastRunId,
                   }
                 : s,
             ),
@@ -401,7 +398,11 @@ export function CustomerChat({
             ),
           );
         }
-        if (isTerminalRunEvent(event) && event.event === "RunCompleted") {
+        if (
+          isTerminalRunEvent(event) &&
+          event.event === "RunCompleted" &&
+          isRootRunEvent(event, runIdRef.current)
+        ) {
           const sources = sourceLabels(event.references ?? event.citations);
           setMessages((prev) =>
             prev.map((m) =>
@@ -425,10 +426,7 @@ export function CustomerChat({
                     ...s,
                     pausedForApproval: false,
                     status: "completed",
-                    lastRunId:
-                      typeof event.run_id === "string"
-                        ? event.run_id
-                        : s.lastRunId,
+                    lastRunId: runIdRef.current ?? s.lastRunId,
                   }
                 : s,
             ),
@@ -510,7 +508,11 @@ export function CustomerChat({
                 );
               }
             }
-            if (isTerminalRunEvent(event) && event.event === "RunCompleted") {
+            if (
+              isTerminalRunEvent(event) &&
+              event.event === "RunCompleted" &&
+              isRootRunEvent(event, runIdRef.current)
+            ) {
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantId

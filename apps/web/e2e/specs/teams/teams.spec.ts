@@ -685,7 +685,14 @@ test.describe("running teams", () => {
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await expect(stop).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText("streaming", { exact: true })).toBeVisible();
+    // Once the answer is arriving the chat knows the run, so Stop reaches the server too.
+    await expect(page.getByText(/^this answer\b/)).toBeVisible({ timeout: 20_000 });
+    const cancels: number[] = [];
+    page.on("response", (r) => {
+      if (/\/v1\/teams\/tenant-team\/runs\/[^/]+\/cancel$/.test(new URL(r.url()).pathname)) cancels.push(r.status());
+    });
     await stop.click();
+    await expect.poll(() => cancels, { timeout: 20_000 }).toEqual([200]);
     await expect(page.getByText("cancelled", { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
     await expect(page.getByText("this answer takes a long while to arrive", { exact: true })).toHaveCount(0);

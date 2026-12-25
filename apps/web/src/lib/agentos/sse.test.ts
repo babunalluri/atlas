@@ -4,9 +4,11 @@ import {
   decodeRunEvent,
   extractTextContent,
   isPausedRunEvent,
+  isRootRunEvent,
   isTerminalRunEvent,
   parseSseChunk,
   parseSseFrame,
+  rootRunId,
   streamAgentRun,
   SseError,
 } from "@/lib/agentos/sse";
@@ -209,5 +211,34 @@ describe("streamAgentRun", () => {
         onEvent: () => undefined,
       }),
     ).rejects.toMatchObject({ status: 401, name: "SseError" });
+  });
+});
+
+describe("rootRunId", () => {
+  it("keeps the run the caller started while steps stream their own runs", () => {
+    const events = [
+      { event: "RunStarted", run_id: "flow-run" },
+      { event: "RunStarted", run_id: "step-1-run", step_name: "One" },
+      { event: "RunContent", run_id: "step-1-run", content: "hi" },
+      { event: "RunCompleted", run_id: "step-1-run", step_name: "One" },
+      { event: "RunContent" },
+    ];
+    let root: string | null = null;
+    for (const event of events) root = rootRunId(root, event);
+    expect(root).toBe("flow-run");
+  });
+
+  it("waits for the first event that names a run", () => {
+    expect(rootRunId(null, { event: "RunContent" })).toBeNull();
+    expect(rootRunId(null, { event: "RunStarted", run_id: "r" })).toBe("r");
+  });
+});
+
+describe("isRootRunEvent", () => {
+  it("tells the run the caller started from its steps", () => {
+    expect(isRootRunEvent({ event: "RunCompleted", run_id: "flow-run" }, "flow-run")).toBe(true);
+    expect(isRootRunEvent({ event: "RunCompleted", run_id: "step-run" }, "flow-run")).toBe(false);
+    expect(isRootRunEvent({ event: "RunCompleted" }, "flow-run")).toBe(true);
+    expect(isRootRunEvent({ event: "RunCompleted", run_id: "any" }, null)).toBe(true);
   });
 });
