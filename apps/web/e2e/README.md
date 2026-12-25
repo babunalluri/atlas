@@ -118,6 +118,7 @@ Import `test` and the helpers from `support/fixtures.ts`:
 | `standins` | the outbox, the model queue, stand-in fixtures, and `newPerson()` |
 | `expectRendered(page)` | asserts the page rendered and counts it as covered |
 | `expectRedirect(page, from, to)` | asserts a page forwarded somewhere and counts `from` as covered |
+| `expectAlwaysNotFound(page)` | only for a page whose code is just `notFound()`: asserts the 404 screen and counts it as covered |
 | `expectSignIn(page)` | asserts the visitor was sent to sign in |
 
 To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT. `runTeam(api, teamId, message)` and `runFlow(api, flowId, message)` run a team or a flow the way the workspace chat does and return its events; `answerOf(events)` is what it answered. To act on a run while it's going (stop it, reconnect to it), `openRun(api, kind, configId, message)` starts one and reads its events as they come: `until(condition)`, `rest()`, or `drop()` to hang up. A flow streams its steps' events too, each with its own `run_id` and a `step_name`; the first event's `run_id` is the flow's.
@@ -133,7 +134,7 @@ At the end of `npm run test:e2e`, `support/guard.ts` fails the run when any of t
 1. **A case has no passing test.** This applies to every case in `catalogue/` whose module is `done: true`. A test names its case in the title.
 2. **A test names an unknown case.** The id in its title isn't in the catalogue.
 3. **A page or API route has no coverage and isn't pending.**
-   - A page counts when a passing test asserted it rendered with real ids (`expectRendered` / `expectRedirect`).
+   - A page counts when a passing test asserted it rendered with real ids (`expectRendered` / `expectRedirect`, or `expectAlwaysNotFound` for a page that is only a 404).
    - An API route counts when it answered with 2xx or 3xx during the run.
 4. **A pending entry is out of date.** It is covered now, or it no longer exists; take it off the list.
 

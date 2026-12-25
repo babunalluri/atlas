@@ -168,6 +168,15 @@ export async function expectRendered(page: Page): Promise<void> {
   recordPageCovered(page.url());
 }
 
+/**
+ * Only for a page whose code is nothing but `notFound()` (kept so old links get
+ * a proper 404): it shows the 404 screen, which is all it does. Counts as covered.
+ */
+export async function expectAlwaysNotFound(page: Page): Promise<void> {
+  await expect(page.getByText("This page does not exist.")).toBeVisible({ timeout: 20_000 });
+  recordPageCovered(page.url());
+}
+
 /** A page that only forwards: it reached `target` (a path or pattern). Counts `from` as covered. */
 export async function expectRedirect(page: Page, from: string, target: string | RegExp): Promise<void> {
   await expect

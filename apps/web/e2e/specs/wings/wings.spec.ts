@@ -54,7 +54,7 @@ test.describe("building wings", () => {
     await expectRendered(page);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByLabel("Name", { exact: true }).fill(name);
     await dialog.getByLabel("Designation").fill("Owns the pipeline");
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
     await expect.poll(() => pathOf(page), { timeout: 20_000 }).toMatch(new RegExp(`^${at("/admin/wings/")}[0-9a-f-]{36}$`));
@@ -278,7 +278,7 @@ test.describe("dashboards", () => {
       }
       ReactDOM.createRoot(document.getElementById("root")).render(h(App));
     </script></body></html>`;
-    await page.getByLabel("Name").fill("Pipeline");
+    await page.locator("#dash-name").fill("Pipeline");
     await page.locator("#dash-html").fill(html);
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await expect.poll(() => pathOf(page), { timeout: 20_000 }).toMatch(new RegExp(`^${at(`/admin/wings/${made.id}/dashboards/`)}[0-9a-f-]{36}$`));

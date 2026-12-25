@@ -1,6 +1,5 @@
 [
   "/:locale/admin/activities/:activityId",
-  "/:locale/admin/agents/:agentId",
   "/:locale/admin/evals/:evalId",
   "/:locale/admin/impressions/:impressionId",
   "/:locale/admin/knowledge/:kbId",
@@ -12,8 +11,6 @@
   "/:locale/admin/support-tickets/:ticketId",
   "/:locale/admin/tools/:toolId",
   "/:locale/admin/users/:userId",
-  "/:locale/embed/:tenantSlug/agent/:agentSlug",
   "/:locale/embed/:tenantSlug/team/:teamSlug",
-  "/:locale/embed/:tenantSlug/workflow/:workflowSlug",
-  "/:locale/t/:tenantSlug/chat/:agentSlug"
+  "/:locale/embed/:tenantSlug/workflow/:workflowSlug"
 ]
