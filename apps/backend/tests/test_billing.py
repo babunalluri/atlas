@@ -175,3 +175,35 @@ async def test_scheduler_only_debits_tenant_wallet(session, tenant_a):
     )
     assert wallet_available(user_wallet) == user_before
     assert wallet_available(tenant_wallet) < tenant_before
+
+
+@pytest.mark.asyncio
+async def test_two_first_runs_at_once_share_one_wallet(session, tenant_a, monkeypatch):
+    """Regression: a person's first two runs starting at the same moment both
+    created their wallet (and their organization's plan); the second broke the
+    unique constraint and the run failed with a server error."""
+    billing = BillingService(session, tenant_a)
+    plan = await billing.ensure_default_tenant_plan(tenant_a.tenant_id)
+    wallet = await billing.provision_user_wallet(tenant_a.tenant_id, "user_racing")
+
+    # The other request looked before the first one's rows were there.
+    real_scalar = session.scalar
+    missed = {"done": False}
+
+    async def miss_once(statement, *args, **kwargs):
+        if not missed["done"]:
+            missed["done"] = True
+            return None
+        return await real_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalar", miss_once)
+    assert (await billing.ensure_default_tenant_plan(tenant_a.tenant_id)).id == plan.id
+    missed["done"] = False
+    again = await billing.get_or_create_wallet(
+        tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing", plan=plan
+    )
+    assert again.id == wallet.id
+    # The session is still usable afterwards.
+    assert (await billing.get_wallet(
+        tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing"
+    )).id == wallet.id

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.billing.metering import credits_for_tokens, extract_token_metrics
@@ -14,6 +16,8 @@ from app.core.settings import Settings, get_settings
 from app.db.models import BillingLedgerEntry, BillingPlan, BillingWallet
 from app.db.repositories import new_id
 from app.tenancy.context import TenantContext
+
+_Row = TypeVar("_Row", BillingPlan, BillingWallet)
 
 logger = get_logger(__name__)
 
@@ -64,6 +68,22 @@ class BillingService:
         self.context = context
         self.settings = settings or get_settings()
 
+    async def _add_unless_taken(
+        self, row: _Row, existing: Callable[[], Awaitable[_Row | None]]
+    ) -> _Row:
+        """Insert ``row``, or, when a request running at the same moment (two
+        first runs at once) inserted the same one first, use theirs."""
+        try:
+            async with self.session.begin_nested():
+                self.session.add(row)
+                await self.session.flush()
+        except IntegrityError:
+            found = await existing()
+            if found is None:
+                raise
+            return found
+        return row
+
     async def ensure_default_platform_plan(self) -> BillingPlan:
         row = await self.session.scalar(
             select(BillingPlan).where(
@@ -101,9 +121,17 @@ class BillingService:
             **self.DEFAULT_TENANT_PLAN,
             is_active=True,
         )
-        self.session.add(plan)
-        await self.session.flush()
-        return plan
+
+        async def existing() -> BillingPlan | None:
+            return await self.session.scalar(
+                select(BillingPlan).where(
+                    BillingPlan.scope == "tenant",
+                    BillingPlan.tenant_id == tenant_id,
+                    BillingPlan.slug == self.DEFAULT_TENANT_PLAN["slug"],
+                )
+            )
+
+        return await self._add_unless_taken(plan, existing)
 
     async def get_wallet(
         self,
@@ -146,8 +174,16 @@ class BillingService:
             period_start=datetime.now(UTC) if plan else None,
             period_end=(datetime.now(UTC) + timedelta(days=30)) if plan else None,
         )
-        self.session.add(wallet)
-        await self.session.flush()
+
+
+        async def existing() -> BillingWallet | None:
+            return await self.get_wallet(
+                tenant_id=tenant_id, owner_type=owner_type, owner_id=owner_id
+            )
+
+        made = await self._add_unless_taken(wallet, existing)
+        if made is not wallet:
+            return made
         if starter_credits:
             await self._append_ledger(
                 wallet,
