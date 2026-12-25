@@ -54,6 +54,10 @@ npm run typecheck:web
 
 # Refresh OpenAPI artifact used by packages/contracts
 npm run generate:contracts
+
+# End-to-end suite (Playwright + Chrome, every outside service a stand-in);
+# needs a local Postgres. See apps/web/e2e/README.md.
+cd apps/web && npm run test:e2e
 ```
 
 ## Custom Python tools

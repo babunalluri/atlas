@@ -1,0 +1,148 @@
+/**
+ * The suite's test object. Every page opened through it:
+ * - fails the test on an uncaught script error;
+ * - records the URLs it reached, for the page coverage guard.
+ *
+ * Use `pageAs("member")` for a signed-in browser, `apiAs("tenantAdmin")` for API
+ * calls as someone, and `standins` for the outbox and the scripted model.
+ */
+import { appendFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+
+import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
+
+import { type RoleKey } from "./accounts";
+import { Api, apiAs as signedApi, signInToken, Standins } from "./api";
+import { API_URL, LOCALE } from "./env";
+
+export const RUN_DIR = path.resolve(__dirname, "../.run");
+export const PAGE_VISITS_DIR = path.join(RUN_DIR, "pages");
+
+/** Mark a test whose URLs use made-up ids: they don't count as covering a page. */
+export const PLACEHOLDER_IDS = { type: "placeholder-ids" } as const;
+
+type Fixtures = {
+  pageAs: (role: RoleKey) => Promise<Page>;
+  apiAs: (role: RoleKey) => Promise<Api>;
+  anonApi: Api;
+  standins: Standins;
+};
+
+function watch(page: Page, errors: string[]): void {
+  page.on("pageerror", (error) => errors.push(`${page.url()}: ${error.message}`));
+}
+
+/** Count the page now showing as covered by this test (see the guard). */
+export function recordPageCovered(url: string): void {
+  const info = test.info();
+  mkdirSync(PAGE_VISITS_DIR, { recursive: true });
+  appendFileSync(
+    path.join(PAGE_VISITS_DIR, `worker-${info.workerIndex}.jsonl`),
+    `${JSON.stringify({ testId: info.testId, url })}\n`,
+  );
+}
+
+export const test = base.extend<Fixtures>({
+  page: async ({ page }, use) => {
+    const errors: string[] = [];
+    watch(page, errors);
+    await use(page);
+    expect(errors, "uncaught errors in the page").toEqual([]);
+  },
+
+  pageAs: async ({ browser }, use) => {
+    const contexts: BrowserContext[] = [];
+    const errors: string[] = [];
+    await use(async (role) => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      // Signing in through the context's own request sets the refresh cookie in it.
+      await signInToken(context.request, role);
+      const page = await context.newPage();
+      watch(page, errors);
+      return page;
+    });
+    for (const context of contexts) await context.close();
+    expect(errors, "uncaught errors in the page").toEqual([]);
+  },
+
+  apiAs: async ({ playwright }, use) => {
+    const requests: Awaited<ReturnType<typeof playwright.request.newContext>>[] = [];
+    await use(async (role) => {
+      const request = await playwright.request.newContext();
+      requests.push(request);
+      return signedApi(request, role);
+    });
+    for (const request of requests) await request.dispose();
+  },
+
+  anonApi: async ({ request }, use) => {
+    await use(new Api(request));
+  },
+
+  standins: async ({ request }, use) => {
+    await use(new Standins(request));
+  },
+});
+
+export { expect };
+
+/** A path in the app, with the locale in front: at("/admin/teams") → /en/admin/teams. */
+export function at(pathname: string): string {
+  return `/${LOCALE}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
+}
+
+/**
+ * Wait until the page has finished loading and redirecting: the network is quiet
+ * and the URL has stopped changing.
+ */
+export async function settle(page: Page): Promise<void> {
+  await page.waitForLoadState("load");
+  await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+  let last = page.url();
+  let stableSince = Date.now();
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(150);
+    const now = page.url();
+    if (now !== last) {
+      last = now;
+      stableSince = Date.now();
+      await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
+    } else if (Date.now() - stableSince >= 600) {
+      return;
+    }
+  }
+}
+
+export function pathOf(page: Page): string {
+  return new URL(page.url()).pathname;
+}
+
+/**
+ * The page rendered: no crash screen and no 404 screen. It then counts as covered
+ * (unless the test is marked PLACEHOLDER_IDS).
+ */
+export async function expectRendered(page: Page): Promise<void> {
+  await settle(page);
+  await expect(page.getByText("This page could not load")).toHaveCount(0);
+  await expect(page.getByText("This page does not exist.")).toHaveCount(0);
+  recordPageCovered(page.url());
+}
+
+/** A page that only forwards: it reached `target` (a path or pattern). Counts `from` as covered. */
+export async function expectRedirect(page: Page, from: string, target: string | RegExp): Promise<void> {
+  await expect
+    .poll(() => pathOf(page), { timeout: 20_000, message: `${from} should forward to ${target}` })
+    .toMatch(typeof target === "string" ? new RegExp(`^${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) : target);
+  await settle(page);
+  recordPageCovered(new URL(from, page.url()).toString());
+}
+
+/** Signed-out visitors land on the home page with the sign-in dialog open. */
+export async function expectSignIn(page: Page): Promise<void> {
+  await expect.poll(() => pathOf(page), { timeout: 20_000 }).toBe(`/${LOCALE}`);
+  await expect(page.locator("input[type=password]").first()).toBeVisible();
+}
+
+export { API_URL };
