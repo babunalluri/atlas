@@ -1,5 +1,5 @@
 import { CustomerChat } from "@/components/chat/CustomerChat";
-import { getPublicTeamChatSurface } from "@/lib/api/admin";
+import { getTeamChatSurface } from "@/lib/api/chat-surface";
 import { AsyncView, notFound, type PageProps } from "@/lib/router";
 
 export default function CustomerTeamChatPage({
@@ -9,7 +9,7 @@ export default function CustomerTeamChatPage({
     <AsyncView
       auth={false}
       load={async () => {
-        const surface = await getPublicTeamChatSurface(params.tenantSlug, params.teamSlug).catch(() =>
+        const surface = await getTeamChatSurface(params.tenantSlug, params.teamSlug).catch(() =>
           notFound(),
         );
         return <CustomerChat surface={surface} />;

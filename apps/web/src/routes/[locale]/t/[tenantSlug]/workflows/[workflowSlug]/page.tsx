@@ -1,5 +1,5 @@
 import { CustomerChat } from "@/components/chat/CustomerChat";
-import { getPublicWorkflowSurface } from "@/lib/api/admin";
+import { getWorkflowChatSurface } from "@/lib/api/chat-surface";
 import { AsyncView, notFound, type PageProps } from "@/lib/router";
 
 export default function CustomerWorkflowPage({
@@ -9,7 +9,7 @@ export default function CustomerWorkflowPage({
     <AsyncView
       auth={false}
       load={async () => {
-        const surface = await getPublicWorkflowSurface(params.tenantSlug, params.workflowSlug).catch(() =>
+        const surface = await getWorkflowChatSurface(params.tenantSlug, params.workflowSlug).catch(() =>
           notFound(),
         );
         return <CustomerChat surface={surface} />;

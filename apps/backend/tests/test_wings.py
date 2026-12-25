@@ -306,6 +306,73 @@ async def test_wing_http_flow_and_end_user_portal(http_db):
         assert (await client.get("/api/teams/available", headers=end_user)).json() == []
 
 
+@pytest.mark.asyncio
+async def test_people_open_the_chat_page_of_teams_and_flows_they_were_given(http_db, monkeypatch):
+    """Regression: the chat page of a team or flow a person was given (not open to
+    the public) said "This page does not exist": it only used the public lookup."""
+    monkeypatch.setattr("app.api.public.SessionFactory", http_db["factory"])
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        team, agent = await _published_team(session, admin_ctx, "front-desk")
+        flow = await _published_workflow(session, admin_ctx, "intake", agent.id)
+        teams = TeamRepository(session, admin_ctx)
+        draft = await teams.create_config(slug="draft-team", name="Draft")
+        other, _ = await _published_team(session, admin_ctx, "back-office")
+        await _member(session, admin_ctx, "end-1")
+        await _member(session, admin_ctx, "end-2")
+        wings = WingRepository(session, admin_ctx)
+        wing = await wings.create(slug="desk", name="Desk", status=WingStatus.active)
+        await wings.set_members(
+            wing.id,
+            [
+                WingTarget("team", team.id),
+                WingTarget("workflow", flow.id),
+                WingTarget("team", draft.id),
+            ],
+        )
+        await wings.set_assignments(wing.id, ["end-1"])
+        await session.commit()
+
+    given = _headers(tenant_id, "end-1", Role.end_user)
+    not_given = _headers(tenant_id, "end-2", Role.end_user)
+    builder = _headers(tenant_id, "builder-1", Role.builder)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Not open to the public: the public page stays closed.
+        assert (await client.get("/public/t/acme/teams/front-desk")).status_code == 404
+        assert (await client.get("/public/t/acme/workflows/intake")).status_code == 404
+
+        page = await client.get("/api/teams/front-desk/surface", headers=given)
+        assert page.status_code == 200, page.text
+        assert page.json()["team"]["id"] == str(team.id)
+        assert page.json()["tenant"]["slug"] == "acme"
+        flow_page = await client.get("/api/workflows/intake/surface", headers=given)
+        assert flow_page.status_code == 200, flow_page.text
+        assert flow_page.json()["workflow"]["id"] == str(flow.id)
+
+        # Not given, not published, or not there: all the same "not found".
+        for path, headers in (
+            ("/api/teams/back-office/surface", given),
+            ("/api/teams/draft-team/surface", given),
+            ("/api/teams/nothing/surface", given),
+            ("/api/teams/front-desk/surface", not_given),
+            ("/api/workflows/intake/surface", not_given),
+        ):
+            refused = await client.get(path, headers=headers)
+            assert refused.status_code == 404, path
+            assert refused.json() == {"detail": refused.json()["detail"]}
+        assert (await client.get("/api/teams/front-desk/surface")).status_code == 401
+
+        # Builders open every published team and flow.
+        for path, status in (
+            ("/api/teams/back-office/surface", 200),
+            ("/api/workflows/intake/surface", 200),
+            ("/api/teams/draft-team/surface", 404),
+        ):
+            assert (await client.get(path, headers=builder)).status_code == status, path
+
+
 # ---- custom dashboards and the tool bridge ----------------------------------
 
 

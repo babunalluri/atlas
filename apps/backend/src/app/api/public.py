@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,9 +13,9 @@ from app.db.repositories import (
     WorkflowRepository,
 )
 from app.db.session import SessionFactory, tenant_session
+from app.public_access import is_public
 from app.teams.settings import parse_settings
 from app.tenancy.context import TenantContext
-from app.public_access import is_public
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -55,6 +55,91 @@ async def get_chat_surface(tenant_slug: str, agent_slug: str) -> dict[str, objec
     raise HTTPException(status_code=404, detail=_PUBLIC_AGENT_DISABLED)
 
 
+def _tenant_branding(tenant: Any) -> dict[str, object]:
+    branding = tenant.branding or {}
+    return {
+        "name": tenant.name,
+        "slug": tenant.slug,
+        "primaryColor": branding.get("primaryColor", "#0f766e"),
+        "accentColor": branding.get("accentColor", "#5eead4"),
+        "logoUrl": branding.get("logoUrl"),
+        "tagline": branding.get("tagline"),
+    }
+
+
+async def team_surface(
+    session: AsyncSession, context: TenantContext, tenant: Any, config: Any
+) -> dict[str, object]:
+    """Branding and published metadata for a team's chat page (nothing sensitive).
+
+    The caller decides who may see it: the public route only for teams opened to
+    the public, the signed-in route only for teams the person may run.
+    """
+    published = await TeamRepository(session, context).get_version(config.published_version_id)
+    settings = parse_settings(published.settings if published else None)
+    branding = tenant.branding or {}
+    return {
+        "tenant": _tenant_branding(tenant),
+        "team": {
+            "id": str(config.id),
+            "name": config.name,
+            "slug": config.slug,
+            "description": config.description or "",
+            "welcomeMessage": branding.get(
+                "teamWelcomeMessage",
+                f"Hi, we're {config.name}. How can our specialists help?",
+            ),
+            "suggestedActions": [
+                {
+                    "label": action.label,
+                    "description": action.description,
+                    "prompt": action.prompt,
+                }
+                for action in settings.suggestive_actions
+                if action.active
+            ],
+        },
+    }
+
+
+async def workflow_surface(
+    session: AsyncSession, context: TenantContext, tenant: Any, config: Any
+) -> dict[str, object]:
+    """Branding and published metadata for a flow's chat page (see ``team_surface``)."""
+    repo = WorkflowRepository(session, context)
+    team_repo = TeamRepository(session, context)
+    teams: list[dict[str, object]] = []
+    for step in await repo.steps(config.published_version_id):
+        if step.target_type != "team" or step.team_config_id is None:
+            continue
+        team = await team_repo.get_config(step.team_config_id)
+        if team is None:
+            continue
+        teams.append(
+            {
+                "id": str(team.id),
+                "name": team.name,
+                "slug": team.slug,
+                "stepName": step.name,
+            }
+        )
+    branding = tenant.branding or {}
+    return {
+        "tenant": _tenant_branding(tenant),
+        "workflow": {
+            "id": str(config.id),
+            "name": config.name,
+            "slug": config.slug,
+            "description": config.description or "",
+            "welcomeMessage": branding.get(
+                "workflowWelcomeMessage",
+                f"Hi, I'm the {config.name} workflow. What should we work on?",
+            ),
+            "teams": teams,
+        },
+    }
+
+
 @router.get("/t/{tenant_slug}/teams/{team_slug}")
 async def get_team_chat_surface(tenant_slug: str, team_slug: str) -> dict[str, object]:
     """Return non-sensitive branding and published team metadata."""
@@ -63,40 +148,7 @@ async def get_team_chat_surface(tenant_slug: str, team_slug: str) -> dict[str, o
         config = await TeamRepository(session, context).get_config_by_slug(team_slug)
         if not is_public(config):
             raise HTTPException(status_code=404, detail="Published team not found")
-        published = await TeamRepository(session, context).get_version(
-            config.published_version_id
-        )
-        settings = parse_settings(published.settings if published else None)
-        branding = tenant.branding or {}
-        return {
-            "tenant": {
-                "name": tenant.name,
-                "slug": tenant.slug,
-                "primaryColor": branding.get("primaryColor", "#0f766e"),
-                "accentColor": branding.get("accentColor", "#5eead4"),
-                "logoUrl": branding.get("logoUrl"),
-                "tagline": branding.get("tagline"),
-            },
-            "team": {
-                "id": str(config.id),
-                "name": config.name,
-                "slug": config.slug,
-                "description": config.description or "",
-                "welcomeMessage": branding.get(
-                    "teamWelcomeMessage",
-                    f"Hi, we're {config.name}. How can our specialists help?",
-                ),
-                "suggestedActions": [
-                    {
-                        "label": action.label,
-                        "description": action.description,
-                        "prompt": action.prompt,
-                    }
-                    for action in settings.suggestive_actions
-                    if action.active
-                ],
-            },
-        }
+        return await team_surface(session, context, tenant, config)
     finally:
         await session.close()
 
@@ -106,48 +158,10 @@ async def get_workflow_surface(tenant_slug: str, workflow_slug: str) -> dict[str
     """Return non-sensitive branding and published workflow metadata."""
     session, tenant, context = await _public_tenant_context(tenant_slug)
     try:
-        repo = WorkflowRepository(session, context)
-        config = await repo.get_config_by_slug(workflow_slug)
+        config = await WorkflowRepository(session, context).get_config_by_slug(workflow_slug)
         if not is_public(config):
             raise HTTPException(status_code=404, detail="Published workflow not found")
-        branding = tenant.branding or {}
-        team_repo = TeamRepository(session, context)
-        teams: list[dict[str, object]] = []
-        for step in await repo.steps(config.published_version_id):
-            if step.target_type != "team" or step.team_config_id is None:
-                continue
-            team = await team_repo.get_config(step.team_config_id)
-            if team is None:
-                continue
-            teams.append(
-                {
-                    "id": str(team.id),
-                    "name": team.name,
-                    "slug": team.slug,
-                    "stepName": step.name,
-                }
-            )
-        return {
-            "tenant": {
-                "name": tenant.name,
-                "slug": tenant.slug,
-                "primaryColor": branding.get("primaryColor", "#0f766e"),
-                "accentColor": branding.get("accentColor", "#5eead4"),
-                "logoUrl": branding.get("logoUrl"),
-                "tagline": branding.get("tagline"),
-            },
-            "workflow": {
-                "id": str(config.id),
-                "name": config.name,
-                "slug": config.slug,
-                "description": config.description or "",
-                "welcomeMessage": branding.get(
-                    "workflowWelcomeMessage",
-                    f"Hi, I'm the {config.name} workflow. What should we work on?",
-                ),
-                "teams": teams,
-            },
-        }
+        return await workflow_surface(session, context, tenant, config)
     finally:
         await session.close()
 
