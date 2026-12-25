@@ -653,8 +653,7 @@ async def resume_public_workflow(
                     existing.workflow_version_id or config.published_version_id
                 )
                 workflow = await WorkflowFactoryService(
-                    AgentFactoryService(session, context),
-                    TeamFactoryService(AgentFactoryService(session, context)),
+                    AgentFactoryService(session, context)
                 ).create(
                     WorkflowRuntimeRequest(
                         version_id=resolved_version_id,
@@ -789,8 +788,7 @@ async def cancel_public_workflow(
                 existing.workflow_version_id or config.published_version_id
             )
             workflow = await WorkflowFactoryService(
-                AgentFactoryService(session, context),
-                TeamFactoryService(AgentFactoryService(session, context)),
+                AgentFactoryService(session, context)
             ).create(
                 WorkflowRuntimeRequest(
                     version_id=resolved_version_id,

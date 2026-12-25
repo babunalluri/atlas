@@ -1620,8 +1620,7 @@ def create_app() -> FastAPI:
                     if resolved is None:
                         raise ValueError("version_id or workflow_config_id is required")
                     component = await WorkflowFactoryService(
-                        AgentFactoryService(session, context),
-                        TeamFactoryService(AgentFactoryService(session, context)),
+                        AgentFactoryService(session, context)
                     ).create(
                         WorkflowRuntimeRequest(
                             version_id=uuid.UUID(resolved),
