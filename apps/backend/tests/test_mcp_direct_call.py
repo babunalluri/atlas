@@ -149,3 +149,49 @@ async def test_an_unreachable_mcp_server_is_a_clear_error(mcp_tool, monkeypatch,
     with pytest.raises(DirectCallError, match="Could not connect to the MCP server") as failed:
         await describe_tool_functions(session, tenant_a, tool)
     assert failed.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_a_failed_mcp_connection_is_let_go_cleanly(monkeypatch, session, tenant_a):
+    """Agno leaves a half-open MCP client behind when connecting fails; its task group
+    then cancelled the request that tried, turning a clear error into a 500."""
+    import asyncio
+
+    import httpx
+
+    from app.tools import providers
+
+    def redirecting_client(headers=None, timeout=None, auth=None):
+        def answer(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(307, headers={"location": "https://elsewhere.example.org/mcp"})
+
+        return httpx.AsyncClient(
+            headers=headers, transport=httpx.MockTransport(answer), follow_redirects=False
+        )
+
+    monkeypatch.setattr(providers, "no_redirect_mcp_client", redirecting_client)
+    config = MCPConfig.model_validate(
+        {"url": "https://mcp.example.com/mcp", "include_tools": ["lookup_order"]}
+    )
+    toolkit = MCPProvider()._toolkit(config, {}, "")
+
+    async def build_tool(self, binding, *, prefer_draft=False):
+        return [toolkit]
+
+    monkeypatch.setattr(
+        "app.agent_runtime.factory.AgentFactoryService._build_tool", build_tool
+    )
+    tool = SimpleNamespace(id=uuid.uuid4(), active=True, approval_required=False)
+
+    async def request() -> str:
+        try:
+            await describe_tool_functions(session, tenant_a, tool)
+        except DirectCallError as exc:
+            # The request goes on to answer: nothing left behind cancels it.
+            await asyncio.sleep(0.05)
+            return f"{exc.status_code} {exc}"
+        return "connected"
+
+    assert await asyncio.wait_for(asyncio.create_task(request()), 10) == (
+        "502 Could not connect to the MCP server"
+    )

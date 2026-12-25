@@ -10,6 +10,7 @@ flow applies.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 from collections.abc import Callable
@@ -109,10 +110,32 @@ def _signature_from_schema(parameters: dict[str, Any]) -> inspect.Signature | No
     )
 
 
+async def _let_go(toolkit: Any) -> None:
+    """Exit a half-open MCP connection in this task.
+
+    Agno leaves a failed connection half open, and its close() skips a toolkit that
+    never initialized. Left behind, the MCP client's task group cancels the request
+    that tried. Leaving the session re-raises the cancellation the failed transport
+    started; leaving the transport's own scope takes it back.
+    """
+    for name in ("_session_context", "_context"):
+        entered = getattr(toolkit, name, None)
+        setattr(toolkit, name, None)
+        if entered is None:
+            continue
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await entered.__aexit__(None, None, None)
+    toolkit.session = None
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        # Someone else cancelled this task meanwhile: that one stands.
+        raise asyncio.CancelledError
+
+
 async def _connected(toolkit: Any) -> None:
     await toolkit.connect()
     if not getattr(toolkit, "_initialized", False):
-        await toolkit.close()
+        await _let_go(toolkit)
         raise DirectCallError("Could not connect to the MCP server", status_code=502)
 
 
