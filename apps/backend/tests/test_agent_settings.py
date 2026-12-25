@@ -461,3 +461,43 @@ def test_an_output_schema_reaches_the_model_as_a_json_schema_request():
          "meta": {"source": "web"}}
     )
     assert parsed.model_dump()["meta"] == {"source": "web"}
+
+
+@pytest.mark.asyncio
+async def test_binding_another_orgs_tool_is_refused_not_a_crash(http_db):
+    tenant_id = http_db["tenant_id"]
+    other = Tenant(
+        id=uuid.UUID("22222222-2222-2222-2222-222222222222"),
+        auth_org_id="org_demo_globex",
+        slug="globex",
+        name="Globex",
+        branding={},
+    )
+    other_ctx = TenantContext(other.id, "admin-2", Role.tenant_admin, "org_demo_globex")
+    async with http_db["factory"]() as session:
+        session.add(other)
+        await session.commit()
+        session.info["tenant_id"] = other.id
+        foreign = await ToolDefinitionRepository(session, other_ctx).create(tool_values())
+        await session.commit()
+    admin = _headers(tenant_id)
+    binding = [{"tool_definition_id": str(foreign.id), "config": {}}]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post(
+            "/admin/agents",
+            json={"slug": "borrower", "name": "Borrower", "tools": binding},
+            headers=admin,
+        )
+        assert created.status_code == 400, created.text
+        assert str(foreign.id) not in created.text
+        listed = await client.get("/admin/agents", headers=admin)
+        assert all(item["slug"] != "borrower" for item in listed.json())
+
+        mine = await client.post(
+            "/admin/agents", json={"slug": "mine", "name": "Mine"}, headers=admin
+        )
+        assert mine.status_code == 201, mine.text
+        patched = await client.patch(
+            f"/admin/agents/{mine.json()['id']}", json={"tools": binding}, headers=admin
+        )
+        assert patched.status_code == 400, patched.text

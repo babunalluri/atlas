@@ -286,7 +286,7 @@ async def create_agent(
             guardrails=body.guardrails,
             settings=body.settings,
         )
-    except ValueError as exc:
+    except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     refreshed = await repo.get_config(config.id)
     assert refreshed is not None
@@ -396,7 +396,7 @@ async def update_agent(
         )
         try:
             await repo.create_draft(config_id=agent_id, **(inputs | changed))
-        except ValueError as exc:
+        except (LookupError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     refreshed = await repo.get_config(agent_id)
     assert refreshed is not None
