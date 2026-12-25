@@ -65,6 +65,8 @@ class TenantAuthMiddleware(BaseHTTPMiddleware):
             or path.startswith("/auth/")
             # The browser's OAuth leg for connected apps: checked by flow, state and cookie.
             or path in {"/api/integrations/start", "/api/integrations/callback"}
+            # Test-only endpoints; mounted only in E2E mode (development and test).
+            or (path.startswith("/e2e/") and get_settings().e2e_standins)
         ):
             return await call_next(request)
 

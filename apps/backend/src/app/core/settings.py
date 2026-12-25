@@ -201,6 +201,15 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AUTH_DISABLED", "BACKEND_AUTH_DISABLED"),
         description="Local-only auth bypass. Rejected when ENVIRONMENT is production.",
     )
+    e2e_standins: bool = Field(
+        default=False,
+        validation_alias="E2E_STANDINS",
+        description=(
+            "End-to-end test mode: outside services are answered by stand-ins and the "
+            "network is closed. Development and test only."
+        ),
+    )
+    e2e_coverage_file: str = Field(default="", validation_alias="E2E_COVERAGE_FILE")
     rate_limit_per_minute: int = Field(default=60, validation_alias="RATE_LIMIT_PER_MINUTE")
     public_chat_rate_limit_per_minute: int = Field(
         default=20,
@@ -588,6 +597,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_DISABLED=true is only allowed for development/dev/test/local"
             )
+        if self.e2e_standins and not self.is_development:
+            raise ValueError("E2E_STANDINS=true is only allowed for development/dev/test/local")
         # Anywhere but a developer's machine (an unknown ENVIRONMENT included), the
         # published default would let anyone who can reach the sandbox run code with it.
         if not self.is_development:

@@ -640,6 +640,11 @@ async def _fail_runtime_trace(context: Any, trace_id: uuid.UUID, message: str) -
 def create_app() -> FastAPI:
     configure_logging()
     settings = get_settings()
+    if settings.e2e_standins:
+        # Before any client is built: nothing may reach a real provider.
+        from app.e2e import network
+
+        network.install()
     # OCI Object Storage S3-compat + newer botocore: avoid mandatory checksum headers.
     import os
 
@@ -1639,11 +1644,22 @@ def create_app() -> FastAPI:
                 )
             return {"ok": True, "run_id": run_id, "status": "cancelled"}
 
+    if settings.e2e_standins:
+        from app.e2e import api as e2e_api
+
+        base_app.include_router(e2e_api.router)
+
     agent_os = _try_build_agent_os(base_app)
+    app = base_app
     if agent_os is not None:
         app = agent_os.get_app()
         drop_agno_routes(app)
         # Keep a handle for tests / operational tooling.
         app.state.agent_os = agent_os
-        return app
-    return base_app
+    if settings.e2e_standins:
+        from app.e2e.coverage import RouteCoverageMiddleware
+
+        app.add_middleware(
+            RouteCoverageMiddleware, routes_app=app, path=settings.e2e_coverage_file
+        )
+    return app

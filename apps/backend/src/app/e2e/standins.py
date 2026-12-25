@@ -1,0 +1,356 @@
+"""Stand-ins for the outside services Atlas calls, and the outbox that records them.
+
+``answer(request)`` takes the outbound ``httpx.Request`` and returns the
+stand-in's ``httpx.Response``; a host with no stand-in raises ``ConnectError``
+as if the network were down. Every call lands in the outbox, which the tests
+read through ``GET /e2e/outbox``. Secrets in URLs and headers are not recorded.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import re
+import threading
+import time
+from typing import Any
+from urllib.parse import parse_qs
+
+import httpx
+
+from app.e2e import model
+
+# A public address the stand-in hosts resolve to. Nothing ever connects to it:
+# the calls are answered before any socket opens.
+STANDIN_ADDRESS = "93.184.215.14"
+
+# The test website: knowledge crawls, REST tools and MCP discovery point here.
+SITE_SUFFIX = ".e2e.example"
+
+PUSH_SUFFIXES = (
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+)
+
+_lock = threading.Lock()
+_outbox: list[dict[str, Any]] = []
+_ids = itertools.count(1)
+# Data the tests set up: Slack profiles, received emails, AgentMail messages, web pages.
+_fixtures: dict[str, Any] = {}
+
+DEFAULT_PAGES: dict[str, tuple[str, str]] = {
+    "/": (
+        "text/html",
+        "<html><head><title>E2E Home</title></head><body><h1>E2E test site</h1>"
+        "<p>Atlas end-to-end test home page about orbital launches.</p>"
+        '<a href="/guide">Guide</a> <a href="/faq">FAQ</a></body></html>',
+    ),
+    "/guide": (
+        "text/html",
+        "<html><head><title>Guide</title></head><body><h1>Guide</h1>"
+        "<p>The refund window is thirty days from delivery.</p></body></html>",
+    ),
+    "/faq": (
+        "text/html",
+        "<html><head><title>FAQ</title></head><body><h1>FAQ</h1>"
+        "<p>Support hours are nine to five, Monday to Friday.</p></body></html>",
+    ),
+    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\n"),
+}
+
+
+def reset() -> None:
+    with _lock:
+        _outbox.clear()
+        _fixtures.clear()
+    model.reset()
+
+
+def set_fixtures(values: dict[str, Any]) -> None:
+    with _lock:
+        for key, value in values.items():
+            if isinstance(value, dict) and isinstance(_fixtures.get(key), dict):
+                _fixtures[key].update(value)
+            else:
+                _fixtures[key] = value
+
+
+def outbox(service: str | None = None) -> list[dict[str, Any]]:
+    with _lock:
+        items = list(_outbox)
+    return [item for item in items if service is None or item["service"] == service]
+
+
+def _fixture(key: str) -> dict[str, Any]:
+    with _lock:
+        value = _fixtures.get(key)
+        return dict(value) if isinstance(value, dict) else {}
+
+
+def logical_host(request: httpx.Request) -> str:
+    """The host the caller meant (pinned fetches put the address in the URL)."""
+    host = request.headers.get("host") or request.url.host or ""
+    return host.split(":", 1)[0].strip("[]").lower()
+
+
+def _safe_path(path: str) -> str:
+    # Telegram puts the bot token in the path.
+    return re.sub(r"/bot[^/]+/", "/bot<token>/", path)
+
+
+def _body(request: httpx.Request) -> Any:
+    try:
+        raw = request.content
+    except httpx.RequestNotRead:
+        return None
+    if not raw:
+        return None
+    content_type = request.headers.get("content-type", "")
+    text = raw.decode("utf-8", "replace")
+    if "json" in content_type or text[:1] in "{[":
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            pass
+    if "x-www-form-urlencoded" in content_type:
+        return {k: v[0] if len(v) == 1 else v for k, v in parse_qs(text).items()}
+    return text[:4000]
+
+
+def _record(service: str, request: httpx.Request, status: int, note: str = "") -> dict[str, Any]:
+    body = _body(request)
+    if service == "model" and isinstance(body, dict):
+        # Keep what a test checks; whole prompts are large.
+        body = {
+            "model": body.get("model"),
+            "stream": body.get("stream"),
+            "tools": [
+                (t.get("function") or {}).get("name") for t in body.get("tools") or []
+            ],
+            "last_user": model._last_user_text(body.get("messages") or []),  # noqa: SLF001
+            "system": next(
+                (
+                    model._text_of(m.get("content"))  # noqa: SLF001
+                    for m in body.get("messages") or []
+                    if m.get("role") in {"system", "developer"}
+                ),
+                "",
+            )[:4000],
+            "response_format": (body.get("response_format") or {}).get("type"),
+        }
+    entry = {
+        "id": next(_ids),
+        "at": time.time(),
+        "service": service,
+        "host": logical_host(request),
+        "method": request.method,
+        "path": _safe_path(request.url.path),
+        "query": dict(request.url.params),
+        "authorization": bool(request.headers.get("authorization")),
+        "headers": {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower().startswith(("x-telegram", "x-hub", "svix", "content-type", "ttl"))
+        },
+        "body": body,
+        "status": status,
+        "note": note,
+    }
+    with _lock:
+        _outbox.append(entry)
+    return entry
+
+
+def _json(request: httpx.Request, status: int, payload: Any) -> httpx.Response:
+    return httpx.Response(status, json=payload, request=request)
+
+
+def _model(request: httpx.Request) -> httpx.Response:
+    from app.core.settings import get_settings
+
+    body = _body(request)
+    body = body if isinstance(body, dict) else {}
+    if request.url.path.endswith("/embeddings"):
+        _record("model", request, 200, "embeddings")
+        return _json(request, 200, model.embeddings(body, get_settings().embedding_dimensions))
+    payload, stream = model.chat_completion(body)
+    _record("model", request, 200, "stream" if stream else "chat")
+    if stream is not None:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=stream,
+            request=request,
+        )
+    return _json(request, 200, payload)
+
+
+def _slack(request: httpx.Request) -> httpx.Response:
+    method = request.url.path.rsplit("/", 1)[-1]
+    body = _body(request)
+    params = dict(request.url.params)
+    if isinstance(body, dict):
+        params.update({k: str(v) for k, v in body.items()})
+    if method == "users.info":
+        profile = _fixture("slack_users").get(params.get("user", ""))
+        if profile is None:
+            _record("slack", request, 200, "user_not_found")
+            return _json(request, 200, {"ok": False, "error": "user_not_found"})
+        _record("slack", request, 200)
+        return _json(request, 200, {"ok": True, "user": profile})
+    _record("slack", request, 200, method)
+    return _json(
+        request, 200, {"ok": True, "ts": f"{time.time():.6f}", "channel": params.get("channel")}
+    )
+
+
+def _telegram(request: httpx.Request) -> httpx.Response:
+    method = request.url.path.rsplit("/", 1)[-1]
+    _record("telegram", request, 200, method)
+    result: Any = True
+    if method == "sendMessage":
+        result = {"message_id": next(_ids), "date": int(time.time())}
+    return _json(request, 200, {"ok": True, "result": result})
+
+
+def _meta(request: httpx.Request) -> httpx.Response:
+    _record("meta", request, 200)
+    return _json(request, 200, {"messages": [{"id": f"wamid.e2e{next(_ids)}"}]})
+
+
+def _agentmail(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    messages = _fixture("agentmail_messages")
+    match = re.search(r"/inboxes/([^/]+)(/messages(?:/([^/]+))?)?(/(send|reply))?", path)
+    if match is None:
+        _record("agentmail", request, 404)
+        return _json(request, 404, {"message": "Not found"})
+    inbox = match.group(1)
+    if request.method == "POST":
+        message_id = f"<e2e-{next(_ids)}@agentmail.to>"
+        _record("agentmail", request, 200, match.group(5) or "post")
+        return _json(request, 200, {"message_id": message_id, "thread_id": f"thr_{inbox}"})
+    if match.group(3):
+        found = messages.get(match.group(3))
+        _record("agentmail", request, 200 if found else 404)
+        if found is None:
+            return _json(request, 404, {"message": "Not found"})
+        return _json(request, 200, found)
+    if match.group(2):
+        _record("agentmail", request, 200, "list")
+        listed = [m for m in messages.values() if m.get("inbox_id", inbox) == inbox]
+        return _json(request, 200, {"count": len(listed), "messages": listed})
+    _record("agentmail", request, 200, "inbox")
+    return _json(request, 200, {"inbox_id": inbox, "display_name": "E2E inbox"})
+
+
+def _resend(request: httpx.Request) -> httpx.Response:
+    path = request.url.path
+    if request.method == "GET" and "/emails/receiving/" in path:
+        email_id = path.rsplit("/", 1)[-1]
+        found = _fixture("resend_received").get(email_id)
+        _record("resend", request, 200 if found else 404, "received")
+        if found is None:
+            return _json(request, 404, {"name": "not_found", "message": "Email not found"})
+        return _json(request, 200, found)
+    _record("resend", request, 200, "send")
+    return _json(request, 200, {"id": f"e2e-email-{next(_ids)}"})
+
+
+def _push(request: httpx.Request) -> httpx.Response:
+    _record("push", request, 201)
+    return httpx.Response(201, request=request)
+
+
+def _razorpay(request: httpx.Request) -> httpx.Response:
+    body = _body(request)
+    body = body if isinstance(body, dict) else {}
+    if request.url.path.endswith("/orders") and request.method == "POST":
+        order = {
+            "id": f"order_e2e{next(_ids)}",
+            "entity": "order",
+            "amount": body.get("amount"),
+            "currency": body.get("currency", "INR"),
+            "receipt": body.get("receipt"),
+            "notes": body.get("notes") or {},
+            "status": "created",
+        }
+        _record("razorpay", request, 200, "order")
+        return _json(request, 200, order)
+    _record("razorpay", request, 404)
+    return _json(request, 404, {"error": {"description": "No E2E stand-in"}})
+
+
+def _site(request: httpx.Request) -> httpx.Response:
+    path = request.url.path or "/"
+    pages = dict(DEFAULT_PAGES)
+    for page_path, page in _fixture("site_pages").items():
+        pages[page_path] = (page.get("content_type", "text/html"), page.get("body", ""))
+    if path.startswith("/api/echo"):
+        _record("site", request, 200, "echo")
+        return _json(
+            request,
+            200,
+            {
+                "method": request.method,
+                "path": path,
+                "query": dict(request.url.params),
+                "body": _body(request),
+            },
+        )
+    found = pages.get(path)
+    if found is None:
+        _record("site", request, 404)
+        return httpx.Response(404, text="Not found", request=request)
+    _record("site", request, 200)
+    return httpx.Response(200, headers={"content-type": found[0]}, text=found[1], request=request)
+
+
+def _is_model_call(request: httpx.Request) -> bool:
+    return request.method == "POST" and request.url.path.endswith(
+        ("/chat/completions", "/embeddings")
+    )
+
+
+def answer(request: httpx.Request) -> httpx.Response:
+    host = logical_host(request)
+    if _is_model_call(request):
+        return _model(request)
+    if host == "slack.com" or host.endswith(".slack.com"):
+        return _slack(request)
+    if host == "api.telegram.org":
+        return _telegram(request)
+    if host == "graph.facebook.com":
+        return _meta(request)
+    if host == "api.agentmail.to":
+        return _agentmail(request)
+    if host == "api.resend.com":
+        return _resend(request)
+    if host == "api.razorpay.com":
+        return _razorpay(request)
+    if any(host == s or host.endswith(f".{s}") or host.endswith(s) for s in PUSH_SUFFIXES):
+        return _push(request)
+    if host.endswith(SITE_SUFFIX):
+        return _site(request)
+    _record("blocked", request, 0, "no stand-in")
+    raise httpx.ConnectError(f"E2E mode: no stand-in for {host}", request=request)
+
+
+def is_standin_host(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return (
+        host.endswith(SITE_SUFFIX)
+        or host
+        in {
+            "api.openai.com",
+            "slack.com",
+            "api.telegram.org",
+            "graph.facebook.com",
+            "api.agentmail.to",
+            "api.resend.com",
+            "api.razorpay.com",
+        }
+        or any(host.endswith(s) for s in PUSH_SUFFIXES)
+    )
