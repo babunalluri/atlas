@@ -159,51 +159,42 @@ async def iter_component_sse(
             return
         raise RuntimeError("arun did not return an async iterator")
 
-    terminal = False
+    def to_payload(event: Any) -> dict[str, Any] | None:
+        if isinstance(event, (bytes, bytearray)):
+            event = event.decode()
+        if isinstance(event, str):
+            return _parse_agno_sse_chunk(event)
+        return event_payload(event)
+
     if background:
         watchdog = asyncio.ensure_future(_stop_after(component, run_id, limit))
         _WATCHDOGS.add(watchdog)
         watchdog.add_done_callback(_WATCHDOGS.discard)
+        # A background run goes on when the caller goes away (a closed tab, a
+        # dropped connection), so its events are read and recorded here, not by
+        # the caller: its usage is charged, and its conversation and trace see
+        # its end, whoever is still listening.
+        frames: asyncio.Queue[bytes | None] = asyncio.Queue()
+        pump = asyncio.ensure_future(
+            _record_background_run(result, to_payload, event_handler, frames)
+        )
+        _PUMPS.add(pump)
+        pump.add_done_callback(_PUMPS.discard)
+        while (frame := await frames.get()) is not None:
+            yield frame
+        return
+
+    terminal = False
     try:
-        if background:
+        async with asyncio.timeout(limit):
             async for event in result:
-                if isinstance(event, (bytes, bytearray)):
-                    event = event.decode()
-                if isinstance(event, str):
-                    payload = _parse_agno_sse_chunk(event)
-                    if payload is None:
-                        continue
-                else:
-                    payload = event_payload(event)
-                terminal = terminal or payload.get("event") in {
-                    "RunCompleted",
-                    "RunError",
-                    "RunCancelled",
-                    "RunPaused",
-                }
+                payload = to_payload(event)
+                if payload is None:
+                    continue
+                terminal = terminal or payload.get("event") in _TERMINAL_EVENTS
                 if event_handler:
                     payload = await event_handler(payload)
                 yield _format_atlas_sse(payload)
-        else:
-            async with asyncio.timeout(limit):
-                async for event in result:
-                    if isinstance(event, (bytes, bytearray)):
-                        event = event.decode()
-                    if isinstance(event, str):
-                        payload = _parse_agno_sse_chunk(event)
-                        if payload is None:
-                            continue
-                    else:
-                        payload = event_payload(event)
-                    terminal = terminal or payload.get("event") in {
-                        "RunCompleted",
-                        "RunError",
-                        "RunCancelled",
-                        "RunPaused",
-                    }
-                    if event_handler:
-                        payload = await event_handler(payload)
-                    yield _format_atlas_sse(payload)
     except TimeoutError:
         payload = {
             "event": "RunError",
@@ -219,6 +210,42 @@ async def iter_component_sse(
         if event_handler:
             payload = await event_handler(payload)
         yield _format_atlas_sse(payload)
+
+
+_TERMINAL_EVENTS = {"RunCompleted", "RunError", "RunCancelled", "RunPaused"}
+_PUMPS: set[asyncio.Future[None]] = set()
+
+
+async def _record_background_run(
+    result: Any,
+    to_payload: Callable[[Any], dict[str, Any] | None],
+    event_handler: EventHandler | None,
+    frames: asyncio.Queue[bytes | None],
+) -> None:
+    """Read a background run to its end, recording each event and handing its
+    frame to the caller's queue (which nobody may be reading any more)."""
+    terminal = False
+    try:
+        async for event in result:
+            payload = to_payload(event)
+            if payload is None:
+                continue
+            terminal = terminal or payload.get("event") in _TERMINAL_EVENTS
+            if event_handler:
+                payload = await event_handler(payload)
+            frames.put_nowait(_format_atlas_sse(payload))
+        if not terminal:
+            payload = {"event": "RunCompleted"}
+            if event_handler:
+                payload = await event_handler(payload)
+            frames.put_nowait(_format_atlas_sse(payload))
+    except Exception:  # noqa: BLE001
+        logger.exception("run.background_record_failed")
+        frames.put_nowait(
+            _format_atlas_sse({"event": "RunError", "error": "The run failed"})
+        )
+    finally:
+        frames.put_nowait(None)
 
 
 async def iter_resume_sse(

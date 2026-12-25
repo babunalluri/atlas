@@ -234,3 +234,56 @@ async def test_following_a_live_run_relays_its_events_to_its_own_end(monkeypatch
         ("RunCompleted", "flow-run", "done"),
     ]
     assert [f["event_index"] for f in frames[1:]] == [3, 4, 5, 6, 7]
+
+
+@pytest.mark.asyncio
+async def test_a_background_run_is_recorded_to_its_end_after_the_caller_leaves(monkeypatch):
+    """Regression: a background run's events were recorded (usage charged, the
+    conversation marked done) only while its caller read them; a run whose tab
+    was closed went on but was never charged, and its conversation said
+    "running" for good."""
+    import asyncio
+
+    monkeypatch.setattr(run_control, "_event_tools", lambda: (lambda e: dict(e), None))
+    go_on = asyncio.Event()
+
+    class _Slow(_Component):
+        def arun(self, message, **kwargs):
+            async def events():
+                yield {"event": "RunStarted"}
+                await go_on.wait()
+                yield {"event": "RunContent", "content": "later"}
+                yield {"event": "RunCompleted", "metrics": {"input_tokens": 9}}
+
+            return events()
+
+    recorded: list[str] = []
+
+    async def record(payload):
+        recorded.append(payload["event"])
+        return payload
+
+    stream = iter_component_sse(
+        _Slow(), "hello", user_id="u", session_id=MINE, background=True, event_handler=record
+    )
+    first = await anext(stream)
+    assert _data(first)["event"] == "RunStarted"
+    await stream.aclose()  # the caller leaves
+    go_on.set()
+    for _ in range(50):
+        if "RunCompleted" in recorded:
+            break
+        await asyncio.sleep(0.01)
+    assert recorded == ["RunStarted", "RunContent", "RunCompleted"]
+
+
+@pytest.mark.asyncio
+async def test_a_background_run_still_streams_to_a_caller_who_stays(monkeypatch):
+    monkeypatch.setattr(run_control, "_event_tools", lambda: (lambda e: dict(e), None))
+    frames = [
+        _data(frame)
+        async for frame in iter_component_sse(
+            _Component(), "hello", user_id="u", session_id=MINE, background=True
+        )
+    ]
+    assert [frame["event"] for frame in frames] == ["RunContent", "RunCompleted"]
