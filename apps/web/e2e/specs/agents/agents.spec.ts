@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 
 import type { Api } from "../../support/api";
 import { answerOf, echoTool, openRun, parseEvents, publishedAgent, publishedTeam, unique, type Made, type RunEvent } from "../../support/build";
-import { at, expect, expectAlwaysNotFound, expectRendered, pathOf, test } from "../../support/fixtures";
+import { at, expect, expectAlwaysNotFound, expectRendered, holdSearchUntilDeleted, pathOf, test } from "../../support/fixtures";
 
 type Version = {
   id: string;
@@ -476,9 +476,16 @@ test.describe("finding and keeping agents", () => {
     await admin.refused("GET", `/admin/agents/${unused.id}`, 404);
 
     const listed = await makeAgent(admin);
+    await page.goto(at("/admin/agents"));
+    await expectRendered(page);
+    // A search that was already on its way doesn't bring the deleted agent back.
+    const hold = await holdSearchUntilDeleted(page, listed.slug, listed.id);
     await page.getByPlaceholder("Search agents…").fill(listed.slug);
+    await hold.searched;
     page.once("dialog", (d) => void d.accept());
     await page.getByRole("button", { name: `Delete ${listed.name}`, exact: true }).click();
+    await hold.released;
+    await page.waitForTimeout(300);
     await expect(page.getByRole("button", { name: `Delete ${listed.name}`, exact: true })).toHaveCount(0);
     await admin.refused("GET", `/admin/agents/${listed.id}`, 404);
 

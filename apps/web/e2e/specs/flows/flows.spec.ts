@@ -16,7 +16,7 @@ import {
   type Made,
   type RunEvent,
 } from "../../support/build";
-import { at, expect, expectRendered, pathOf, test } from "../../support/fixtures";
+import { at, expect, expectRendered, holdSearchUntilDeleted, pathOf, test } from "../../support/fixtures";
 
 type Step = {
   name: string;
@@ -379,12 +379,17 @@ test.describe("building flows", () => {
     const listed = await makeFlow(admin, [agentStep(agent)]);
     await page.goto(at("/admin/workflows"));
     await expectRendered(page);
+    // A search that was already on its way doesn't bring the deleted flow back.
+    const hold = await holdSearchUntilDeleted(page, listed.slug, listed.id);
     await page.getByPlaceholder("Search flows…").fill(listed.slug);
+    await hold.searched;
     page.once("dialog", (d) => {
       expect(d.message()).toBe(`Delete “${listed.name}”? This cannot be undone.`);
       void d.accept();
     });
     await page.getByRole("button", { name: `Delete ${listed.name}`, exact: true }).click();
+    await hold.released;
+    await page.waitForTimeout(300);
     await expect(page.getByRole("button", { name: `Delete ${listed.name}`, exact: true })).toHaveCount(0);
     await admin.refused("GET", `/admin/workflows/${listed.id}`, 404);
 

@@ -15,7 +15,7 @@ import {
   type RunEvent,
 } from "../../support/build";
 import { API_URL } from "../../support/env";
-import { at, expect, expectRendered, pathOf, test } from "../../support/fixtures";
+import { at, expect, expectRendered, holdSearchUntilDeleted, pathOf, test } from "../../support/fixtures";
 
 type Member = { agent_config_id: string; position: number; name: string };
 type Version = {
@@ -458,9 +458,14 @@ test.describe("building teams", () => {
     const listed = await draftTeam(admin);
     await page.goto(at("/admin/teams"));
     await expectRendered(page);
+    // A search that was already on its way doesn't bring the deleted team back.
+    const hold = await holdSearchUntilDeleted(page, listed.slug, listed.id);
     await page.getByPlaceholder("Search teams…").fill(listed.slug);
+    await hold.searched;
     page.once("dialog", (d) => void d.accept());
     await page.getByRole("button", { name: `Delete ${listed.name}` }).click();
+    await hold.released;
+    await page.waitForTimeout(300);
     await expect(page.getByRole("button", { name: `Delete ${listed.name}` })).toHaveCount(0);
     await admin.refused("GET", `/admin/teams/${listed.id}`, 404);
 

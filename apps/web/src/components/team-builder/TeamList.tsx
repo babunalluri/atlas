@@ -6,6 +6,7 @@ import { Button, buttonClassName } from "@/components/ui/Button";
 import {
   CatalogControls,
   DEFAULT_CATALOG_QUERY,
+  withoutRemoved,
   type CatalogQuery,
 } from "@/components/ui/CatalogControls";
 import {
@@ -68,6 +69,8 @@ export function TeamList({
   const [pageData, setPageData] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  // Deleted here: kept out of any list that was already loading.
+  const removedIds = useRef<Set<string>>(new Set());
   const [cloningIds, setCloningIds] = useState<Set<string>>(() => new Set());
   const [savingTemplateIds, setSavingTemplateIds] = useState<Set<string>>(() => new Set());
   const [dialog, setDialog] = useState<"generate" | "templates" | null>(null);
@@ -97,7 +100,7 @@ export function TeamList({
             pageSize: query.pageSize,
           });
           if (cancelled) return;
-          setPageData(next);
+          setPageData(withoutRemoved(next, removedIds.current));
           setError(null);
         } catch (reason) {
           if (!cancelled) {
@@ -274,6 +277,7 @@ export function TeamList({
     setError(null);
     try {
       await deleteTeam(await getAccessToken(), team.id);
+      removedIds.current.add(team.id);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.id !== team.id),

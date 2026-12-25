@@ -9,6 +9,7 @@ import { AgentTestDialog } from "@/components/agent-builder/AgentSettingsSection
 import {
   CatalogControls,
   DEFAULT_CATALOG_QUERY,
+  withoutRemoved,
   type CatalogQuery,
 } from "@/components/ui/CatalogControls";
 import {
@@ -82,6 +83,8 @@ export function AgentList({
   const [pageData, setPageData] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  // Deleted here: kept out of any list that was already loading.
+  const removedIds = useRef<Set<string>>(new Set());
   const [cloningIds, setCloningIds] = useState<Set<string>>(() => new Set());
   const skipInitialFetch = useRef(true);
   const [category, setCategory] = useState<string>(ALL_CATEGORIES);
@@ -119,7 +122,7 @@ export function AgentList({
             pageSize: query.pageSize,
           });
           if (cancelled) return;
-          setPageData(next);
+          setPageData(withoutRemoved(next, removedIds.current));
           setError(null);
         } catch (reason) {
           if (!cancelled) {
@@ -319,6 +322,7 @@ export function AgentList({
     setError(null);
     try {
       await deleteAgent(await getAccessToken(), agent.id);
+      removedIds.current.add(agent.id);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.id !== agent.id),

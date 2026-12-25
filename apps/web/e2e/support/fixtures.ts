@@ -193,3 +193,31 @@ export async function expectSignIn(page: Page): Promise<void> {
 }
 
 export { API_URL };
+
+/**
+ * Hold the list's search for `q`, answered with what the server found before the
+ * delete of `id`, until that delete is done: the race a click right after typing can
+ * hit. Await `searched` before deleting and `released` before checking the list.
+ */
+export async function holdSearchUntilDeleted(page: Page, q: string, id: string): Promise<{ searched: Promise<void>; released: Promise<void> }> {
+  let deleted!: () => void;
+  let fetched!: () => void;
+  let sent!: () => void;
+  const done = new Promise<void>((resolve) => (deleted = resolve));
+  const searched = new Promise<void>((resolve) => (fetched = resolve));
+  const released = new Promise<void>((resolve) => (sent = resolve));
+  page.on("response", (response) => {
+    if (response.request().method() === "DELETE" && new URL(response.url()).pathname.endsWith(`/${id}`)) deleted();
+  });
+  await page.route(
+    (url) => url.pathname.endsWith("/catalog") && url.searchParams.get("q") === q,
+    async (route) => {
+      const response = await route.fetch();
+      fetched();
+      await done;
+      await route.fulfill({ response });
+      sent();
+    },
+  );
+  return { searched, released };
+}
