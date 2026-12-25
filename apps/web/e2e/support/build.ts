@@ -47,6 +47,23 @@ export async function workspaceOfOne(standins: Standins, apiAs: (who: { email: s
   return { name: fresh.name, slug: fresh.slug, owner: fresh.api, person: { email }, api: await apiAs({ email }), id: made.user_id };
 }
 
+/** Another person in a workspace, signed in with the seeded password. */
+export async function addPerson(
+  admin: Api,
+  apiAs: (who: { email: string }) => Promise<Api>,
+  role: "tenant_admin" | "builder" | "end_user" | "support_l1" | "support_l2" = "end_user",
+  name = "Sam",
+) {
+  const tag = unique("p").slice(-8);
+  const email = `${name.toLowerCase()}-${tag}@e2e.example`;
+  const made = await admin.post<{ id: string; user_id: string }>(
+    "/admin/users",
+    { email, display_name: `${name} ${tag}`, role, password: PASSWORD, password_confirm: PASSWORD },
+    201,
+  );
+  return { email, name: `${name} ${tag}`, id: made.user_id, membershipId: made.id, api: await apiAs({ email }) };
+}
+
 export async function publishedAgent(api: Api, name = "Helper Agent"): Promise<Made> {
   const slug = unique("agent");
   const agent = await api.post<{ id: string }>(

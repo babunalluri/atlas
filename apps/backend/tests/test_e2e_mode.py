@@ -280,3 +280,86 @@ async def test_slow_directive_streams_the_answer_over_time():
     assert '"content": "one "' in text and text.endswith("data: [DONE]\n\n")
     assert model.slow_seconds({"messages": [{"role": "user", "content": "#slow 999"}]}) == 30
     assert model.slow_seconds({"messages": [{"role": "user", "content": "plain"}]}) == 0
+
+
+@pytest.mark.asyncio
+async def test_connected_app_standins_run_the_code_flow_and_the_apis(monkeypatch):
+    """Atlas's own integration code, against the stand-in Gmail and LinkedIn."""
+    from urllib.parse import parse_qs, urlencode, urlsplit
+
+    from app.auth.sso import pkce_pair
+    from app.core.settings import get_settings
+    from app.e2e import apps
+    from app.integrations import service
+    from app.integrations.catalog import get_spec
+    from app.integrations.service import IntegrationError
+
+    standins.reset()
+    monkeypatch.setattr(service, "_transport", httpx.MockTransport(standins.answer))
+    settings = get_settings()
+    gmail, linkedin = get_spec("gmail"), get_spec("linkedin")
+    assert gmail is not None and linkedin is not None
+    client = ("client-1", "secret-1")
+    scopes = service.clean_scopes(gmail, None)
+
+    def connect(spec, challenge: str | None, **options) -> str:
+        query = {
+            "response_type": "code",
+            "client_id": client[0],
+            "redirect_uri": service.callback_url(settings),
+            "scope": " ".join(service.clean_scopes(spec, None)),
+            "state": "s-1",
+        }
+        if challenge:
+            query |= {"code_challenge": challenge, "code_challenge_method": "S256"}
+        url = f"{spec.authorize_url.replace('{tenant}', 'common')}?{urlencode(query)}"
+        back = apps.authorize(url, {"email": "Pat@E2E.example", "name": "Pat"}, **options)
+        return parse_qs(urlsplit(back).query)["code"][0]
+
+    verifier, challenge = pkce_pair()
+    code = connect(gmail, challenge)
+    with pytest.raises(IntegrationError, match="invalid_grant"):
+        await service.exchange_code(
+            gmail, client, code=code, verifier="w" * 64, requested=scopes, settings=settings
+        )
+    code = connect(gmail, challenge)
+    tokens = await service.exchange_code(
+        gmail, client, code=code, verifier=verifier, requested=scopes, settings=settings
+    )
+    assert tokens.refresh_token and tokens.expires_in == 3600
+    assert tokens.scopes == scopes
+    who = await service.identify(gmail, tokens.access_token)
+    assert who.label == "pat@e2e.example" and who.account_id.startswith("google-")
+
+    # A refresh gives a new access token; once revoked at the provider, it is refused.
+    renewed = await service.refresh_tokens(gmail, client, tokens.refresh_token, scopes, settings)
+    assert renewed.access_token != tokens.access_token
+    await service.revoke(gmail, client, tokens.refresh_token)
+    with pytest.raises(IntegrationError, match="invalid_grant"):
+        await service.refresh_tokens(gmail, client, tokens.refresh_token, scopes, settings)
+    with pytest.raises(IntegrationError, match="identity"):
+        await service.identify(gmail, renewed.access_token)
+
+    # Permissions narrowed on the consent page are what the token carries.
+    code = connect(gmail, challenge, grant_scopes=["openid", "email"])
+    narrow = await service.exchange_code(
+        gmail, client, code=code, verifier=verifier, requested=scopes, settings=settings
+    )
+    assert narrow.scopes == ["openid", "email"]
+
+    # LinkedIn: no PKCE, scopes come back comma separated.
+    code = connect(linkedin, None)
+    posted = await service.exchange_code(
+        linkedin,
+        client,
+        code=code,
+        verifier=None,
+        requested=service.clean_scopes(linkedin, None),
+        settings=settings,
+    )
+    assert set(posted.scopes) == {"openid", "profile", "email", "w_member_social"}
+    assert (await service.identify(linkedin, posted.access_token)).label == "pat@e2e.example"
+
+    recorded = json.dumps(standins.outbox("apps"))
+    for secret in (verifier, tokens.access_token, tokens.refresh_token, "secret-1"):
+        assert secret not in recorded

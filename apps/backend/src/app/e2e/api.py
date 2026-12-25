@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth import accounts, session_api
 from app.core.settings import get_settings
 from app.db import session as db_session
-from app.e2e import coverage, idp, model, standins
+from app.e2e import apps, coverage, idp, model, standins
 
 router = APIRouter(prefix="/e2e", tags=["e2e"])
 
@@ -37,6 +37,18 @@ class IdpAuthorize(BaseModel):
     authorize_url: str
     account: dict[str, Any] | None = None
     deny: bool = False
+
+
+class AppAuthorize(BaseModel):
+    authorize_url: str
+    account: dict[str, Any] | None = None
+    deny: bool = False
+    grant_scopes: list[str] | None = None
+
+
+class AppExpire(BaseModel):
+    email: str
+    what: str = Field(default="access", pattern="^(access|all)$")
 
 
 class Probe(BaseModel):
@@ -168,6 +180,27 @@ async def idp_authorize(body: IdpAuthorize) -> dict[str, str]:
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"redirect": redirect}
+
+
+@router.post("/apps/authorize")
+async def apps_authorize(body: AppAuthorize) -> dict[str, str]:
+    """A connected app's consent page (Gmail, Outlook, LinkedIn): the account the person
+    connects, the permissions they leave ticked (``grant_scopes``), or ``deny``. Answers
+    where the browser goes next: Atlas's callback with a code and the state."""
+    try:
+        redirect = apps.authorize(
+            body.authorize_url, body.account, deny=body.deny, grant_scopes=body.grant_scopes
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"redirect": redirect}
+
+
+@router.post("/apps/expire")
+async def apps_expire(body: AppExpire) -> dict[str, int]:
+    """Stop an account's tokens working at the provider: ``access`` tokens only (a
+    refresh still works), or ``all`` of them."""
+    return {"expired": apps.expire(body.email, body.what)}
 
 
 @router.post("/accounts/restore")

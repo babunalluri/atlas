@@ -21,7 +21,7 @@ from urllib.parse import parse_qs
 
 import httpx
 
-from app.e2e import idp, model
+from app.e2e import apps, idp, model
 
 # A public address the stand-in hosts resolve to. Nothing ever connects to it:
 # the calls are answered before any socket opens.
@@ -69,6 +69,7 @@ def reset() -> None:
         _outbox.clear()
         _fixtures.clear()
     model.reset()
+    apps.reset()
 
 
 def set_fixtures(values: dict[str, Any]) -> None:
@@ -488,9 +489,13 @@ def answer(request: httpx.Request) -> httpx.Response:
     host = logical_host(request)
     if _is_model_call(request):
         return _model(request)
-    if host in idp.HOSTS:
+    if host in idp.HOSTS or host in apps.HOSTS:
         form = _body(request)
-        found = idp.answer(request, form if isinstance(form, dict) else {})
+        form = form if isinstance(form, dict) else {}
+        found = apps.answer(request, host, form)
+        if found is not None:
+            return found
+        found = idp.answer(request, form)
         if found is not None:
             _record("idp", request, found.status_code)
             return found
@@ -529,5 +534,16 @@ def is_standin_host(host: str) -> bool:
             "api.razorpay.com",
         }
         or host in idp.HOSTS
+        or host in apps.HOSTS
         or any(host.endswith(s) for s in PUSH_SUFFIXES)
     )
+
+
+def _app_settings(email: str) -> dict[str, Any]:
+    value = _fixture("apps").get(email.lower())
+    return dict(value) if isinstance(value, dict) else {}
+
+
+# The connected-app stand-ins read per-account settings and write to the outbox here.
+apps.settings_for = _app_settings
+apps.record = _record
