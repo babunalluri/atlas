@@ -513,3 +513,47 @@ async def test_forgot_password_does_the_same_work_for_any_email(own_auth, monkey
             assert response.status_code == 202
     assert scheduled == ["ops@acme.test", "nobody@acme.test"]
     assert sent == ["ops@acme.test"]
+
+
+@pytest.mark.asyncio
+async def test_two_refreshes_at_once_both_keep_the_session(own_auth):
+    """Two requests trading in the same refresh token at the same moment (two tabs, or a
+    page that moved on mid-refresh): the one that loses the race is a reuse inside the
+    grace window and gets a sibling token, not a sign-out."""
+    from sqlalchemy import update as sql_update
+
+    from app.db.models import AuthRefreshToken
+
+    user = await _make_user(own_auth)
+    async with own_auth() as db:
+        issued = await accounts.start_session(
+            db, user, method="password", user_agent=None, ip=None, settings=get_settings()
+        )
+        await db.commit()
+    token = issued.refresh_token
+
+    async with own_auth() as db:
+        real_execute = db.execute
+        raced = False
+
+        async def execute(statement, *args, **kwargs):
+            nonlocal raced
+            if not raced and getattr(statement, "is_update", False):
+                raced = True
+                # The other request claims the token between our read and our claim.
+                await real_execute(
+                    sql_update(AuthRefreshToken)
+                    .where(AuthRefreshToken.token_hash == accounts.token_hash(token))
+                    .values(used_at=accounts.now())
+                    .execution_options(synchronize_session=False)
+                )
+            return await real_execute(statement, *args, **kwargs)
+
+        db.execute = execute  # type: ignore[method-assign]
+        rotated = await accounts.rotate_refresh(db, token, get_settings())
+        await db.commit()
+    assert raced
+    assert rotated.refresh_token != token
+    async with own_auth() as db:
+        session = await accounts.session_for_refresh(db, rotated.refresh_token)
+        assert session is not None and session.revoked_at is None

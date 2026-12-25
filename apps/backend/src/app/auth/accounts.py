@@ -318,20 +318,31 @@ async def rotate_refresh(
             .execution_options(synchronize_session=False)
         )
         if claimed.rowcount != 1:
-            raise SessionEndedError()
-        # A token reused inside the grace window got a sibling of its own. Redeeming any
-        # token uses up the others, so the session keeps one chain: a sibling that turns
-        # up later (a copy taken while two tabs refreshed) counts as reuse and ends it.
-        await db.execute(
-            update(AuthRefreshToken)
-            .where(
-                AuthRefreshToken.session_id == session.id,
-                AuthRefreshToken.id != row.id,
-                AuthRefreshToken.used_at.is_(None),
+            # Another request redeemed this token a moment ago: two tabs opening at once,
+            # or a page that moved on while its refresh was on the way. That is a reuse
+            # inside the grace window, not a stolen copy, so it gets a sibling the same way.
+            used = aware(
+                await db.scalar(
+                    select(AuthRefreshToken.used_at).where(AuthRefreshToken.id == row.id)
+                )
             )
-            .values(used_at=at)
-            .execution_options(synchronize_session=False)
-        )
+            if used is None or (at - used).total_seconds() > REFRESH_REUSE_GRACE_SECONDS:
+                raise SessionEndedError()
+        else:
+            # A token reused inside the grace window got a sibling of its own. Redeeming
+            # any token uses up the others, so the session keeps one chain: a sibling that
+            # turns up later (a copy taken while two tabs refreshed) counts as reuse and
+            # ends it.
+            await db.execute(
+                update(AuthRefreshToken)
+                .where(
+                    AuthRefreshToken.session_id == session.id,
+                    AuthRefreshToken.id != row.id,
+                    AuthRefreshToken.used_at.is_(None),
+                )
+                .values(used_at=at)
+                .execution_options(synchronize_session=False)
+            )
     plain, fresh = _new_refresh(session)
     db.add(fresh)
     session.last_seen_at = at
