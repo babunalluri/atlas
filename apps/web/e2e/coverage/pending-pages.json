@@ -9,7 +9,6 @@
   "/:locale/admin/storages/:storageId",
   "/:locale/admin/storages/:storageId/tables/:tableName",
   "/:locale/admin/support-tickets/:ticketId",
-  "/:locale/admin/tools/:toolId",
   "/:locale/admin/users/:userId",
   "/:locale/embed/:tenantSlug/team/:teamSlug",
   "/:locale/embed/:tenantSlug/workflow/:workflowSlug"

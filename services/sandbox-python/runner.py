@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -33,7 +34,8 @@ def main() -> int:
     capability = str(params.get("capability", ""))
     arguments = dict(params.get("arguments") or {})
 
-    module_path = Path("/sandbox/work/tool.py")
+    # The image's work directory; the end-to-end suite runs the runner outside Docker.
+    module_path = Path(os.environ.get("SANDBOX_WORK_DIR", "/sandbox/work")) / "tool.py"
     module_path.write_text(source, encoding="utf-8")
 
     try:

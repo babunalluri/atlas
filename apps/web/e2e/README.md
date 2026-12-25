@@ -40,8 +40,8 @@ If you already started the two servers yourself, set `E2E_REUSE_SERVERS=1`.
 | `E2E_PG_HOSTPORT` | `localhost:5432` | Postgres host and port |
 | `E2E_PG_SUPERUSER` / `E2E_PG_SUPERPASS` | `agent_saas` / `agent_saas_dev` | Superuser; it creates the database and runs migrations |
 | `E2E_PG_APP_PASSWORD` | the superuser's password | Password of `agent_saas_app`. The role belongs to the whole server, so use the password it already has |
-| `ATLAS_PYTHON` | `python3` | Python with the backend installed |
-| `E2E_API_PORT` / `E2E_WEB_PORT` | `7810` / `3110` | Ports |
+| `ATLAS_PYTHON` | `python3` | Python with the backend installed (its locked versions: the API refuses to start with `mcp` 2.x). It also runs the sandbox manager and Python tools |
+| `E2E_API_PORT` / `E2E_WEB_PORT` / `E2E_SANDBOX_PORT` | `7810` / `3110` / `7830` | Ports |
 | `E2E_WORKERS` | `4` | Parallel browsers |
 | `E2E_HEADED` | – | `1` shows the browser |
 | `E2E_STRICT` | – | `1` fails while anything is still pending (see below) |
@@ -53,8 +53,9 @@ E2E mode is `E2E_STANDINS=true` in the API. Settings refuse it outside developme
 - **Stand-ins** (`apps/backend/src/app/e2e/standins.py`):
   - a scripted OpenAI-compatible model (chat, streaming, tools, JSON schemas, embeddings);
   - Slack, Telegram, Meta (WhatsApp), AgentMail, Resend, web push and Razorpay;
-  - a small test website at `*.e2e.example`;
+  - a small test website at `*.e2e.example`: pages, `/api/echo` (answers with what it was sent), an MCP server at `/mcp` (tools `lookup_order` and `cancel_order`), and redirects a test sets with the `site_redirects` fixture;
   - a Google and Microsoft sign-in provider (`app/e2e/idp.py`): the token exchange checks the code, client, redirect URI and PKCE verifier, and the ID tokens are signed with the stand-in's own key.
+- **Python tools without Docker.** The suite starts the real sandbox manager (`services/sandbox-manager`, `e2e/scripts/sandbox.sh`) with `e2e/scripts/fake-docker.sh` in place of the docker CLI: `docker run` starts the sandbox's own runner as a local process, over the same protocol. There is no isolation, so it only ever runs the suite's own tool code.
 - **Outbox.** Every outside call lands in the outbox, without secrets.
 - **Closed network.** A host with no stand-in fails as if offline, and is recorded as `blocked`. Raw sockets reach loopback only, and name lookups resolve only stand-in hosts. `httpx` and `urllib` both go through the stand-ins.
 - **Test endpoints**, mounted only in this mode:

@@ -53,10 +53,20 @@ export AUTH_MICROSOFT_CLIENT_ID="e2e-microsoft-client"
 export AUTH_MICROSOFT_CLIENT_SECRET="e2e-microsoft-secret"
 export AUTH_MICROSOFT_TENANT="organizations"
 export REST_TOOL_ALLOWED_HOSTS="api.e2e.example,site.e2e.example"
+# Python tools run through the sandbox manager that e2e/scripts/sandbox.sh starts.
+export SANDBOX_MANAGER_URL="http://localhost:${E2E_SANDBOX_PORT:-7830}"
+export SANDBOX_CALLBACK_BASE_URL="http://localhost:$api_port"
+export SANDBOX_INTERNAL_TOKEN="e2e-sandbox-internal-token"
 export LC_ALL="${LC_ALL:-en_US.UTF-8}"
 
 rm -f "$E2E_COVERAGE_FILE"
 cd "$repo/apps/backend/src"
+# MCP tools need the mcp release the backend pins (uv.lock); 2.x changed its client.
+if ! "$python" -c 'import importlib.metadata as m, sys; sys.exit(int(m.version("mcp").split(".")[0]) >= 2)'; then
+  echo "backend.sh: $python has mcp $("$python" -c 'import importlib.metadata as m; print(m.version("mcp"))'), but Atlas needs mcp<2 (uv.lock pins 1.28.1)." >&2
+  echo "backend.sh: install the backend's locked dependencies, or put mcp 1.x first on PYTHONPATH." >&2
+  exit 1
+fi
 "$python" -m app.e2e.database
 "$python" -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))'
 "$python" -m app.e2e.database agno-schema

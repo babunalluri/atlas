@@ -10,7 +10,7 @@
  */
 import { defineConfig } from "@playwright/test";
 
-import { API_PORT, API_URL, WEB_PORT, WEB_URL } from "./support/env";
+import { API_PORT, API_URL, SANDBOX_PORT, SANDBOX_URL, WEB_PORT, WEB_URL } from "./support/env";
 
 const reuse = process.env.E2E_REUSE_SERVERS === "1";
 
@@ -44,6 +44,17 @@ export default defineConfig({
   ],
   webServer: [
     {
+      // Python tools: the real sandbox manager and runner, with no Docker (see the script).
+      command: "bash e2e/scripts/sandbox.sh",
+      cwd: "..",
+      url: `${SANDBOX_URL}/health`,
+      timeout: 60_000,
+      reuseExistingServer: reuse,
+      stdout: "ignore",
+      stderr: "pipe",
+      env: { E2E_SANDBOX_PORT: String(SANDBOX_PORT), E2E_API_PORT: String(API_PORT) },
+    },
+    {
       command: "bash e2e/scripts/backend.sh",
       cwd: "..",
       url: `${API_URL}/health`,
@@ -51,7 +62,7 @@ export default defineConfig({
       reuseExistingServer: reuse,
       stdout: "ignore",
       stderr: "pipe",
-      env: { E2E_API_PORT: String(API_PORT), E2E_WEB_PORT: String(WEB_PORT) },
+      env: { E2E_API_PORT: String(API_PORT), E2E_WEB_PORT: String(WEB_PORT), E2E_SANDBOX_PORT: String(SANDBOX_PORT) },
     },
     {
       command: `npx vite build --outDir e2e/.run/dist --emptyOutDir && npx vite preview --outDir e2e/.run/dist --port ${WEB_PORT} --strictPort`,

@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "tools",
   title: "Tools",
-  done: false,
+  done: true,
   cases: [
     { id: "TOOLS-001", title: "Tool catalog: providers, categories, toolkits listed" },
     { id: "TOOLS-002", title: "Create a REST tool to an allowlisted host; validate; test it against the test website" },

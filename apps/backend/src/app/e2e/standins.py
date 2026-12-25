@@ -337,8 +337,83 @@ def _razorpay(request: httpx.Request) -> httpx.Response:
     return _json(request, 404, {"error": {"description": "No E2E stand-in"}})
 
 
+# The test site's MCP server (Streamable HTTP, JSON replies): two tools.
+MCP_TOOLS = [
+    {
+        "name": "lookup_order",
+        "description": "Look up an order by its number.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"order": {"type": "string"}},
+            "required": ["order"],
+        },
+    },
+    {
+        "name": "cancel_order",
+        "description": "Cancel an order.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"order": {"type": "string"}},
+            "required": ["order"],
+        },
+        "annotations": {"destructiveHint": True},
+    },
+]
+
+
+def _mcp(request: httpx.Request) -> httpx.Response:
+    if request.method != "POST":
+        _record("mcp", request, 405)
+        return httpx.Response(405, request=request)
+    message = _body(request)
+    if not isinstance(message, dict):
+        _record("mcp", request, 400)
+        return _json(request, 400, {"error": "not JSON-RPC"})
+    method = message.get("method")
+    _record("mcp", request, 200, str(method))
+    if "id" not in message:
+        return httpx.Response(202, request=request)
+    result: dict[str, Any]
+    if method == "initialize":
+        result = {
+            "protocolVersion": (message.get("params") or {}).get(
+                "protocolVersion", "2025-03-26"
+            ),
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": "e2e-mcp", "version": "1.0.0"},
+        }
+    elif method == "tools/list":
+        result = {"tools": MCP_TOOLS}
+    elif method == "tools/call":
+        params = message.get("params") or {}
+        arguments = params.get("arguments") or {}
+        text = f"MCP {params.get('name')} for {arguments.get('order')}: shipped"
+        result = {"content": [{"type": "text", "text": text}], "isError": False}
+    elif method == "ping":
+        result = {}
+    else:
+        missing = {"code": -32601, "message": "Method not found"}
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": message["id"], "error": missing},
+            headers={"mcp-session-id": "e2e-mcp-session"},
+            request=request,
+        )
+    reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+    return httpx.Response(
+        200, json=reply, headers={"mcp-session-id": "e2e-mcp-session"}, request=request
+    )
+
+
 def _site(request: httpx.Request) -> httpx.Response:
     path = request.url.path or "/"
+    if path == "/mcp":
+        return _mcp(request)
+    # Redirects the tests set up: {"site_redirects": {"/from": "https://elsewhere/to"}}.
+    moved = _fixture("site_redirects").get(path)
+    if isinstance(moved, str):
+        _record("site", request, 307, "redirect")
+        return httpx.Response(307, headers={"location": moved}, request=request)
     pages = dict(DEFAULT_PAGES)
     for page_path, page in _fixture("site_pages").items():
         pages[page_path] = (page.get("content_type", "text/html"), page.get("body", ""))
