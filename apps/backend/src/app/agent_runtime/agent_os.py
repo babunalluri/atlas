@@ -14,7 +14,6 @@ AgentOS can boot and share PostgresDb persistence.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -534,6 +533,9 @@ async def _persist_runtime_event(
                         for item in payload["tools"]
                         if isinstance(item, dict)
                     ]
+                # A step of a flow pauses with its own run id; the approval must
+                # continue the flow's run, which holds the step's requirement.
+                approval_run_id = str(payload.get("workflow_run_id") or run_id)
                 approval_ids: list[str] = []
                 for requirement in raw_requirements:
                     if not isinstance(requirement, dict):
@@ -541,7 +543,7 @@ async def _persist_runtime_event(
                     safe_requirement = redact(requirement)
                     approval = await ApprovalRepository(session, context).create_from_requirement(
                         conversation=conversation,
-                        run_id=run_id,
+                        run_id=approval_run_id,
                         requirement=safe_requirement,
                     )
                     approval_ids.append(str(approval.id))

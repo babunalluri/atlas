@@ -47,9 +47,20 @@ def _find_requirement(run_output: Any, requirement_id: str) -> tuple[Any | None,
     for step in list(getattr(run_output, "step_requirements", None) or []):
         if str(getattr(step, "id", "")) == requirement_id:
             return step, "workflow"
-        for nested in list(getattr(step, "executor_requirements", None) or []):
-            if str(getattr(nested, "id", "")) == requirement_id:
-                return nested, "workflow"
+        nested_items = getattr(step, "executor_requirements", None) or []
+        for index, nested in enumerate(nested_items):
+            # A paused agent or team step keeps its requirements as plain dicts.
+            nested_id = nested.get("id") if isinstance(nested, dict) else getattr(nested, "id", "")
+            if str(nested_id or "") != requirement_id:
+                continue
+            if isinstance(nested, dict):
+                from agno.run.requirement import RunRequirement
+
+                # Decided as an object here; written back as a dict before the
+                # flow continues from this same list.
+                nested = RunRequirement.from_dict(nested)
+                nested_items[index] = nested
+            return nested, "workflow"
     return None, ""
 
 
@@ -155,9 +166,17 @@ async def resolve_approval(
             if hasattr(requirement, "reject"):
                 requirement.reject(body.reason or "Rejected by tenant administrator")
         if kind == "workflow" or conversation.target_type == "workflow":
+            # A decided step requirement goes back as the dict Agno stores
+            # (an object there can't be saved, so the flow's run would be lost).
+            step_requirements = list(getattr(run_output, "step_requirements", None) or [])
+            for step in step_requirements:
+                nested_items = getattr(step, "executor_requirements", None) or []
+                for index, nested in enumerate(nested_items):
+                    if not isinstance(nested, dict) and hasattr(nested, "to_dict"):
+                        nested_items[index] = nested.to_dict()
             await component.acontinue_run(
                 run_response=run_output,
-                step_requirements=list(getattr(run_output, "step_requirements", None) or []),
+                step_requirements=step_requirements,
                 stream=False,
                 session_id=conversation.runtime_session_id,
             )
