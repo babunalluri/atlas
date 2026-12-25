@@ -68,11 +68,13 @@ async def start_crawl(
     max_pages: int,
 ) -> KnowledgeCrawl:
     """Record a crawl and start it once the request's transaction commits."""
-    start = web.normalize(url)
+    # Check the address as given: normalizing first would drop a user name and
+    # password unseen, and a bad port would fail there before it was checked.
     try:
-        web.check_url(start)
+        web.check_url(url)
     except web.UnsafeUrl as exc:
         raise CrawlRefused(str(exc)) from exc
+    start = web.normalize(url)
     active = list(
         (
             await session.scalars(

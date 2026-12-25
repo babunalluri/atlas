@@ -641,6 +641,30 @@ async def test_one_crawl_per_base_and_stopping(kb_env, monkeypatch):
         ).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_a_crawl_start_address_is_checked_as_given(kb_env, monkeypatch):
+    """Credentials aren't quietly dropped, and a malformed port is refused, not a 500."""
+    admin = _headers(kb_env["tenant_id"])
+    monkeypatch.setattr(crawl_jobs, "run_crawl", lambda *_a, **_k: _noop())
+    async with _client() as client:
+        base = (await _create(client, admin)).json()
+        for url, message in [
+            (
+                "http://user:secret@acme.test/",
+                "Addresses with a user name or password aren't allowed",
+            ),
+            ("http://acme.test:99999/", "That isn't a valid web address"),
+            ("http://acme.test:8080/", "Only the standard web ports (80 and 443) can be fetched"),
+        ]:
+            refused = await client.post(
+                f"/admin/knowledge/bases/{base['id']}/crawl", json={"url": url}, headers=admin
+            )
+            assert refused.status_code == 409, url
+            assert refused.json()["detail"] == message
+        crawls = await client.get(f"/admin/knowledge/bases/{base['id']}/crawls", headers=admin)
+        assert crawls.json() == []
+
+
 async def _noop():
     return None
 
