@@ -12,9 +12,12 @@ from app.agent_runtime.persistence import get_agno_db, runtime_user_id
 from app.api.actor_labels import label_for, resolve_actor_labels
 from app.auth.dependencies import require_tenant
 from app.billing.enforcement import require_credits_for_run
+from app.core.logging import get_logger
 from app.db.repositories import SessionRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api", tags=["sessions-memory"])
 
@@ -415,13 +418,19 @@ async def optimize_memories(
     # own key before the platform's, and only while it has credits.
     await require_credits_for_run(session, context)
     manager = MemoryManager(db=db, model=await _memory_model(session, context, body.model))
-    optimized = await to_thread.run_sync(
-        lambda: manager.optimize_memories(
-            user_id=scoped_user,
-            strategy=MemoryOptimizationStrategyType.SUMMARIZE,
-            apply=body.apply,
+    try:
+        optimized = await to_thread.run_sync(
+            lambda: manager.optimize_memories(
+                user_id=scoped_user,
+                strategy=MemoryOptimizationStrategyType.SUMMARIZE,
+                apply=body.apply,
+            )
         )
-    )
+    except Exception as exc:  # model/provider failures: log, don't echo internals
+        logger.exception("memory_optimize_failed")
+        raise HTTPException(
+            status_code=502, detail="The model could not summarize these memories"
+        ) from exc
     return {
         "user_id": body.user_id or context.user_id,
         "memories_before": len(before),

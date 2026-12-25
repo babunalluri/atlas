@@ -76,3 +76,17 @@ async def test_optimize_needs_credits(http_db, made, monkeypatch):  # noqa: F811
     response = await _optimize(http_db, {"apply": False})
     assert response.status_code == 402
     assert made["built"] == [] and made["managers"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_fails_is_a_clear_error(http_db, made, monkeypatch):  # noqa: F811
+    def failing(self: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        raise RuntimeError("provider exploded at https://internal.example/v1")
+
+    monkeypatch.setattr("agno.memory.MemoryManager.optimize_memories", failing)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    headers = _headers(http_db["tenant_id"], user_id="member-1", role=Role.end_user)
+    async with AsyncClient(transport=transport, base_url="http://test") as http:
+        response = await http.post("/api/memories/optimize", json={}, headers=headers)
+    assert response.status_code == 502
+    assert response.json()["detail"] == "The model could not summarize these memories"
