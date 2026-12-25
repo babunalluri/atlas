@@ -183,3 +183,54 @@ async def test_mcp_runs_check_access(session, tenant_a):
         await _call_tool(
             "atlas_run_agent", {"config_id": str(config.id), "message": "hi"}, session, member
         )
+
+
+@pytest.mark.asyncio
+async def test_following_a_live_run_relays_its_events_to_its_own_end(monkeypatch):
+    """Regression: Agno publishes live events as (index, SSE text); the relay sent
+    that text on as the content of a RunContent event, and it stopped at the first
+    RunCompleted even when that was a flow step's, not the flow's."""
+    import asyncio
+
+    from agno.os.managers import event_buffer, sse_subscriber_manager
+    from agno.run.base import RunStatus
+
+    def sse(payload: dict) -> str:
+        return f"event: {payload['event']}\ndata: {json.dumps(payload)}\n\n"
+
+    live: asyncio.Queue = asyncio.Queue()
+    for index, payload in enumerate(
+        [
+            {"event": "StepStarted", "run_id": "flow-run", "step_name": "One"},
+            {"event": "RunContent", "run_id": "step-run", "content": "hello"},
+            {"event": "RunCompleted", "run_id": "step-run", "content": "hello"},
+            {"event": "StepStarted", "run_id": "flow-run", "step_name": "Two"},
+            {"event": "WorkflowCompleted", "run_id": "flow-run", "content": "done"},
+            {"event": "RunContent", "run_id": "flow-run", "content": "never sent"},
+        ],
+        start=3,
+    ):
+        live.put_nowait((index, sse(payload)))
+    live.put_nowait(None)
+
+    monkeypatch.setattr(event_buffer, "get_run_status", lambda run_id: RunStatus.running)
+    monkeypatch.setattr(event_buffer, "get_events", lambda run_id, last_event_index=None: [])
+    monkeypatch.setattr(sse_subscriber_manager, "subscribe", lambda run_id: live)
+    monkeypatch.setattr(sse_subscriber_manager, "unsubscribe", lambda run_id, queue: None)
+    run_control.remember_run("flow-run", MINE)
+
+    frames = [
+        _data(frame)
+        async for frame in iter_resume_sse(
+            _Component(), run_id="flow-run", session_id=MINE, user_id="u", last_event_index=2
+        )
+    ]
+    assert frames[0] == {"event": "subscribed", "run_id": "flow-run"}
+    assert [(f["event"], f["run_id"], f.get("content")) for f in frames[1:]] == [
+        ("StepStarted", "flow-run", None),
+        ("RunContent", "step-run", "hello"),
+        ("RunCompleted", "step-run", "hello"),
+        ("StepStarted", "flow-run", None),
+        ("RunCompleted", "flow-run", "done"),
+    ]
+    assert [f["event_index"] for f in frames[1:]] == [3, 4, 5, 6, 7]

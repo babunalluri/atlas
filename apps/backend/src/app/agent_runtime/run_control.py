@@ -337,25 +337,28 @@ async def iter_resume_sse(
             item = await queue.get()
             if item is None:
                 break
+            ev_index: int | None = None
             if isinstance(item, tuple) and len(item) == 2:
-                ev_index, buffered = item
+                # Agno publishes each live event as (index, its SSE text).
+                ev_index, item = item
                 if ev_index is not None and ev_index <= last_replayed:
                     continue
-                payload = event_payload(buffered)
-                if ev_index is not None:
-                    payload["event_index"] = ev_index
-                    last_replayed = max(last_replayed, ev_index)
-            elif isinstance(item, str):
-                payload = _parse_agno_sse_chunk(item) or {
-                    "event": "RunContent",
-                    "content": item,
-                }
+            if isinstance(item, str):
+                parsed = _parse_agno_sse_chunk(item)
+                if parsed is None:
+                    continue
+                payload = parsed
             else:
                 payload = event_payload(item)
+            if ev_index is not None:
+                payload["event_index"] = ev_index
+                last_replayed = max(last_replayed, ev_index)
             payload.setdefault("run_id", run_id)
             async for frame in _emit(payload):
                 yield frame
-            if payload.get("event") in {
+            # A flow's steps and a team's members end their own runs on the way:
+            # only the followed run's end is the end.
+            if payload.get("run_id") == run_id and payload.get("event") in {
                 "RunCompleted",
                 "RunError",
                 "RunCancelled",
