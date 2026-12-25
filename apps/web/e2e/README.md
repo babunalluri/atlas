@@ -120,7 +120,7 @@ Import `test` and the helpers from `support/fixtures.ts`:
 | `expectRedirect(page, from, to)` | asserts a page forwarded somewhere and counts `from` as covered |
 | `expectSignIn(page)` | asserts the visitor was sent to sign in |
 
-To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT. `runTeam(api, teamId, message)` runs a team the way the workspace chat does and returns its events; `answerOf(events)` is what it answered.
+To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT. `runTeam(api, teamId, message)` and `runFlow(api, flowId, message)` run a team or a flow the way the workspace chat does and return its events; `answerOf(events)` is what it answered. To act on a run while it's going (stop it, reconnect to it), `openRun(api, kind, configId, message)` starts one and reads its events as they come: `until(condition)`, `rest()`, or `drop()` to hang up. A flow streams its steps' events too, each with its own `run_id` and a `step_name`; the first event's `run_id` is the flow's.
 
 Name the use case in the title: `test("[WINGS-003] a member opens a dashboard", ...)`.
 

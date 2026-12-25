@@ -8,6 +8,7 @@ import { expect } from "@playwright/test";
 
 import { ACCOUNTS, type RoleKey } from "./accounts";
 import type { Api } from "./api";
+import { API_URL } from "./env";
 
 let counter = 0;
 
@@ -146,16 +147,77 @@ export function answerOf(events: RunEvent[]): string {
     .join("");
 }
 
-/** Run a published team as this person, the way the workspace chat does, and read every event. */
-export async function runTeam(
+type RunKind = "agent" | "team" | "workflow";
+
+function runForm(kind: RunKind, configId: string, message: string, sessionId: string): Record<string, string> {
+  return {
+    message,
+    session_id: sessionId,
+    [`${kind}_config_id`]: configId,
+    stream: "true",
+    background: "true",
+    preview: "false",
+  };
+}
+
+async function runTarget(
   api: Api,
-  teamId: string,
+  kind: RunKind,
+  configId: string,
   message: string,
-  sessionId: string = crypto.randomUUID(),
+  sessionId: string,
 ): Promise<{ status: number; events: RunEvent[]; sessionId: string; body: string }> {
-  const response = await api.raw("POST", "/v1/teams/tenant-team/runs", {
-    multipart: { message, session_id: sessionId, team_config_id: teamId, stream: "true", background: "true", preview: "false" },
+  const response = await api.raw("POST", `/v1/${kind}s/tenant-${kind}/runs`, {
+    multipart: runForm(kind, configId, message, sessionId),
   });
   const body = await response.text();
   return { status: response.status(), events: response.ok() ? parseEvents(body) : [], sessionId, body };
+}
+
+/** Run a published team as this person, the way the workspace chat does, and read every event. */
+export async function runTeam(api: Api, teamId: string, message: string, sessionId: string = crypto.randomUUID()) {
+  return runTarget(api, "team", teamId, message, sessionId);
+}
+
+/** Run a published flow as this person, the way the workspace chat does, and read every event. */
+export async function runFlow(api: Api, flowId: string, message: string, sessionId: string = crypto.randomUUID()) {
+  return runTarget(api, "workflow", flowId, message, sessionId);
+}
+
+/**
+ * Start a run and read its events as they come, to act on it mid-way (stop it,
+ * reconnect to it). `until` reads until a condition holds; `rest` reads to the end.
+ */
+export async function openRun(api: Api, kind: RunKind, configId: string, message: string, sessionId: string = crypto.randomUUID()) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(runForm(kind, configId, message, sessionId))) form.set(key, value);
+  const response = await fetch(`${API_URL}/v1/${kind}s/tenant-${kind}/runs`, { method: "POST", headers: api.headers(), body: form });
+  expect(response.status, await (response.ok ? Promise.resolve("") : response.text())).toBe(200);
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const events = () => parseEvents(text);
+  return {
+    sessionId,
+    events,
+    async until(done: (events: RunEvent[]) => boolean): Promise<RunEvent[]> {
+      while (!done(events())) {
+        const { value, done: ended } = await reader.read();
+        if (ended) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return events();
+    },
+    async rest(): Promise<RunEvent[]> {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      return events();
+    },
+    async drop(): Promise<void> {
+      await reader.cancel();
+    },
+  };
 }

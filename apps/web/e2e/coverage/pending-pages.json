@@ -12,10 +12,8 @@
   "/:locale/admin/support-tickets/:ticketId",
   "/:locale/admin/tools/:toolId",
   "/:locale/admin/users/:userId",
-  "/:locale/admin/workflows/:workflowId",
   "/:locale/embed/:tenantSlug/agent/:agentSlug",
   "/:locale/embed/:tenantSlug/team/:teamSlug",
   "/:locale/embed/:tenantSlug/workflow/:workflowSlug",
-  "/:locale/t/:tenantSlug/chat/:agentSlug",
-  "/:locale/t/:tenantSlug/workflows/:workflowSlug"
+  "/:locale/t/:tenantSlug/chat/:agentSlug"
 ]
