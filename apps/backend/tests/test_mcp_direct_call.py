@@ -1,12 +1,24 @@
-"""MCP tools keep the names their server publishes."""
+"""MCP tools outside an agent run: the test panel, flow tool steps and the wing API.
+
+An MCP toolkit has functions only while connected. A direct call used to see none, so
+an MCP tool could never be tested or called directly. Each call now connects, calls
+and closes inside its own task. Names stay as the server publishes them.
+"""
 
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
 from mcp.types import TextContent
 
+from app.tools.direct_call import (
+    DirectCallError,
+    describe_tool_functions,
+    invoke_tool_function,
+    prepare_tool_function,
+)
 from app.tools.providers import MCPConfig, MCPProvider
 
 ORDER_SCHEMA = {
@@ -67,6 +79,21 @@ def _toolkit(log: list[str]):
     return toolkit
 
 
+@pytest.fixture
+def mcp_tool(monkeypatch):
+    log: list[str] = []
+    toolkit = _toolkit(log)
+
+    async def build_tool(self, binding, *, prefer_draft=False):
+        return [toolkit]
+
+    monkeypatch.setattr(
+        "app.agent_runtime.factory.AgentFactoryService._build_tool", build_tool
+    )
+    tool = SimpleNamespace(id=uuid.uuid4(), active=True, approval_required=False)
+    return tool, log
+
+
 @pytest.mark.asyncio
 async def test_an_mcp_tools_names_are_the_servers_own():
     log: list[str] = []
@@ -76,3 +103,49 @@ async def test_an_mcp_tools_names_are_the_servers_own():
         assert sorted(toolkit.functions) == ["cancel_order", "lookup_order"]
     finally:
         await toolkit.close()
+
+
+@pytest.mark.asyncio
+async def test_an_mcp_tool_can_be_described_and_called_directly(mcp_tool, session, tenant_a):
+    tool, log = mcp_tool
+    described = await describe_tool_functions(session, tenant_a, tool)
+    assert [item["name"] for item in described] == ["cancel_order", "lookup_order"]
+    lookup = next(item for item in described if item["name"] == "lookup_order")
+    assert lookup["parameters"] == ORDER_SCHEMA
+    assert lookup["requires_approval"] is False
+    # Cancelling doesn't read as a lookup: it waits for a person.
+    assert next(i for i in described if i["name"] == "cancel_order")["requires_approval"]
+    # Reading the functions connected once and let go.
+    assert log == ["connect", "close"]
+
+    log.clear()
+    target = await prepare_tool_function(session, tenant_a, tool, "lookup_order")
+    assert log == ["connect", "close"]
+    log.clear()
+    result = await invoke_tool_function(target, {"order": "42"})
+    assert result == "lookup_order: 42 shipped"
+    # The call made its own connection and closed it.
+    assert log == ["connect", "call lookup_order", "close"]
+
+    with pytest.raises(DirectCallError, match="Bad arguments"):
+        await invoke_tool_function(target, {"order": "42", "extra": 1})
+    with pytest.raises(DirectCallError, match="Bad arguments"):
+        await invoke_tool_function(target, {})
+    with pytest.raises(DirectCallError) as refused:
+        await prepare_tool_function(session, tenant_a, tool, "cancel_order")
+    assert refused.value.status_code == 403
+    confirmed = await prepare_tool_function(session, tenant_a, tool, "cancel_order", approved=True)
+    assert await invoke_tool_function(confirmed, {"order": "7"}) == "cancel_order: 7 shipped"
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_mcp_server_is_a_clear_error(mcp_tool, monkeypatch, session, tenant_a):
+    tool, _log = mcp_tool
+
+    async def unreachable(self, force: bool = False) -> None:
+        return None  # Agno logs the failure and returns without a session
+
+    monkeypatch.setattr("agno.tools.mcp.MCPTools.connect", unreachable)
+    with pytest.raises(DirectCallError, match="Could not connect to the MCP server") as failed:
+        await describe_tool_functions(session, tenant_a, tool)
+    assert failed.value.status_code == 502

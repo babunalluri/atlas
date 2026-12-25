@@ -40,6 +40,8 @@ class CallableFunction:
     entrypoint: Callable[..., Any]
     requires_approval: bool
     description: str
+    # JSON-schema parameters, when the entrypoint's signature doesn't say (MCP tools).
+    parameters: dict[str, Any] | None = None
 
 
 def collect_functions(built: Any, *, approval_required: bool) -> dict[str, CallableFunction]:
@@ -78,6 +80,92 @@ def collect_functions(built: Any, *, approval_required: bool) -> dict[str, Calla
     return found
 
 
+def _is_mcp_toolkit(item: Any) -> bool:
+    # The toolkit was built by app.tools.providers, which bridged mcp's renamed names.
+    try:
+        from agno.tools.mcp import MCPTools, MultiMCPTools
+    except ImportError:
+        return False
+    return isinstance(item, MCPTools | MultiMCPTools)
+
+
+def _signature_from_schema(parameters: dict[str, Any]) -> inspect.Signature | None:
+    """Keyword-only parameters for a JSON schema, so unknown or missing ones are refused."""
+    properties = parameters.get("properties") or {}
+    required = set(parameters.get("required") or [])
+    if not isinstance(properties, dict) or not all(
+        isinstance(name, str) and name.isidentifier() for name in properties
+    ):
+        return None
+    return inspect.Signature(
+        [
+            inspect.Parameter(
+                name,
+                inspect.Parameter.KEYWORD_ONLY,
+                default=inspect.Parameter.empty if name in required else None,
+            )
+            for name in properties
+        ]
+    )
+
+
+async def _connected(toolkit: Any) -> None:
+    await toolkit.connect()
+    if not getattr(toolkit, "_initialized", False):
+        await toolkit.close()
+        raise DirectCallError("Could not connect to the MCP server", status_code=502)
+
+
+async def _mcp_functions(toolkit: Any, *, approval_required: bool) -> dict[str, CallableFunction]:
+    """An MCP toolkit has functions only while it is connected.
+
+    Connect once to read them, then connect again for each call, inside the task that
+    makes the call: the MCP client can't be closed from another task, and a flow
+    prepares its tool steps long before it runs them.
+    """
+    await _connected(toolkit)
+    try:
+        listed = dict(toolkit.functions)
+    finally:
+        await toolkit.close()
+    confirm = set(getattr(toolkit, "requires_confirmation_tools", None) or [])
+    one_at_a_time = asyncio.Lock()
+
+    def entrypoint_for(name: str, parameters: dict[str, Any]) -> Callable[..., Any]:
+        async def call(**arguments: Any) -> Any:
+            async with one_at_a_time:
+                await _connected(toolkit)
+                try:
+                    function = toolkit.functions.get(name)
+                    if function is None:
+                        raise DirectCallError(
+                            f"The MCP server no longer offers {name}", status_code=502
+                        )
+                    result = await function.entrypoint(**arguments)
+                finally:
+                    await toolkit.close()
+            return getattr(result, "content", result)
+
+        signature = _signature_from_schema(parameters)
+        if signature is not None:
+            call.__signature__ = signature  # type: ignore[attr-defined]
+        return call
+
+    found: dict[str, CallableFunction] = {}
+    for name, function in listed.items():
+        parameters = dict(function.parameters or {"type": "object", "properties": {}})
+        found[name] = CallableFunction(
+            name=name,
+            entrypoint=entrypoint_for(name, parameters),
+            requires_approval=approval_required
+            or bool(getattr(function, "requires_confirmation", False))
+            or name in confirm,
+            description=str(function.description or ""),
+            parameters=parameters,
+        )
+    return found
+
+
 async def _build_functions(
     session: AsyncSession,
     context: TenantContext,
@@ -98,7 +186,17 @@ async def _build_functions(
         )
     except Exception as exc:  # provider/config problems surface as one message
         raise DirectCallError(f"Tool could not be prepared: {exc}", status_code=422) from exc
-    return collect_functions(built, approval_required=tool.approval_required)
+    items = list(built) if isinstance(built, list | tuple) else [built]
+    found = collect_functions(
+        [item for item in items if not _is_mcp_toolkit(item)],
+        approval_required=tool.approval_required,
+    )
+    for item in items:
+        if _is_mcp_toolkit(item):
+            found.update(
+                await _mcp_functions(item, approval_required=tool.approval_required)
+            )
+    return found
 
 
 async def describe_tool_functions(
@@ -114,12 +212,15 @@ async def describe_tool_functions(
     built = await _build_functions(session, context, tool, prefer_draft=prefer_draft)
     described: list[dict[str, Any]] = []
     for name, fn in sorted(built.items()):
-        try:
-            parsed = Function.from_callable(fn.entrypoint)
-            parameters = parsed.parameters
-            description = fn.description or str(parsed.description or "")
-        except Exception:  # odd signatures still get listed, just without a schema
-            parameters, description = {"type": "object", "properties": {}}, fn.description
+        if fn.parameters is not None:
+            parameters, description = fn.parameters, fn.description
+        else:
+            try:
+                parsed = Function.from_callable(fn.entrypoint)
+                parameters = parsed.parameters
+                description = fn.description or str(parsed.description or "")
+            except Exception:  # odd signatures still get listed, just without a schema
+                parameters, description = {"type": "object", "properties": {}}, fn.description
         described.append(
             {
                 "name": name,
