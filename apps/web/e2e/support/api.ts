@@ -21,7 +21,11 @@ export type OutboxEntry = {
   note: string;
 };
 
-export type ModelAnswer = { text: string } | { tool: string; arguments?: Record<string, unknown> };
+/** A queued model answer. With `when`, only a message containing that text gets it,
+ * so tests running side by side don't take each other's answers. */
+export type ModelAnswer = ({ text: string } | { tool: string; arguments?: Record<string, unknown> }) & {
+  when?: string;
+};
 
 async function json<T>(response: APIResponse, expected: number | number[]): Promise<T> {
   const statuses = Array.isArray(expected) ? expected : [expected];

@@ -22,7 +22,8 @@ export type RoleKey =
   | "authSignOut"
   | "authGoogle"
   | "authMicrosoft"
-  | "authCallback";
+  | "authCallback"
+  | "teamsMember";
 
 export type Account = {
   email: string;
@@ -52,6 +53,8 @@ export const ACCOUNTS: Record<RoleKey, Account> = {
   authGoogle: { email: "auth.google@acme.example.com", name: "Google Tester", org: "acme", role: "end_user" },
   authMicrosoft: { email: "auth.microsoft@acme.example.com", name: "Microsoft Tester", org: "acme", role: "end_user" },
   authCallback: { email: "auth.callback@acme.example.com", name: "Callback Tester", org: "acme", role: "tenant_admin" },
+  // Giving a person teams replaces their whole list, so that test has its own person.
+  teamsMember: { email: "teams.member@acme.example.com", name: "Teams Tester", org: "acme", role: "end_user" },
 };
 
 /** The organizations the first migration creates (slug → tenant id). */

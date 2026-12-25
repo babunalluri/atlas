@@ -65,6 +65,8 @@ PEOPLE = (
     Person("auth.google@acme.example.com", "Google Tester", ACME, Role.end_user),
     Person("auth.microsoft@acme.example.com", "Microsoft Tester", ACME, Role.end_user),
     Person("auth.callback@acme.example.com", "Callback Tester", ACME, Role.tenant_admin),
+    # Giving a person teams replaces their whole list, so that test has its own person.
+    Person("teams.member@acme.example.com", "Teams Tester", ACME, Role.end_user),
 )
 
 

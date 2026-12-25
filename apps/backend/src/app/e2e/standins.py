@@ -8,11 +8,13 @@ read through ``GET /e2e/outbox``. Secrets in URLs and headers are not recorded.
 
 from __future__ import annotations
 
+import asyncio
 import itertools
 import json
 import re
 import threading
 import time
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -201,6 +203,14 @@ def _model(request: httpx.Request) -> httpx.Response:
     payload, stream = model.chat_completion(body)
     _record("model", request, 200, "stream" if stream else "chat")
     if stream is not None:
+        seconds = model.slow_seconds(body)
+        if seconds:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_Paced(stream, seconds),
+                request=request,
+            )
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -208,6 +218,27 @@ def _model(request: httpx.Request) -> httpx.Response:
             request=request,
         )
     return _json(request, 200, payload)
+
+
+class _Paced(httpx.AsyncByteStream, httpx.SyncByteStream):
+    """A streamed answer let out event by event over ``seconds``. Waits without
+    blocking the server, so other requests (a cancel, say) are answered meanwhile."""
+
+    def __init__(self, body: bytes, seconds: float) -> None:
+        self._events = [event + b"\n\n" for event in body.split(b"\n\n") if event]
+        self._gap = seconds / max(1, len(self._events) - 1)
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for index, event in enumerate(self._events):
+            if index:
+                await asyncio.sleep(self._gap)
+            yield event
+
+    def __iter__(self) -> Iterator[bytes]:
+        for index, event in enumerate(self._events):
+            if index:
+                time.sleep(self._gap)
+            yield event
 
 
 def _slack(request: httpx.Request) -> httpx.Response:

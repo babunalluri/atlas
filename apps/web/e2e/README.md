@@ -83,10 +83,11 @@ To stand in for an outside page, answer the local request that leads there. `sta
 The model reads the newest user message:
 - `#reply TEXT` answers exactly TEXT;
 - `#tool NAME {"arg": 1}` calls tool NAME with those arguments, then reports what the tool returned;
+- `#slow N` before either streams the answer over N seconds (at most 30), so a run stays in progress long enough to stop it;
 - anything else gets `E2E model reply: <message>`;
 - a request for JSON gets the smallest value that fits its schema.
 
-A test can also queue exact answers with `standins.queueModel([...])`.
+A test can also queue exact answers with `standins.queueModel([...])`: `{ text }` or `{ tool, arguments }`. The queue is shared by every test running at the same time, so give an answer `when: "<unique text>"` and put that text in the message it is for; only that message gets it. Use this where `#reply` can't reach, such as the AI helpers, whose prompts wrap your text.
 
 ## Accounts
 
@@ -101,6 +102,7 @@ The seed (`app/e2e/seed.py`) creates these accounts; `support/accounts.ts` mirro
 | `member`, `member2` | Acme members |
 | `otherOrgAdmin`, `otherOrgMember` | Globex, a second organization, for isolation checks |
 | `authLockout`, `authReset`, `authPassword`, `authDevices`, `authDisable`, `authSignOut`, `authGoogle`, `authMicrosoft`, `authCallback` | one per sign-in test that changes its account; each test restores its account before and after |
+| `teamsMember` | Acme member for the team-assignment test: giving a person teams replaces their whole list |
 
 A test that changes an account (its password, lockout, sessions, linked providers) uses an account of its own and calls `/e2e/accounts/restore` before and after, so the suite can run again against the same servers.
 
@@ -118,7 +120,7 @@ Import `test` and the helpers from `support/fixtures.ts`:
 | `expectRedirect(page, from, to)` | asserts a page forwarded somewhere and counts `from` as covered |
 | `expectSignIn(page)` | asserts the visitor was sent to sign in |
 
-To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT.
+To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT. `runTeam(api, teamId, message)` runs a team the way the workspace chat does and returns its events; `answerOf(events)` is what it answered.
 
 Name the use case in the title: `test("[WINGS-003] a member opens a dashboard", ...)`.
 

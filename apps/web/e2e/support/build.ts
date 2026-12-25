@@ -114,3 +114,48 @@ export async function userIds(admin: Api, ...roles: RoleKey[]): Promise<string[]
     return found.user_id;
   });
 }
+
+/** One server-sent event from a run: `{ event, ... }`. */
+export type RunEvent = { event?: string; run_id?: string; content?: unknown; [key: string]: unknown };
+
+export function parseEvents(text: string): RunEvent[] {
+  const events: RunEvent[] = [];
+  for (const frame of text.split("\n\n")) {
+    const data = frame
+      .split("\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => line.slice(6))
+      .join("\n");
+    if (!data) continue;
+    try {
+      events.push(JSON.parse(data) as RunEvent);
+    } catch {
+      // A frame that isn't JSON (a keep-alive) is not an event.
+    }
+  }
+  return events;
+}
+
+/** What a run answered: the completed run's content, or the streamed pieces joined. */
+export function answerOf(events: RunEvent[]): string {
+  const done = [...events].reverse().find((e) => /RunCompleted$/.test(e.event ?? "") && typeof e.content === "string");
+  if (done) return done.content as string;
+  return events
+    .filter((e) => /RunContent$/.test(e.event ?? "") && typeof e.content === "string")
+    .map((e) => e.content as string)
+    .join("");
+}
+
+/** Run a published team as this person, the way the workspace chat does, and read every event. */
+export async function runTeam(
+  api: Api,
+  teamId: string,
+  message: string,
+  sessionId: string = crypto.randomUUID(),
+): Promise<{ status: number; events: RunEvent[]; sessionId: string; body: string }> {
+  const response = await api.raw("POST", "/v1/teams/tenant-team/runs", {
+    multipart: { message, session_id: sessionId, team_config_id: teamId, stream: "true", background: "true", preview: "false" },
+  });
+  const body = await response.text();
+  return { status: response.status(), events: response.ok() ? parseEvents(body) : [], sessionId, body };
+}

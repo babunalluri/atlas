@@ -3,11 +3,15 @@
 It answers ``/chat/completions`` and ``/embeddings`` the way OpenAI does, streamed
 or not, so the real Agno model classes run unchanged. What it says is decided by:
 
-1. answers a test queued with ``POST /e2e/model/script`` (first in, first out);
+1. answers a test queued with ``POST /e2e/model/answers`` (first in, first out).
+   An answer with ``"when": TEXT`` is only given to a message containing TEXT, so
+   tests running side by side don't take each other's answers;
 2. otherwise a directive in the newest user message:
    - ``#tool NAME {json}`` calls tool NAME with those arguments, then reports
      what the tool returned;
    - ``#reply TEXT`` answers exactly TEXT;
+   - ``#slow N`` (with either) streams the answer over N seconds (at most 30), so
+     a run stays in progress long enough to cancel;
 3. otherwise, when the caller asked for JSON matching a schema, the smallest
    value that fits the schema;
 4. otherwise ``E2E model reply: <the user's message>``.
@@ -33,6 +37,8 @@ _calls = 0
 
 TOOL_DIRECTIVE = re.compile(r"#tool\s+([A-Za-z0-9_\-]+)\s*(\{.*\})?", re.S)
 REPLY_DIRECTIVE = re.compile(r"#reply\s+(.+)", re.S)
+SLOW_DIRECTIVE = re.compile(r"#slow\s+(\d+)")
+MAX_SLOW_SECONDS = 30
 
 
 def queue_answers(answers: list[dict[str, Any]]) -> None:
@@ -48,9 +54,15 @@ def reset() -> None:
         _calls = 0
 
 
-def _next_queued() -> dict[str, Any] | None:
+def _next_queued(user_text: str) -> dict[str, Any] | None:
+    """The first queued answer meant for this message (an answer without ``when`` fits any)."""
     with _lock:
-        return _queue.popleft() if _queue else None
+        for index, answer in enumerate(_queue):
+            when = answer.get("when")
+            if not when or str(when) in user_text:
+                del _queue[index]
+                return {key: value for key, value in answer.items() if key != "when"}
+    return None
 
 
 def _text_of(content: Any) -> str:
@@ -137,10 +149,10 @@ def decide(body: dict[str, Any]) -> dict[str, Any]:
         call_number = _calls
     messages = body.get("messages") or []
     tool_results = _tool_results_after_last_user(messages)
-    queued = _next_queued()
+    user_text = _last_user_text(messages)
+    queued = _next_queued(user_text)
     if queued is not None:
         return queued
-    user_text = _last_user_text(messages)
     tool = TOOL_DIRECTIVE.search(user_text)
     if tool is not None:
         if tool_results:
@@ -161,6 +173,12 @@ def decide(body: dict[str, Any]) -> dict[str, Any]:
         said = "; ".join(_text_of(r.get("content")) for r in tool_results)
         return {"text": f"Tool results: {said}"}
     return {"text": f"E2E model reply: {user_text.strip()[:500]}"}
+
+
+def slow_seconds(body: dict[str, Any]) -> int:
+    """How long a streamed answer should take (``#slow N`` in the newest user message)."""
+    found = SLOW_DIRECTIVE.search(_last_user_text(body.get("messages") or []))
+    return min(int(found.group(1)), MAX_SLOW_SECONDS) if found else 0
 
 
 def _usage(body: dict[str, Any], text: str) -> dict[str, int]:

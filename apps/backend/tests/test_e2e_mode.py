@@ -59,6 +59,18 @@ def test_scripted_model_answers():
     assert stream is not None and stream.endswith(b"data: [DONE]\n\n")
 
 
+def test_queued_answers_with_when_wait_for_their_message():
+    model.reset()
+    model.queue_answers([{"text": "for B", "when": "[b]"}, {"text": "for A", "when": "[a]"}])
+    reply = lambda text: model.chat_completion(_chat(text))[0]["choices"][0]["message"]["content"]  # noqa: E731
+    assert reply("hello [a]") == "for A"
+    assert reply("hello") == "E2E model reply: hello"
+    assert reply("[b] hello") == "for B"
+    assert reply("[b] again") == "E2E model reply: [b] again"
+    model.queue_answers([{"text": "anyone"}])
+    assert reply("[z]") == "anyone"
+
+
 def test_example_for_schema_fills_required_shapes():
     schema = {
         "type": "object",
@@ -249,3 +261,22 @@ async def test_restore_refuses_accounts_the_seed_did_not_make():
     with pytest.raises(HTTPException) as caught:
         await api.restore_account(api.Restore(email="someone@example.com"))
     assert caught.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_slow_directive_streams_the_answer_over_time():
+    import time
+
+    model.reset()
+    message = {"role": "user", "content": "#slow 1 #reply one two three"}
+    body = {"model": "m", "stream": True, "messages": [message]}
+    request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions", json=body)
+    response = standins.answer(request)
+    started = time.monotonic()
+    chunks = [chunk async for chunk in response.aiter_raw()]
+    took = time.monotonic() - started
+    assert 0.8 <= took < 5
+    text = b"".join(chunks).decode()
+    assert '"content": "one "' in text and text.endswith("data: [DONE]\n\n")
+    assert model.slow_seconds({"messages": [{"role": "user", "content": "#slow 999"}]}) == 30
+    assert model.slow_seconds({"messages": [{"role": "user", "content": "plain"}]}) == 0
