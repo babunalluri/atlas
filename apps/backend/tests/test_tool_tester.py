@@ -386,3 +386,51 @@ def test_team_tools_keep_approval():
         assert found["refund"].requires_approval is True
         assert found["lookup"].requires_approval is False
 
+
+
+@pytest.mark.asyncio
+async def test_an_http_tools_config_can_be_changed_on_its_own(http_db):  # noqa: F811
+    """A PATCH with only ``config`` used to be answered 200 and change nothing: the
+    stored top-level fields were merged back in and won over the new config."""
+    admin = _headers(http_db["tenant_id"])
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post("/admin/tools", json=tool_values(), headers=admin)
+        assert created.status_code == 201, created.text
+        tool_id = created.json()["id"]
+        config = {
+            "base_url": "https://api.example.com/v2",
+            "method": "POST",
+            "path": "/orders/{order_id}",
+            "request_schema": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+            },
+        }
+        changed = await client.patch(
+            f"/admin/tools/{tool_id}", json={"config": config}, headers=admin
+        )
+        assert changed.status_code == 200, changed.text
+        body = changed.json()
+        assert body["base_url"] == "https://api.example.com/v2"
+        assert body["http_method"] == "POST"
+        assert body["path"] == "/orders/{order_id}"
+        assert body["config"]["path"] == "/orders/{order_id}"
+        assert body["request_schema"]["required"] == ["order_id"]
+        # A write method always waits for approval.
+        assert body["approval_required"] is True
+
+        # The new config is what gets checked: a host outside the allowlist is refused.
+        refused = await client.patch(
+            f"/admin/tools/{tool_id}",
+            json={"config": {**config, "base_url": "https://evil.example.org"}},
+            headers=admin,
+        )
+        assert refused.status_code == 422, refused.text
+        kept = await client.get(f"/admin/tools/{tool_id}", headers=admin)
+        assert kept.json()["base_url"] == "https://api.example.com/v2"
+        # Changing the top-level fields still works, as the editor sends them.
+        legacy = await client.patch(
+            f"/admin/tools/{tool_id}", json={"path": "/orders/{order_id}/status"}, headers=admin
+        )
+        assert legacy.json()["config"]["path"] == "/orders/{order_id}/status"

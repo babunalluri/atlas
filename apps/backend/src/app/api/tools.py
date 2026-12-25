@@ -160,6 +160,20 @@ async def _validate_tenant_python_deps(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+# The HTTP fields a tool row keeps beside its config (the older flat shape).
+_HTTP_TOP_LEVEL_FIELDS = frozenset(
+    {
+        "http_method",
+        "base_url",
+        "path",
+        "request_schema",
+        "response_description",
+        "response_schema",
+        "headers",
+    }
+)
+
+
 def _row_values(row: ToolDefinition) -> dict[str, Any]:
     return {
         "name": row.name,
@@ -572,7 +586,19 @@ async def update_tool(
         raise HTTPException(status_code=404, detail="Tool not found")
     _not_managed(current)
     changes = body.model_dump(exclude_unset=True)
-    merged = ToolDefinitionBase.model_validate(_row_values(current) | changes)
+    stored = _row_values(current)
+    new_http_config = "config" in changes and changes.get("kind", current.kind) in {
+        "http",
+        "rest",
+        "webhook",
+    }
+    if new_http_config:
+        # A new HTTP config decides; the stored top-level copies of its fields would
+        # otherwise win over it (they are authoritative when sent), and are rewritten
+        # from it below.
+        for key in _HTTP_TOP_LEVEL_FIELDS - changes.keys():
+            stored.pop(key, None)
+    merged = ToolDefinitionBase.model_validate(stored | changes)
     await _validate_targets(merged.kind, merged.config, settings)
     await _validate_tenant_python_deps(merged.kind, merged.config, session)
     await _validate_storage_access(merged.kind, merged.config, session, context)
@@ -582,7 +608,8 @@ async def update_tool(
     await _validate_custom_python_credential(
         merged.kind, merged.config, merged.credential_id, context, session
     )
-    validated_changes = {key: value for key, value in merged.model_dump().items() if key in changes}
+    written = changes.keys() | (_HTTP_TOP_LEVEL_FIELDS if new_http_config else set())
+    validated_changes = {key: value for key, value in merged.model_dump().items() if key in written}
     if merged.kind == "http" and merged.http_method != "GET":
         validated_changes["approval_required"] = True
     if merged.kind == "tenant_python":
