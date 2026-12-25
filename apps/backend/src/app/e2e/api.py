@@ -203,6 +203,53 @@ async def apps_expire(body: AppExpire) -> dict[str, int]:
     return {"expired": apps.expire(body.email, body.what)}
 
 
+class StalledCrawl(BaseModel):
+    tenant_id: str
+    knowledge_base_id: str
+    start_url: str
+    # How long ago the worker last reported. Crawls go stale after five minutes, so
+    # 290 gives one that still looks alive and turns interrupted ten seconds later.
+    seconds: int = Field(default=600, ge=0, le=36000)
+
+
+@router.post("/knowledge/stalled-crawl")
+async def stalled_crawl(body: StalledCrawl) -> dict[str, str]:
+    """A crawl whose worker vanished (the API restarted mid-crawl): still "running",
+    with its last heartbeat ``seconds`` ago and no worker behind it."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.models import KnowledgeBase, KnowledgeCrawl
+    from app.tenancy.ids import new_id
+
+    async with db_session.SessionFactory() as db:
+        await db_session.apply_tenant_guc(db, uuid.UUID(body.tenant_id))
+        base = await db.get(KnowledgeBase, uuid.UUID(body.knowledge_base_id))
+        if base is None:
+            raise HTTPException(status_code=404, detail="no such knowledge base")
+        beat = datetime.now(UTC) - timedelta(seconds=body.seconds)
+        crawl = KnowledgeCrawl(
+            id=new_id(),
+            tenant_id=base.tenant_id,
+            knowledge_base_id=base.id,
+            start_url=body.start_url,
+            status="running",
+            max_pages=50,
+            pages_fetched=3,
+            pages_indexed=3,
+            failures=[],
+            created_by="e2e",
+            # Newest of the base's crawls, whatever its heartbeat says.
+            created_at=datetime.now(UTC),
+            started_at=beat,
+            heartbeat_at=beat,
+            last_url=body.start_url,
+        )
+        db.add(crawl)
+        await db.commit()
+        return {"id": str(crawl.id)}
+
+
 @router.post("/accounts/restore")
 async def restore_account(body: Restore) -> dict[str, bool]:
     """Put one seeded account back as the seed left it: the seeded password, active,

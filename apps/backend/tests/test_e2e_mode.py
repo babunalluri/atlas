@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -160,6 +161,84 @@ def test_network_guard_keeps_the_process_offline():
         "urlopen standin: 200 1",
         "urlopen: refused",
     ]
+
+
+def test_requests_github_sites_and_the_embeddings_switch():
+    """In a child process: requests reaches the stand-ins (GitHub through PyGithub), a
+    test's own site serves only its pages, and a marked workspace has no embeddings."""
+    script = textwrap.dedent(
+        """
+        import asyncio, base64, types, uuid
+        import requests
+        from app.e2e import network, standins
+        network.install()
+        standins.set_fixtures({
+            "github": {"acme/docs": {"files": {"main:docs/a.md": "# A", "v2:docs/a.md": "# A2"}},
+                       "acme/secret": {"token": "ghp_ok", "files": {"main:x.md": "x"}}},
+            "site_hosts": {"own.e2e.example": {
+                "/": {"body": "<p>own</p>"},
+                "/f.pdf": {"body_base64": base64.b64encode(b"%PDF-1").decode(),
+                           "content_type": "application/pdf"},
+                "/gone": {"status": 410, "body": "gone"}}},
+        })
+        from github import Github
+        docs = Github().get_repo("acme/docs")
+        print("file:", docs.get_contents("docs/a.md", ref="v2").decoded_content.decode())
+        print("dir:", [c.path for c in docs.get_contents("docs")])
+        try:
+            Github().get_repo("acme/secret")
+            print("private: read")
+        except Exception as exc:
+            print("private:", type(exc).__name__)
+        print("token:", Github(login_or_token="ghp_ok").get_repo("acme/secret").full_name)
+        try:
+            requests.get("https://www.example.org/", timeout=5)
+            print("requests: reached")
+        except requests.exceptions.ConnectionError:
+            print("requests: refused")
+        import httpx
+        own = lambda path: httpx.get(f"https://own.e2e.example{path}")
+        print("own:", own("/").text, own("/f.pdf").content, own("/gone").status_code,
+              own("/guide").status_code, own("/robots.txt").status_code)
+        from app.knowledge import indexing
+        from app.training import service
+        tenant = uuid.uuid4()
+        context = types.SimpleNamespace(tenant_id=tenant)
+        class NoCredentials:
+            async def get_for_provider(self, provider):
+                return None
+        import app.db.repositories as repositories
+        repositories.CredentialRepository = lambda session, context: NoCredentials()
+        indexing.CredentialRepository = repositories.CredentialRepository
+        async def check():
+            before = (await indexing.embedder_for(None, context)).available
+            standins.set_fixtures({"embeddings_off": {str(tenant): True}})
+            after = [(await m.embedder_for(None, context)).available for m in (indexing, service)]
+            return before, after
+        print("embeddings:", asyncio.run(check()))
+        """
+    )
+    result = subprocess.run(  # noqa: S603 - our own interpreter and script
+        [sys.executable, "-c", script],
+        cwd=SRC,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={**os.environ, "OPENAI_API_KEY": "sk-test"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines() == [
+        "file: # A2",
+        "dir: ['docs/a.md']",
+        "private: UnknownObjectException",
+        "token: acme/secret",
+        "requests: refused",
+        "own: <p>own</p> b'%PDF-1' 410 404 200",
+        "embeddings: (True, [False, False])",
+    ]
+    outbox = standins.outbox("github")
+    assert outbox == []  # the child process kept its own outbox
 
 
 def _pkce() -> tuple[str, str]:

@@ -1,7 +1,6 @@
 [
   "/:locale/admin/evals/:evalId",
   "/:locale/admin/impressions/:impressionId",
-  "/:locale/admin/knowledge/:kbId",
   "/:locale/admin/memory/:groupId",
   "/:locale/admin/organizations/:orgId",
   "/:locale/admin/service-accounts/:accountId",

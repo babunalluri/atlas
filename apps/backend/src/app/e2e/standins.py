@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import itertools
 import json
 import re
@@ -456,6 +457,12 @@ def _site(request: httpx.Request) -> httpx.Response:
     if isinstance(moved, str):
         _record("site", request, 307, "redirect")
         return httpx.Response(307, headers={"location": moved}, request=request)
+    # A site of a test's own: {"site_hosts": {"docs-x.e2e.example": {"/": {...}}}}, each
+    # page {"body" or "body_base64", "content_type", "status", "headers"}. Only its pages (and a
+    # robots.txt allowing all, unless it has one) are there.
+    own = _fixture("site_hosts").get(logical_host(request))
+    if isinstance(own, dict):
+        return _own_site_page(request, path, own)
     pages = dict(DEFAULT_PAGES)
     for page_path, page in _fixture("site_pages").items():
         pages[page_path] = (page.get("content_type", "text/html"), page.get("body", ""))
@@ -477,6 +484,97 @@ def _site(request: httpx.Request) -> httpx.Response:
         return httpx.Response(404, text="Not found", request=request)
     _record("site", request, 200)
     return httpx.Response(200, headers={"content-type": found[0]}, text=found[1], request=request)
+
+
+def _own_site_page(request: httpx.Request, path: str, pages: dict[str, Any]) -> httpx.Response:
+    page = pages.get(path)
+    if page is None and path == "/robots.txt":
+        page = {"content_type": "text/plain", "body": DEFAULT_PAGES["/robots.txt"][1]}
+    if not isinstance(page, dict):
+        _record("site", request, 404)
+        return httpx.Response(404, text="Not found", request=request)
+    status = int(page.get("status", 200))
+    content = (
+        base64.b64decode(page["body_base64"])
+        if "body_base64" in page
+        else str(page.get("body", "")).encode()
+    )
+    _record("site", request, status)
+    headers = {"content-type": str(page.get("content_type", "text/html"))}
+    headers.update({str(k): str(v) for k, v in (page.get("headers") or {}).items()})
+    return httpx.Response(status, headers=headers, content=content, request=request)
+
+
+GITHUB_API = "https://api.github.com"
+
+
+def _github(request: httpx.Request) -> httpx.Response:
+    """Repositories and files a test set up: {"github": {"owner/repo": {"files":
+    {"ref:path": text}, "token": "needed for a private repository"}}}."""
+    found = re.fullmatch(r"/repos/([^/]+)/([^/]+)(?:/contents/(.*))?", request.url.path)
+    repos = _fixture("github")
+    repo = repos.get(f"{found.group(1)}/{found.group(2)}") if found else None
+    token = (request.headers.get("authorization") or "").split(" ", 1)[-1]
+    if not found or not isinstance(repo, dict) or (repo.get("token") and repo["token"] != token):
+        _record("github", request, 404, "not found")
+        return _json(request, 404, {"message": "Not Found"})
+    owner, name, path = found.group(1), found.group(2), found.group(3)
+    url = f"{GITHUB_API}/repos/{owner}/{name}"
+    if path is None:
+        _record("github", request, 200, "repo")
+        return _json(
+            request,
+            200,
+            {
+                "id": 1,
+                "name": name,
+                "full_name": f"{owner}/{name}",
+                "owner": {"login": owner},
+                "private": bool(repo.get("token")),
+                "url": url,
+                "default_branch": "main",
+            },
+        )
+    ref = request.url.params.get("ref") or "main"
+    files: dict[str, str] = {
+        key.split(":", 1)[1]: value
+        for key, value in (repo.get("files") or {}).items()
+        if key.split(":", 1)[0] == ref
+    }
+
+    def entry(item_path: str, kind: str) -> dict[str, Any]:
+        return {
+            "type": kind,
+            "name": item_path.rsplit("/", 1)[-1],
+            "path": item_path,
+            "sha": hashlib.sha1(item_path.encode(), usedforsecurity=False).hexdigest(),
+            "size": len(files.get(item_path, "").encode()),
+            "url": f"{url}/contents/{item_path}?ref={ref}",
+        }
+
+    if path in files:
+        _record("github", request, 200, "file")
+        return _json(
+            request,
+            200,
+            {
+                **entry(path, "file"),
+                "encoding": "base64",
+                "content": base64.b64encode(files[path].encode()).decode(),
+            },
+        )
+    inside = sorted(item for item in files if item.startswith(f"{path}/"))
+    if inside:
+        _record("github", request, 200, "directory")
+        return _json(request, 200, [entry(item, "file") for item in inside])
+    _record("github", request, 404, "no such file")
+    return _json(request, 404, {"message": "Not Found"})
+
+
+def embeddings_off(tenant_id: str) -> bool:
+    """A workspace the tests made act as if no OpenAI key were set, for embeddings only:
+    {"embeddings_off": {"<tenant id>": true}}."""
+    return bool(_fixture("embeddings_off").get(tenant_id))
 
 
 def _is_model_call(request: httpx.Request) -> bool:
@@ -503,6 +601,8 @@ def answer(request: httpx.Request) -> httpx.Response:
         return _slack(request)
     if host == "api.telegram.org":
         return _telegram(request)
+    if host == "api.github.com":
+        return _github(request)
     if host == "graph.facebook.com":
         return _meta(request)
     if host == "api.agentmail.to":
@@ -528,6 +628,7 @@ def is_standin_host(host: str) -> bool:
             "api.openai.com",
             "slack.com",
             "api.telegram.org",
+            "api.github.com",
             "graph.facebook.com",
             "api.agentmail.to",
             "api.resend.com",

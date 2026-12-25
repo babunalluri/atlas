@@ -27,8 +27,8 @@ export async function freshWorkspace(standins: Standins, apiAs: (who: { email: s
   const api = await apiAs(person);
   const name = `Fresh Works ${person.tag}`;
   const slug = `fresh-works-${person.tag}`;
-  await api.post("/admin/onboarding/workspace", { name, slug }, 201);
-  return { person, api, name, slug };
+  const made = await api.post<{ id: string }>("/admin/onboarding/workspace", { name, slug }, 201);
+  return { person, api, name, slug, tenantId: made.id };
 }
 
 /**
@@ -44,7 +44,7 @@ export async function workspaceOfOne(standins: Standins, apiAs: (who: { email: s
     { email, display_name: `Admin ${fresh.person.tag}`, role: "tenant_admin", password: PASSWORD, password_confirm: PASSWORD },
     201,
   );
-  return { name: fresh.name, slug: fresh.slug, owner: fresh.api, person: { email }, api: await apiAs({ email }), id: made.user_id };
+  return { name: fresh.name, slug: fresh.slug, tenantId: fresh.tenantId, owner: fresh.api, person: { email }, api: await apiAs({ email }), id: made.user_id };
 }
 
 /** Another person in a workspace, signed in with the seeded password. */

@@ -119,15 +119,15 @@ def install() -> None:
         target = url.full_url if isinstance(url, urllib.request.Request) else str(url)
         if _is_loopback(urlsplit(target).hostname or ""):
             return original_urlopen(url, data, timeout, **kwargs)
-        method = url.get_method() if isinstance(url, urllib.request.Request) else (
-            "POST" if data else "GET"
+        method = (
+            url.get_method()
+            if isinstance(url, urllib.request.Request)
+            else ("POST" if data else "GET")
         )
         headers = dict(url.header_items()) if isinstance(url, urllib.request.Request) else {}
         body = data if data is not None else getattr(url, "data", None)
         try:
-            response = standins.answer(
-                httpx.Request(method, target, headers=headers, content=body)
-            )
+            response = standins.answer(httpx.Request(method, target, headers=headers, content=body))
         except httpx.HTTPError as exc:
             # What urlopen itself raises when it can't connect.
             raise urllib.error.URLError(str(exc)) from exc
@@ -142,6 +142,70 @@ def install() -> None:
         return _UrlopenResponse(response)
 
     urllib.request.urlopen = urlopen
+    _bridge_requests()
+    _switch_embeddings()
+
+
+def _bridge_requests() -> None:
+    """requests (PyGithub uses it) goes through the stand-ins too."""
+    import requests
+    from requests.adapters import HTTPAdapter
+    from requests.structures import CaseInsensitiveDict
+
+    original_send = HTTPAdapter.send
+
+    def send(self: HTTPAdapter, request: Any, *args: Any, **kwargs: Any) -> Any:
+        if _is_loopback(urlsplit(request.url or "").hostname or ""):
+            return original_send(self, request, *args, **kwargs)
+        body = request.body.encode() if isinstance(request.body, str) else request.body
+        try:
+            answered = standins.answer(
+                httpx.Request(
+                    request.method or "GET",
+                    request.url,
+                    headers=dict(request.headers),
+                    content=body,
+                )
+            )
+        except httpx.HTTPError as exc:
+            raise requests.exceptions.ConnectionError(str(exc), request=request) from exc
+        response = requests.Response()
+        response.status_code = answered.status_code
+        response.headers = CaseInsensitiveDict(answered.headers)
+        response._content = answered.content  # noqa: SLF001
+        response.url = request.url or ""
+        response.request = request
+        response.reason = answered.reason_phrase
+        response.encoding = answered.encoding
+        return response
+
+    HTTPAdapter.send = send  # type: ignore[method-assign]
+
+
+def _switch_embeddings() -> None:
+    """Workspaces a test marked act as if no OpenAI key were set, for embeddings only,
+    so "keywords only" and "Embed now" can be tested while models still answer."""
+    from app.core.settings import get_settings
+    from app.knowledge import indexing
+    from app.knowledge.embeddings import EmbeddingService
+    from app.training import service as training
+
+    for module in (indexing, training):
+        original = module.embedder_for
+
+        async def embedder_for(
+            session: Any, context: Any, _original: Any = original
+        ) -> EmbeddingService:
+            if standins.embeddings_off(str(context.tenant_id)):
+                settings = get_settings()
+                return EmbeddingService(
+                    api_key=None,
+                    model=settings.embedding_model,
+                    dimensions=settings.embedding_dimensions,
+                )
+            return await _original(session, context)
+
+        setattr(module, "embedder_for", embedder_for)  # noqa: B010 - patched for E2E only
 
 
 class _UrlopenResponse(io.BytesIO):
