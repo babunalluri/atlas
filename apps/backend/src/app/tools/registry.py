@@ -302,6 +302,12 @@ def build_definition_tool(
         parameters=parameters,
         return_annotation=dict[str, Any],
     )
+    # Agno reads parameter types from the annotations, not the signature: without
+    # them it can't add the tool, and the agent is left without it.
+    invoke.__annotations__ = {
+        **{parameter.name: parameter.annotation for parameter in parameters},
+        "return": dict[str, Any],
+    }
     if approval_required or method != "GET":
         return approval(invoke)
     return invoke
