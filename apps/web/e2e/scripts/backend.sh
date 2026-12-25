@@ -38,7 +38,9 @@ export POSTGRES_APP_PASSWORD="$app_password"
 export CREDENTIAL_ENCRYPTION_KEY="e2e-only-credential-key-32-bytes!"
 export REDIS_URL="memory://"
 export RATE_LIMIT_PER_MINUTE=100000
-export SCHEDULER_ENABLED=false
+# Scheduled runs happen for real; a short poll keeps tests waiting little.
+export SCHEDULER_ENABLED=true
+export SCHEDULER_POLL_SECONDS=2
 export DOCUMENT_UPLOAD_DIR="$run_dir/uploads"
 export API_PUBLIC_URL="http://localhost:$api_port"
 export APP_PUBLIC_URL="http://localhost:$web_port"

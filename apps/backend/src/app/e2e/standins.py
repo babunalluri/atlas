@@ -217,7 +217,31 @@ def _model(request: httpx.Request) -> httpx.Response:
             content=stream,
             request=request,
         )
+    seconds = model.slow_seconds(body)
+    if seconds:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=_Delayed(json.dumps(payload).encode(), seconds),
+            request=request,
+        )
     return _json(request, 200, payload)
+
+
+class _Delayed(httpx.AsyncByteStream, httpx.SyncByteStream):
+    """A whole answer given only after ``seconds``, without blocking the server."""
+
+    def __init__(self, body: bytes, seconds: float) -> None:
+        self._body = body
+        self._seconds = seconds
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        await asyncio.sleep(self._seconds)
+        yield self._body
+
+    def __iter__(self) -> Iterator[bytes]:
+        time.sleep(self._seconds)
+        yield self._body
 
 
 class _Paced(httpx.AsyncByteStream, httpx.SyncByteStream):

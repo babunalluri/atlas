@@ -10,8 +10,9 @@ or not, so the real Agno model classes run unchanged. What it says is decided by
    - ``#tool NAME {json}`` calls tool NAME with those arguments, then reports
      what the tool returned;
    - ``#reply TEXT`` answers exactly TEXT;
-   - ``#slow N`` (with either) streams the answer over N seconds (at most 30), so
-     a run stays in progress long enough to cancel;
+   - ``#slow N`` (with either) streams the answer over N seconds (at most 30), or
+     gives an unstreamed one after N seconds, so a run stays in progress long
+     enough to cancel;
 3. otherwise, when the caller asked for JSON matching a schema, the smallest
    value that fits the schema;
 4. otherwise ``E2E model reply: <the user's message>``.
