@@ -596,6 +596,38 @@ async def test_dashboard_bridge_http(http_db):
 
 
 @pytest.mark.asyncio
+async def test_a_tools_own_failure_is_a_clear_error_not_a_500(http_db, monkeypatch):
+    tenant_id = http_db["tenant_id"]
+    admin_ctx = TenantContext(tenant_id, "admin-1", Role.tenant_admin, "org_demo_acme")
+    async with http_db["factory"]() as session:
+        session.info["tenant_id"] = tenant_id
+        calc = await _calculator_tool(session, admin_ctx, slug="calc")
+        await _member(session, admin_ctx, "end-1")
+        wings = WingRepository(session, admin_ctx)
+        wing = await wings.create(slug="fails", name="Fails", status=WingStatus.active)
+        await wings.set_members(wing.id, [WingTarget("tool", calc.id)])
+        await wings.set_assignments(wing.id, ["end-1"])
+        await session.commit()
+
+    async def failing_tool(*_args, **_kwargs):
+        raise RuntimeError("StorageError: No storage named 'x' is available here.")
+
+    monkeypatch.setattr("app.api.wings.call_tool_function", failing_tool)
+    end_user = _headers(tenant_id, "end-1", Role.end_user)
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        failed = await client.post(
+            "/v1/wings/fails/tools/calc/call",
+            json={"function": "add", "arguments": {"a": 1, "b": 1}},
+            headers=end_user,
+        )
+    assert failed.status_code == 502, failed.text
+    assert failed.json()["detail"] == (
+        "The tool failed: StorageError: No storage named 'x' is available here."
+    )
+
+
+@pytest.mark.asyncio
 async def test_dashboard_tools_must_be_wing_members(session, tenant_a):
     from app.db.wings import WingDashboardRepository
 

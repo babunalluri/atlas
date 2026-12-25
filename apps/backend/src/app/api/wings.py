@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -32,6 +33,11 @@ from app.db.wings import (
 )
 from app.tenancy.context import TenantContext
 from app.tools.direct_call import DirectCallError, call_tool_function
+
+logger = logging.getLogger(__name__)
+
+# A tool's own failure message is what a model would see; keep it short.
+MAX_TOOL_ERROR_CHARS = 2000
 
 router = APIRouter(prefix="/admin/wings", tags=["admin-wings"])
 departments_router = APIRouter(prefix="/admin/departments", tags=["admin-wings"])
@@ -896,6 +902,10 @@ async def call_wing_tool(
         error: DirectCallError | None = None
     except DirectCallError as exc:
         result, error = None, exc
+    except Exception as exc:  # the tool's own failure, not ours: say so, don't 500
+        logger.info("Wing tool %s failed: %s", tool.id, type(exc).__name__)
+        message = (str(exc) or type(exc).__name__)[:MAX_TOOL_ERROR_CHARS]
+        result, error = None, DirectCallError(f"The tool failed: {message}", status_code=502)
     await repo.audit(
         action=action,
         resource_type="tool_definition",
