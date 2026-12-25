@@ -107,7 +107,8 @@ export function Modal({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          "flex w-full flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl outline-none",
+          // Never taller than the screen: the body scrolls, so the actions stay in reach.
+          "flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl outline-none",
           className ?? "h-[92vh] max-w-[92rem]",
         )}
       >
