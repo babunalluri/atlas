@@ -127,11 +127,14 @@ same conversation. At most 4 calls may be in flight at once, and a message may
 be at most 32,000 characters.
 
 A dashboard has no access to the Atlas page, its cookies, its storage or the
-user's token. It can load scripts from a CDN, so React works:
+user's token. Atlas serves React for dashboards at `/vendor/react.js`: the same
+React the app uses (19), as one script that sets the `React` and `ReactDOM`
+globals. Use it rather than a CDN: nothing leaves for a third party, and the
+version can't change underneath you. (`ReactDOM.render` is gone in React 19;
+use `ReactDOM.createRoot`.) Scripts from an `https:` CDN still load.
 
 ```html
-<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="/vendor/react.js"></script>
 <div id="root"></div>
 <script>
   const h = React.createElement;

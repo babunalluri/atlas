@@ -58,7 +58,7 @@ export function WingDashboardFrame({
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const { getAccessToken } = useAgentOsToken();
-  const srcDoc = useMemo(() => withBridge(html), [html]);
+  const srcDoc = useMemo(() => withBridge(html, window.location.origin), [html]);
 
   const deps = useMemo<BridgeDeps>(() => {
     const context: BridgeContext = {

@@ -913,7 +913,8 @@ function DashboardsPanel({ wingId, initial }: { wingId: string; initial: Dashboa
     <section className="space-y-3 rounded-xl border border-line bg-raised/40 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="max-w-2xl text-sm text-slate-muted">
-          Custom pages in HTML and JavaScript (React from a CDN works). They run in a sandbox and
+          Custom pages in HTML and JavaScript. For React, load{" "}
+          <code className="mono-cell">/vendor/react.js</code>, served by Atlas. They run in a sandbox and
           reach Atlas only through <code className="mono-cell">window.atlas</code>, limited to the
           teams, workflows, agents and tools you allow. Every save is kept as a version.
         </p>

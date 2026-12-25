@@ -9,6 +9,7 @@
  * signed-in user's token; the server checks again.
  */
 import type { DashboardTarget, DashboardTargetType } from "@/lib/api/wings";
+import { DASHBOARD_REACT_PATH } from "@/lib/wings/dashboard-react";
 
 export const BRIDGE_TAG = 1;
 export const MAX_MESSAGE_CHARS = 32_000;
@@ -105,24 +106,29 @@ export const BRIDGE_SDK = `(function () {
 })();`;
 
 /**
- * What a dashboard may load. Its scripts, styles, fonts and pictures may come from the
- * page or a CDN; it may not fetch, open sockets, post forms or nest frames, so data the
- * bridge hands it doesn't leave by those routes. Calls to Atlas go through the bridge.
- * (`'unsafe-eval'` lets a dashboard compile JSX in the browser.)
+ * What a dashboard may load. Its scripts, styles, fonts and pictures may come from a
+ * CDN, and Atlas's own React (DASHBOARD_REACT_PATH) from this app; it may not fetch,
+ * open sockets, post forms or nest frames, so data the bridge hands it doesn't leave
+ * by those routes. Calls to Atlas go through the bridge. (`'unsafe-eval'` lets a
+ * dashboard compile JSX in the browser.) The dashboard's origin is opaque, so this
+ * app's React is named by its full address, and that one file only.
  */
-export const DASHBOARD_CSP = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline' 'unsafe-eval' https:",
-  "style-src 'unsafe-inline' https:",
-  "img-src data: blob: https:",
-  "font-src data: https:",
-  "media-src data: blob: https:",
-  "connect-src 'none'",
-  "form-action 'none'",
-  "frame-src 'none'",
-  "worker-src 'none'",
-  "base-uri 'none'",
-].join("; ");
+export function dashboardCsp(appOrigin: string): string {
+  const react = /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(appOrigin) ? ` ${appOrigin}${DASHBOARD_REACT_PATH}` : "";
+  return [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' https:${react}`,
+    "style-src 'unsafe-inline' https:",
+    "img-src data: blob: https:",
+    "font-src data: https:",
+    "media-src data: blob: https:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "worker-src 'none'",
+    "base-uri 'none'",
+  ].join("; ");
+}
 
 const LEADING_DOCTYPE = /^\s*<!doctype[^>]*>/i;
 
@@ -133,8 +139,8 @@ const LEADING_DOCTYPE = /^\s*<!doctype[^>]*>/i;
  * the head and merges the dashboard's own `<html>` and `<head>` tags. A fresh doctype
  * goes first so the page does not drop into quirks mode.
  */
-export function withBridge(html: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${DASHBOARD_CSP}">`;
+export function withBridge(html: string, appOrigin: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${dashboardCsp(appOrigin)}">`;
   return `<!doctype html>${meta}<script>${BRIDGE_SDK}</script>${html.replace(LEADING_DOCTYPE, "")}`;
 }
 
@@ -234,8 +240,7 @@ export const STARTER_DASHBOARD = `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
-    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="${DASHBOARD_REACT_PATH}"></script>
     <style>
       body { font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 24px; color: #0f172a; }
       textarea { width: 100%; min-height: 80px; font: inherit; padding: 8px; box-sizing: border-box; }

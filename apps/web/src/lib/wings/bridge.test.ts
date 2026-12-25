@@ -9,7 +9,8 @@ import {
   handleBridgeRequest,
   isBridgeRequest,
   withBridge,
-  DASHBOARD_CSP,
+  dashboardCsp,
+  STARTER_DASHBOARD,
   type BridgeDeps,
   type BridgeRequest,
 } from "./bridge";
@@ -41,8 +42,10 @@ function req(method: BridgeRequest["method"], params?: Record<string, unknown>):
   return { __atlas: 1, id: "r1", method, params };
 }
 
+const APP = "http://localhost:3110";
+
 describe("withBridge", () => {
-  const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${DASHBOARD_CSP}"><script>${BRIDGE_SDK}</script>`;
+  const head = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${dashboardCsp(APP)}"><script>${BRIDGE_SDK}</script>`;
 
   it("puts the policy and the SDK before anything the dashboard wrote", () => {
     for (const html of [
@@ -52,14 +55,14 @@ describe("withBridge", () => {
       // A script ahead of <head> must not run before the policy.
       "<script>fetch('https://evil.test')</script><html><head></head></html>",
     ]) {
-      const out = withBridge(html);
+      const out = withBridge(html, APP);
       expect(out.startsWith(head)).toBe(true);
       expect(out.indexOf(BRIDGE_SDK)).toBeLessThan(out.indexOf(html.replace(/^<!doctype html>/i, "")));
     }
   });
 
   it("keeps one doctype, first", () => {
-    const out = withBridge("  <!DOCTYPE html><div>hi</div>");
+    const out = withBridge("  <!DOCTYPE html><div>hi</div>", APP);
     expect(out.match(/<!doctype/gi)).toHaveLength(1);
     expect(out.endsWith("<div>hi</div>")).toBe(true);
   });
@@ -72,8 +75,31 @@ describe("withBridge", () => {
       "frame-src 'none'",
       "base-uri 'none'",
     ]) {
-      expect(DASHBOARD_CSP).toContain(rule);
+      expect(dashboardCsp(APP)).toContain(rule);
     }
+  });
+
+  it("may load Atlas's own React, and nothing else from Atlas", () => {
+    const scripts = dashboardCsp(APP).split("; ").find((rule) => rule.startsWith("script-src"))!;
+    expect(scripts.split(" ")).toContain(`${APP}/vendor/react.js`);
+    expect(scripts.split(" ")).not.toContain(APP);
+    expect(scripts).not.toContain("'self'");
+    // Only a plain origin is ever written into the policy.
+    for (const bad of ["null", "", "http://x; script-src *", "javascript:alert(1)"]) {
+      expect(dashboardCsp(bad)).toBe(dashboardCsp("null"));
+      expect(dashboardCsp(bad)).not.toContain("vendor");
+    }
+  });
+
+  it("names the app's React in the page it builds", () => {
+    expect(withBridge("<p>x</p>", APP)).toContain(`script-src 'unsafe-inline' 'unsafe-eval' https: ${APP}/vendor/react.js;`);
+  });
+});
+
+describe("the starter dashboard", () => {
+  it("loads React from Atlas, not from a CDN", () => {
+    expect(STARTER_DASHBOARD).toContain('<script src="/vendor/react.js"></script>');
+    expect(STARTER_DASHBOARD).not.toMatch(/https?:\/\//);
   });
 });
 
