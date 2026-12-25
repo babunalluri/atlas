@@ -13,13 +13,11 @@
   "/:locale/admin/teams/:teamId",
   "/:locale/admin/tools/:toolId",
   "/:locale/admin/users/:userId",
-  "/:locale/admin/wings/:wingId/dashboards/:dashboardId",
   "/:locale/admin/workflows/:workflowId",
   "/:locale/embed/:tenantSlug/agent/:agentSlug",
   "/:locale/embed/:tenantSlug/team/:teamSlug",
   "/:locale/embed/:tenantSlug/workflow/:workflowSlug",
   "/:locale/t/:tenantSlug/chat/:agentSlug",
   "/:locale/t/:tenantSlug/teams/:teamSlug",
-  "/:locale/t/:tenantSlug/wings/:wingId",
   "/:locale/t/:tenantSlug/workflows/:workflowSlug"
 ]

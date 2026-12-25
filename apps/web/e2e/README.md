@@ -118,6 +118,8 @@ Import `test` and the helpers from `support/fixtures.ts`:
 | `expectRedirect(page, from, to)` | asserts a page forwarded somewhere and counts `from` as covered |
 | `expectSignIn(page)` | asserts the visitor was sent to sign in |
 
+To make things to test with, use `support/build.ts`: `publishedAgent`, `publishedTeam`, `publishedFlow`, `echoTool` (an HTTP tool on the stand-in test site) and `wing`, each with a unique name. Runs answer from the scripted model, so `#reply TEXT` comes back as TEXT.
+
 Name the use case in the title: `test("[WINGS-003] a member opens a dashboard", ...)`.
 
 The outbox and the model queue are shared by every test. Find your own entries by data unique to your test; don't reset them outside the harness project.
