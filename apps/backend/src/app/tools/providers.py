@@ -1071,7 +1071,7 @@ class TenantPythonProvider(BaseProvider):
         runtime_settings: dict[str, Any] | None = None,
         storage: dict[str, Any] | None = None,
     ) -> Any:
-        from app.tools.sandbox.orchestrator import SandboxRunRequest
+        from app.tools.sandbox.orchestrator import SandboxRunRequest, SandboxToolError
 
         sandbox_settings = runtime_settings if runtime_settings is not None else dict(
             parsed.settings
@@ -1091,7 +1091,7 @@ class TenantPythonProvider(BaseProvider):
                 )
             )
             if not result.ok:
-                raise RuntimeError(result.error or "Sandbox run failed")
+                raise SandboxToolError(result.error or "Sandbox run failed", result.trace)
             return result.value
 
         # Bare capability name (get_ticket) so model calls match agent/skill docs.

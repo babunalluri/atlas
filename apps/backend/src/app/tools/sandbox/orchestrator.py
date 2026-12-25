@@ -117,6 +117,16 @@ class SandboxRunResult:
     value: Any = None
     error: str | None = None
     run_id: str = ""
+    # The tool's traceback: shown to its builders when they test it, never to callers.
+    trace: str | None = None
+
+
+class SandboxToolError(RuntimeError):
+    """A sandboxed tool failed; the message is safe to show, the trace is for builders."""
+
+    def __init__(self, message: str, trace: str | None = None) -> None:
+        super().__init__(message)
+        self.trace = trace
 
 
 def _run_redis_key(run_id: str) -> str:
@@ -402,6 +412,7 @@ class SandboxOrchestrator:
             value=value,
             error=body.get("error"),
             run_id=run_id,
+            trace=body.get("trace"),
         )
 
 

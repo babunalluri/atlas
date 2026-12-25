@@ -45,7 +45,11 @@ def sandbox_calls(monkeypatch):
     async def fake_run(self, request):
         calls.append(request)
         if request.arguments.get("name") == "boom":
-            return SandboxRunResult(ok=False, error="upstream said no")
+            return SandboxRunResult(
+                ok=False,
+                error="ValueError: upstream said no",
+                trace='Traceback (most recent call last):\n  File "tool.py", line 3, in greet',
+            )
         return SandboxRunResult(ok=True, value={"source": request.source_code[:40]})
 
     monkeypatch.setattr("app.tools.sandbox.orchestrator.SandboxOrchestrator.run", fake_run)
@@ -157,7 +161,12 @@ async def test_run_tool_draft_and_live(http_db, sandbox_calls):  # noqa: F811
             headers=admin,
         )
         assert failed.status_code == 200
-        assert failed.json()["ok"] is False and "upstream said no" in failed.json()["error"]
+        assert failed.json()["ok"] is False
+        # Its builders see where it broke; callers (agents, wings) get the message alone.
+        assert failed.json()["error"] == (
+            "ValueError: upstream said no\n"
+            'Traceback (most recent call last):\n  File "tool.py", line 3, in greet'
+        )
 
         unknown = await client.post(
             f"/admin/tools/{tool_id}/run", json={"function": "nope"}, headers=admin

@@ -850,7 +850,11 @@ async def run_tool_function(
     except DirectCallError as exc:  # timeouts, oversized results
         ok, error = False, str(exc)
     except Exception as exc:  # the tool's own failure is the test result
-        ok, error = False, (str(exc) or type(exc).__name__)[:MAX_RUN_ERROR_CHARS]
+        message = str(exc) or type(exc).__name__
+        trace = getattr(exc, "trace", None)  # builders testing their tool see where it broke
+        if trace:
+            message = f"{message}\n{trace}"
+        ok, error = False, message[:MAX_RUN_ERROR_CHARS]
     duration_ms = int((time.monotonic() - started) * 1000)
     await repo.audit(
         action="tool.run",

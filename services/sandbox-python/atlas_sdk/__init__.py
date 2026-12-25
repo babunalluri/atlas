@@ -155,5 +155,7 @@ class Context:
         self.storage = StorageClient()
 
 
-def emit_result(*, ok: bool, value: Any = None, error: str | None = None) -> None:
-    rpc("RunResult", {"ok": ok, "value": value, "error": error})
+def emit_result(
+    *, ok: bool, value: Any = None, error: str | None = None, trace: str | None = None
+) -> None:
+    rpc("RunResult", {"ok": ok, "value": value, "error": error, "trace": trace})

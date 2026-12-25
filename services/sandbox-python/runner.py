@@ -47,7 +47,12 @@ def main() -> int:
         emit_result(ok=True, value=result)
         return 0
     except Exception as exc:  # noqa: BLE001
-        emit_result(ok=False, error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-1500:]}")
+        # The message is what callers see; the traceback is for the tool's builders only.
+        emit_result(
+            ok=False,
+            error=f"{type(exc).__name__}: {exc}",
+            trace=traceback.format_exc()[-1500:],
+        )
         return 1
 
 

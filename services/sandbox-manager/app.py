@@ -136,6 +136,7 @@ class RunResponse(BaseModel):
     ok: bool
     value: Any = None
     error: str | None = None
+    trace: str | None = None  # the guest's traceback, kept apart from the message
     run_id: str
 
 
@@ -326,6 +327,7 @@ async def _pump_ipc(
                     ok=bool(params.get("ok")),
                     value=params.get("value"),
                     error=params.get("error"),
+                    trace=params.get("trace"),
                     run_id=body.run_id,
                 )
 
