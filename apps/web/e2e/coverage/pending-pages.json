@@ -1,5 +1,4 @@
 [
-  "/:locale/admin/activities/:activityId",
   "/:locale/admin/evals/:evalId",
   "/:locale/admin/impressions/:impressionId",
   "/:locale/admin/knowledge/:kbId",
