@@ -119,6 +119,14 @@ def test_network_guard_keeps_the_process_offline():
             print("httpx: reached")
         except httpx.ConnectError:
             print("httpx: refused")
+        import json, urllib.error, urllib.request
+        with urllib.request.urlopen("https://www.googleapis.com/oauth2/v3/certs") as r:
+            print("urlopen standin:", r.status, len(json.load(r)["keys"]))
+        try:
+            urllib.request.urlopen("https://www.example.org/")
+            print("urlopen: reached")
+        except (urllib.error.URLError, OSError):
+            print("urlopen: refused")
         """
     )
     result = subprocess.run(  # noqa: S603 - our own interpreter and script
@@ -137,4 +145,107 @@ def test_network_guard_keeps_the_process_offline():
         f"standin dns: {standins.STANDIN_ADDRESS}",
         "httpx standin: 200",
         "httpx: refused",
+        "urlopen standin: 200 1",
+        "urlopen: refused",
     ]
+
+
+def _pkce() -> tuple[str, str]:
+    import base64
+    import hashlib
+
+    verifier = "v" * 64
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return verifier, base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def _exchange(code: str, verifier: str, **overrides: str) -> httpx.Response:
+    from urllib.parse import urlencode
+
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": "http://localhost:7810/auth/oidc/callback",
+        "client_id": "client-1",
+        "client_secret": "secret-1",
+        "code_verifier": verifier,
+        **overrides,
+    }
+    request = httpx.Request(
+        "POST",
+        "https://oauth2.googleapis.com/token",
+        content=urlencode(form).encode(),
+        headers={"content-type": "application/x-www-form-urlencoded"},
+    )
+    return standins.answer(request)
+
+
+def _authorize_url(challenge: str, *, host: str = "accounts.google.com") -> str:
+    from urllib.parse import urlencode
+
+    query = urlencode(
+        {
+            "client_id": "client-1",
+            "redirect_uri": "http://localhost:7810/auth/oidc/callback",
+            "state": "s-1",
+            "nonce": "n-1",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+    )
+    return f"https://{host}/o/oauth2/v2/auth?{query}"
+
+
+def test_standin_provider_runs_the_code_flow_and_checks_it():
+    from urllib.parse import parse_qs, urlsplit
+
+    import jwt
+
+    from app.e2e import idp
+
+    standins.reset()
+    verifier, challenge = _pkce()
+    back = idp.authorize(_authorize_url(challenge), {"email": "a@acme.example.com"})
+    params = {k: v[0] for k, v in parse_qs(urlsplit(back).query).items()}
+    assert back.startswith("http://localhost:7810/auth/oidc/callback?")
+    assert params["state"] == "s-1"
+
+    # A wrong PKCE verifier is refused, and the code is spent either way.
+    assert _exchange(params["code"], "w" * 64).status_code == 400
+    assert _exchange(params["code"], verifier).status_code == 400
+
+    back = idp.authorize(_authorize_url(challenge), {"email": "a@acme.example.com"})
+    code = parse_qs(urlsplit(back).query)["code"][0]
+    assert _exchange(code, verifier, client_id="someone-else").status_code == 400
+    back = idp.authorize(_authorize_url(challenge), {"email": "a@acme.example.com"})
+    code = parse_qs(urlsplit(back).query)["code"][0]
+    answer = _exchange(code, verifier)
+    assert answer.status_code == 200
+    token = answer.json()["id_token"]
+    key = jwt.PyJWKSet.from_dict(idp.jwks())["e2e-idp-key"].key
+    claims = jwt.decode(token, key, algorithms=["RS256"], audience="client-1")
+    assert claims["iss"] == "https://accounts.google.com"
+    assert claims["nonce"] == "n-1"
+    assert claims["email"] == "a@acme.example.com"
+    assert claims["email_verified"] is True
+    # Spent: the same code is refused the second time.
+    assert _exchange(code, verifier).status_code == 400
+    # The outbox keeps the call, without the code, verifier or client secret.
+    recorded = json.dumps(standins.outbox("idp"))
+    assert "secret-1" not in recorded and verifier not in recorded and code not in recorded
+
+    denied = idp.authorize(_authorize_url(challenge), None, deny=True)
+    assert parse_qs(urlsplit(denied).query) == {"error": ["access_denied"], "state": ["s-1"]}
+    with pytest.raises(ValueError):
+        idp.authorize(_authorize_url(challenge, host="evil.example"), {"email": "x"})
+
+
+@pytest.mark.asyncio
+async def test_restore_refuses_accounts_the_seed_did_not_make():
+    from fastapi import HTTPException
+
+    from app.e2e import api
+
+    with pytest.raises(HTTPException) as caught:
+        await api.restore_account(api.Restore(email="someone@example.com"))
+    assert caught.value.status_code == 404

@@ -46,6 +46,12 @@ export CORS_ORIGINS="http://localhost:$web_port"
 # Answered by the stand-ins; never a real key.
 export OPENAI_API_KEY="sk-e2e-standin"
 export RESEND_API_KEY="re_e2e_standin"
+# Google and Microsoft sign-in, answered by the stand-in provider (app/e2e/idp.py).
+export AUTH_GOOGLE_CLIENT_ID="e2e-google-client"
+export AUTH_GOOGLE_CLIENT_SECRET="e2e-google-secret"
+export AUTH_MICROSOFT_CLIENT_ID="e2e-microsoft-client"
+export AUTH_MICROSOFT_CLIENT_SECRET="e2e-microsoft-secret"
+export AUTH_MICROSOFT_TENANT="organizations"
 export REST_TOOL_ALLOWED_HOSTS="api.e2e.example,site.e2e.example"
 export LC_ALL="${LC_ALL:-en_US.UTF-8}"
 

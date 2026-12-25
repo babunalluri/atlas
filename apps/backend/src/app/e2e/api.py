@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth import accounts, session_api
 from app.core.settings import get_settings
 from app.db import session as db_session
-from app.e2e import coverage, model, standins
+from app.e2e import coverage, idp, model, standins
 
 router = APIRouter(prefix="/e2e", tags=["e2e"])
 
@@ -23,6 +23,16 @@ class ModelAnswers(BaseModel):
 class SignIn(BaseModel):
     email: str
     password: str
+
+
+class Restore(BaseModel):
+    email: str
+
+
+class IdpAuthorize(BaseModel):
+    authorize_url: str
+    account: dict[str, Any] | None = None
+    deny: bool = False
 
 
 class Probe(BaseModel):
@@ -142,3 +152,63 @@ async def probe(body: Probe) -> dict[str, Any]:
         "content_type": content_type,
         "body": answer,
     }
+
+
+@router.post("/idp/authorize")
+async def idp_authorize(body: IdpAuthorize) -> dict[str, str]:
+    """The stand-in provider's sign-in page: the account the test signs in as (claims
+    such as email, name, email_verified, sub), or ``deny``. Answers where the browser
+    goes next: Atlas's callback with a code and the state."""
+    try:
+        redirect = idp.authorize(body.authorize_url, body.account, deny=body.deny)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"redirect": redirect}
+
+
+@router.post("/accounts/restore")
+async def restore_account(body: Restore) -> dict[str, bool]:
+    """Put one seeded account back as the seed left it: the seeded password, active,
+    not locked, no linked Google or Microsoft identity, no live session, and its
+    failed-sign-in counts forgotten. For tests that change the account, so they can
+    run again against the same servers. Refuses any account the seed did not make."""
+    import hashlib
+
+    from sqlalchemy import delete, select
+
+    from app.core.rate_limit import limiter
+    from app.db.models import AuthExternalIdentity, Membership, Tenant
+    from app.e2e import seed
+
+    email = body.email.strip().lower()
+    person = next((p for p in seed.PEOPLE if p.email == email), None)
+    if person is None:
+        raise HTTPException(status_code=404, detail="not a seeded account")
+    async with db_session.SessionFactory() as db:
+        user = await accounts.find_by_email(db, email)
+        if user is None:
+            raise HTTPException(status_code=404, detail="not a seeded account")
+        await accounts.set_password(db, user, seed.PASSWORD, reason="e2e_restore")
+        user.is_active = True
+        await db.execute(
+            delete(AuthExternalIdentity).where(AuthExternalIdentity.user_id == user.id)
+        )
+        if person.role is not None:
+            tenant = await db.scalar(select(Tenant).where(Tenant.slug == person.org.slug))
+            if tenant is not None:
+                await db_session.apply_tenant_guc(db, tenant.id)
+                membership = await db.scalar(
+                    select(Membership).where(
+                        Membership.tenant_id == tenant.id, Membership.user_id == str(user.id)
+                    )
+                )
+                if membership is not None:
+                    membership.is_active = True
+        await db.commit()
+        user_id = str(user.id)
+    digest = hashlib.sha256(email.encode()).hexdigest()
+    marks = (f"auth-fail:{user_id}:", f"auth-login:user:{digest}")
+    events = limiter._events  # noqa: SLF001 - E2E mode keeps the limiter in memory
+    for key in [k for k in events if k.startswith(marks)]:
+        events.pop(key, None)
+    return {"ok": True}

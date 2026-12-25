@@ -2,7 +2,7 @@
 
 Playwright tests that drive the real web app and the real API in the installed Google Chrome.
 
-The suite never reaches a real outside service. The API runs in **E2E mode**, where every outside call is answered on your machine by a stand-in, and the process can't open a connection to anything but itself.
+The suite never reaches a real outside service. The API runs in **E2E mode**, where every outside call is answered on your machine by a stand-in, and the process can't open a connection to anything but itself. Chrome is sealed off the same way (see [The browser](#the-browser)).
 
 ## Run it
 
@@ -53,9 +53,10 @@ E2E mode is `E2E_STANDINS=true` in the API. Settings refuse it outside developme
 - **Stand-ins** (`apps/backend/src/app/e2e/standins.py`):
   - a scripted OpenAI-compatible model (chat, streaming, tools, JSON schemas, embeddings);
   - Slack, Telegram, Meta (WhatsApp), AgentMail, Resend, web push and Razorpay;
-  - a small test website at `*.e2e.example`.
+  - a small test website at `*.e2e.example`;
+  - a Google and Microsoft sign-in provider (`app/e2e/idp.py`): the token exchange checks the code, client, redirect URI and PKCE verifier, and the ID tokens are signed with the stand-in's own key.
 - **Outbox.** Every outside call lands in the outbox, without secrets.
-- **Closed network.** A host with no stand-in fails as if offline, and is recorded as `blocked`. Raw sockets reach loopback only, and name lookups resolve only stand-in hosts.
+- **Closed network.** A host with no stand-in fails as if offline, and is recorded as `blocked`. Raw sockets reach loopback only, and name lookups resolve only stand-in hosts. `httpx` and `urllib` both go through the stand-ins.
 - **Test endpoints**, mounted only in this mode:
 
   | Endpoint | Use |
@@ -67,6 +68,14 @@ E2E mode is `E2E_STANDINS=true` in the API. Settings refuse it outside developme
   | `/e2e/probe` | make one outside call from inside the API |
   | `/e2e/routes` | list every API route |
   | `/e2e/reset` | empty the outbox, fixtures and model queue |
+  | `/e2e/accounts/restore` | put one seeded account back as seeded (password, active, no lockout, no linked provider, no sessions) |
+  | `/e2e/idp/authorize` | the stand-in provider's sign-in page: answers where the browser goes back to |
+
+## The browser
+
+Chrome starts with host-resolver rules that make every name but `localhost` fail to resolve, so nothing reaches the internet, not even through a redirect. On top of that, every page the fixtures open aborts outside requests, and fails its test if it tried one (web fonts are left out quietly).
+
+To stand in for an outside page, answer the local request that leads there. `standInProvider(context, account)` (`support/idp.ts`) does this for Google and Microsoft sign-in: it takes the API's answer to `/auth/oidc/start` and sends the browser straight back to the callback, as the provider would after the person picked an account.
 
 ### Scripting the model
 
@@ -90,6 +99,9 @@ The seed (`app/e2e/seed.py`) creates these accounts; `support/accounts.ts` mirro
 | `supportL1`, `supportL2` | Acme support desk |
 | `member`, `member2` | Acme members |
 | `otherOrgAdmin`, `otherOrgMember` | Globex, a second organization, for isolation checks |
+| `authLockout`, `authReset`, `authPassword`, `authDevices`, `authDisable`, `authSignOut`, `authGoogle`, `authMicrosoft`, `authCallback` | one per sign-in test that changes its account; each test restores its account before and after |
+
+A test that changes an account (its password, lockout, sessions, linked providers) uses an account of its own and calls `/e2e/accounts/restore` before and after, so the suite can run again against the same servers.
 
 ## Writing tests
 

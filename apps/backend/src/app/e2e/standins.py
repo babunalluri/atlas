@@ -18,7 +18,7 @@ from urllib.parse import parse_qs
 
 import httpx
 
-from app.e2e import model
+from app.e2e import idp, model
 
 # A public address the stand-in hosts resolve to. Nothing ever connects to it:
 # the calls are answered before any socket opens.
@@ -119,8 +119,31 @@ def _body(request: httpx.Request) -> Any:
     return text[:4000]
 
 
+SECRET_FIELDS = {
+    "client_secret",
+    "code",
+    "code_verifier",
+    "password",
+    "refresh_token",
+    "access_token",
+    "id_token",
+    "token",
+}
+
+
+def _redacted(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            k: ("<secret>" if k.lower() in SECRET_FIELDS else _redacted(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_redacted(v) for v in value]
+    return value
+
+
 def _record(service: str, request: httpx.Request, status: int, note: str = "") -> dict[str, Any]:
-    body = _body(request)
+    body = _redacted(_body(request))
     if service == "model" and isinstance(body, dict):
         # Keep what a test checks; whole prompts are large.
         body = {
@@ -318,6 +341,12 @@ def answer(request: httpx.Request) -> httpx.Response:
     host = logical_host(request)
     if _is_model_call(request):
         return _model(request)
+    if host in idp.HOSTS:
+        form = _body(request)
+        found = idp.answer(request, form if isinstance(form, dict) else {})
+        if found is not None:
+            _record("idp", request, found.status_code)
+            return found
     if host == "slack.com" or host.endswith(".slack.com"):
         return _slack(request)
     if host == "api.telegram.org":
@@ -352,5 +381,6 @@ def is_standin_host(host: str) -> bool:
             "api.resend.com",
             "api.razorpay.com",
         }
+        or host in idp.HOSTS
         or any(host.endswith(s) for s in PUSH_SUFFIXES)
     )

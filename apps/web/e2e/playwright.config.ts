@@ -28,6 +28,11 @@ export default defineConfig({
   use: {
     baseURL: WEB_URL,
     channel: "chrome",
+    // Chrome can't reach anything but this machine: every other name fails to
+    // resolve, whatever asks for it (a page, a redirect, Chrome itself).
+    launchOptions: {
+      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--no-proxy-server"],
+    },
     headless: process.env.E2E_HEADED !== "1",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

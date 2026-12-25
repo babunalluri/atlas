@@ -165,3 +165,20 @@ test("[HARNESS-006] reset empties the outbox and the model queue", async ({ requ
   const answer = (await probe(request, chat("fresh"))).body as { choices: { message: { content: string } }[] };
   expect(answer.choices[0].message.content).toBe("E2E model reply: fresh");
 });
+
+test("[HARNESS-007] the browser can't reach the network, not even through a redirect", async ({ browser }) => {
+  // A bare context, without the suite's routes: only Chrome's own launch flags stand guard.
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const failed: string[] = [];
+    page.on("requestfailed", (r) => failed.push(`${new URL(r.url()).hostname} ${r.failure()?.errorText}`));
+    // The API sends the browser on to Google's sign-in page.
+    const navigation = page.goto(`${API_URL}/auth/oidc/start?provider=google&return_to=%2F`);
+    await expect(navigation).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
+    expect(failed).toEqual(["accounts.google.com net::ERR_NAME_NOT_RESOLVED"]);
+    await expect(page.goto("https://www.example.org/")).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/);
+  } finally {
+    await context.close();
+  }
+});

@@ -32,6 +32,38 @@ function watch(page: Page, errors: string[]): void {
   page.on("pageerror", (error) => errors.push(`${page.url()}: ${error.message}`));
 }
 
+/** Hosts the app asks for that tests simply do without (web fonts fall back). */
+const QUIETLY_BLOCKED = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+
+function isLocal(url: URL): boolean {
+  return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.protocol === "data:" || url.protocol === "blob:";
+}
+
+/**
+ * The browser stays on this machine too. Chrome itself can't resolve any outside
+ * name (see the launch flags in playwright.config.ts); on top of that, any request
+ * elsewhere is aborted, and one to an unexpected host fails the test, including
+ * one reached through a redirect, which routes don't see. A test that stands in
+ * for an outside service answers the local request that would lead there.
+ */
+async function sealOff(context: BrowserContext, outside: string[]): Promise<void> {
+  context.on("requestfailed", (request) => {
+    const url = new URL(request.url());
+    if (isLocal(url) || QUIETLY_BLOCKED.has(url.hostname)) return;
+    if (request.failure()?.errorText.includes("NAME_NOT_RESOLVED")) {
+      outside.push(`${request.method()} ${url.origin}${url.pathname}`);
+    }
+  });
+  await context.route(
+    (url) => !isLocal(url),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (!QUIETLY_BLOCKED.has(url.hostname)) outside.push(`${route.request().method()} ${url.origin}${url.pathname}`);
+      await route.abort("blockedbyclient");
+    },
+  );
+}
+
 /** Count the page now showing as covered by this test (see the guard). */
 export function recordPageCovered(url: string): void {
   const info = test.info();
@@ -45,17 +77,22 @@ export function recordPageCovered(url: string): void {
 export const test = base.extend<Fixtures>({
   page: async ({ page }, use) => {
     const errors: string[] = [];
+    const outside: string[] = [];
+    await sealOff(page.context(), outside);
     watch(page, errors);
     await use(page);
     expect(errors, "uncaught errors in the page").toEqual([]);
+    expect(outside, "requests that tried to leave this machine").toEqual([]);
   },
 
   pageAs: async ({ browser }, use) => {
     const contexts: BrowserContext[] = [];
     const errors: string[] = [];
+    const outside: string[] = [];
     await use(async (role) => {
       const context = await browser.newContext();
       contexts.push(context);
+      await sealOff(context, outside);
       // Signing in through the context's own request sets the refresh cookie in it.
       await signInToken(context.request, role);
       const page = await context.newPage();
@@ -64,6 +101,7 @@ export const test = base.extend<Fixtures>({
     });
     for (const context of contexts) await context.close();
     expect(errors, "uncaught errors in the page").toEqual([]);
+    expect(outside, "requests that tried to leave this machine").toEqual([]);
   },
 
   apiAs: async ({ playwright }, use) => {
@@ -89,6 +127,7 @@ export { expect };
 
 /** A path in the app, with the locale in front: at("/admin/teams") → /en/admin/teams. */
 export function at(pathname: string): string {
+  if (pathname === "" || pathname === "/") return `/${LOCALE}`;
   return `/${LOCALE}${pathname.startsWith("/") ? pathname : `/${pathname}`}`;
 }
 

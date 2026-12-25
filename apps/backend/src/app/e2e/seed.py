@@ -54,6 +54,17 @@ PEOPLE = (
     Person("member2@acme.example.com", "Acme Member Two", ACME, Role.end_user),
     Person("admin@globex.example.com", "Globex Admin", GLOBEX, Role.tenant_admin),
     Person("member@globex.example.com", "Globex Member", GLOBEX, Role.end_user),
+    # One account per sign-in test that changes the account (lockout, password,
+    # devices, disabling), so those tests never disturb anyone else's.
+    Person("auth.lockout@acme.example.com", "Lockout Tester", ACME, Role.end_user),
+    Person("auth.reset@acme.example.com", "Reset Tester", ACME, Role.end_user),
+    Person("auth.password@acme.example.com", "Password Tester", ACME, Role.end_user),
+    Person("auth.devices@acme.example.com", "Devices Tester", ACME, Role.end_user),
+    Person("auth.disable@acme.example.com", "Disable Tester", ACME, Role.end_user),
+    Person("auth.signout@acme.example.com", "Sign-out Tester", ACME, Role.end_user),
+    Person("auth.google@acme.example.com", "Google Tester", ACME, Role.end_user),
+    Person("auth.microsoft@acme.example.com", "Microsoft Tester", ACME, Role.end_user),
+    Person("auth.callback@acme.example.com", "Callback Tester", ACME, Role.tenant_admin),
 )
 
 

@@ -13,7 +13,16 @@ export type RoleKey =
   | "member"
   | "member2"
   | "otherOrgAdmin"
-  | "otherOrgMember";
+  | "otherOrgMember"
+  | "authLockout"
+  | "authReset"
+  | "authPassword"
+  | "authDevices"
+  | "authDisable"
+  | "authSignOut"
+  | "authGoogle"
+  | "authMicrosoft"
+  | "authCallback";
 
 export type Account = {
   email: string;
@@ -33,6 +42,16 @@ export const ACCOUNTS: Record<RoleKey, Account> = {
   member2: { email: "member2@acme.example.com", name: "Acme Member Two", org: "acme", role: "end_user" },
   otherOrgAdmin: { email: "admin@globex.example.com", name: "Globex Admin", org: "globex", role: "tenant_admin" },
   otherOrgMember: { email: "member@globex.example.com", name: "Globex Member", org: "globex", role: "end_user" },
+  // One account per sign-in test that changes the account.
+  authLockout: { email: "auth.lockout@acme.example.com", name: "Lockout Tester", org: "acme", role: "end_user" },
+  authReset: { email: "auth.reset@acme.example.com", name: "Reset Tester", org: "acme", role: "end_user" },
+  authPassword: { email: "auth.password@acme.example.com", name: "Password Tester", org: "acme", role: "end_user" },
+  authDevices: { email: "auth.devices@acme.example.com", name: "Devices Tester", org: "acme", role: "end_user" },
+  authDisable: { email: "auth.disable@acme.example.com", name: "Disable Tester", org: "acme", role: "end_user" },
+  authSignOut: { email: "auth.signout@acme.example.com", name: "Sign-out Tester", org: "acme", role: "end_user" },
+  authGoogle: { email: "auth.google@acme.example.com", name: "Google Tester", org: "acme", role: "end_user" },
+  authMicrosoft: { email: "auth.microsoft@acme.example.com", name: "Microsoft Tester", org: "acme", role: "end_user" },
+  authCallback: { email: "auth.callback@acme.example.com", name: "Callback Tester", org: "acme", role: "tenant_admin" },
 };
 
 /** The organizations the first migration creates (slug → tenant id). */

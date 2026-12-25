@@ -11,5 +11,6 @@ export default defineModule({
     { id: "HARNESS-004", title: "The scripted model answers like OpenAI: default reply, #reply, #tool then the tool's result, queued answers in order, JSON for a schema, streaming, embeddings" },
     { id: "HARNESS-005", title: "Slack, Telegram, Meta, AgentMail, Resend, web push, Razorpay and the test website answer and are recorded in the outbox (secrets left out)" },
     { id: "HARNESS-006", title: "Resetting the stand-ins empties the outbox and the model's queue" },
+    { id: "HARNESS-007", title: "The browser can't reach the network either, not even when a page or the API redirects it to an outside site" },
   ],
 });

@@ -9,9 +9,14 @@
 
 from __future__ import annotations
 
+import email.message
+import io
 import ipaddress
 import socket
+import urllib.error
+import urllib.request
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -106,3 +111,46 @@ def install() -> None:
 
     socket.socket.connect = connect  # type: ignore[method-assign,assignment]
     socket.socket.connect_ex = connect_ex  # type: ignore[method-assign,assignment]
+
+    # urllib (PyJWT fetches signing keys with it) goes through the stand-ins too.
+    original_urlopen = urllib.request.urlopen
+
+    def urlopen(url: Any, data: Any = None, timeout: Any = None, **kwargs: Any) -> Any:
+        target = url.full_url if isinstance(url, urllib.request.Request) else str(url)
+        if _is_loopback(urlsplit(target).hostname or ""):
+            return original_urlopen(url, data, timeout, **kwargs)
+        method = url.get_method() if isinstance(url, urllib.request.Request) else (
+            "POST" if data else "GET"
+        )
+        headers = dict(url.header_items()) if isinstance(url, urllib.request.Request) else {}
+        body = data if data is not None else getattr(url, "data", None)
+        try:
+            response = standins.answer(
+                httpx.Request(method, target, headers=headers, content=body)
+            )
+        except httpx.HTTPError as exc:
+            # What urlopen itself raises when it can't connect.
+            raise urllib.error.URLError(str(exc)) from exc
+        if response.status_code >= 400:
+            raise urllib.error.HTTPError(
+                target,
+                response.status_code,
+                "E2E stand-in",
+                email.message.Message(),
+                io.BytesIO(response.content),
+            )
+        return _UrlopenResponse(response)
+
+    urllib.request.urlopen = urlopen
+
+
+class _UrlopenResponse(io.BytesIO):
+    """Enough of http.client.HTTPResponse for callers of urlopen."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        super().__init__(response.content)
+        self.status = response.status_code
+        self.headers = response.headers
+
+    def getcode(self) -> int:
+        return self.status
