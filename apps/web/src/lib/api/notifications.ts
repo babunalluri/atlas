@@ -95,6 +95,13 @@ export function typeTone(type: NotificationType): "neutral" | "success" | "warni
   }
 }
 
+/** Only a path inside Atlas, as the server's safe_link allows: browsers read "\\" as "/"
+ * and drop tabs and newlines, so either would turn "/\\host" into "//host". */
+function inAppPath(link: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return link.startsWith("/") && !link.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(link);
+}
+
 /**
  * Where opening a notification goes. Admin pages take the activity in the console;
  * the workspace opens it in the member's own traces.
@@ -103,7 +110,7 @@ export function notificationTarget(
   item: Pick<AppNotification, "link" | "activity_id">,
   surface: "admin" | "workspace",
 ): { kind: "path"; path: string } | { kind: "activity"; id: string } | null {
-  if (item.link && item.link.startsWith("/") && !item.link.startsWith("//")) {
+  if (item.link && inAppPath(item.link)) {
     return { kind: "path", path: item.link };
   }
   if (item.activity_id) {

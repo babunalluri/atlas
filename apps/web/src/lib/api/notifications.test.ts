@@ -27,6 +27,15 @@ describe("notificationTarget", () => {
     expect(notificationTarget({ link: "https://evil.test", activity_id: null }, "admin")).toBeNull();
     expect(notificationTarget({ link: null, activity_id: null }, "workspace")).toBeNull();
   });
+
+  it("refuses links a browser would read as another site", () => {
+    // "\\" reads as "/", and tabs and newlines are dropped: both make "//host".
+    for (const link of ["/\\evil.test/x", "/\tevil.test", "/\n/evil.test", "/admin\\..\\x", "javascript:alert(1)"]) {
+      expect(notificationTarget({ link, activity_id: null }, "admin")).toBeNull();
+    }
+    // With a bad link and an activity, the activity still opens.
+    expect(notificationTarget({ link: "/\\evil.test", activity_id: "a1" }, "workspace")).toEqual({ kind: "activity", id: "a1" });
+  });
 });
 
 describe("typeTone", () => {
