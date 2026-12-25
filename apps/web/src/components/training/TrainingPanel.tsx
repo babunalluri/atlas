@@ -58,6 +58,8 @@ export function TrainingPanel({
   const [tab, setTab] = useState<Tab>(initialTab);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by the Refresh button, so the open tab reloads its own list too.
+  const [reloads, setReloads] = useState(0);
 
   async function refresh() {
     try {
@@ -103,7 +105,14 @@ export function TrainingPanel({
             answers, correct and approve them, and approved examples guide future runs on similar questions.
           </p>
         </div>
-        <Button variant="secondary" icon={<RefreshIcon />} onClick={() => void refresh()}>
+        <Button
+          variant="secondary"
+          icon={<RefreshIcon />}
+          onClick={() => {
+            setReloads((value) => value + 1);
+            void refresh();
+          }}
+        >
           Refresh
         </Button>
       </header>
@@ -191,11 +200,12 @@ export function TrainingPanel({
       </div>
       <div role="tabpanel">
         {tab === "learn" ? (
-          <LearnTab targets={targets} onChanged={() => void refresh()} />
+          <LearnTab targets={targets} reloads={reloads} onChanged={() => void refresh()} />
         ) : tab === "examples" ? (
           <ExamplesTab
             targets={targets}
             embeddingsAvailable={stats.embeddings_available}
+            reloads={reloads}
             onChanged={() => void refresh()}
           />
         ) : (

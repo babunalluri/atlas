@@ -32,9 +32,12 @@ function targetKey(target: TrainingTarget) {
 /** Pick an agent or team, then one of its activities to learn from. */
 export function LearnTab({
   targets,
+  reloads = 0,
   onChanged,
 }: {
   targets: TrainingTarget[];
+  /** Changes when the page is refreshed: load the list again. */
+  reloads?: number;
   onChanged: () => void;
 }) {
   const { getAccessToken } = useAgentOsToken();
@@ -70,7 +73,7 @@ export function LearnTab({
     return () => {
       cancelled = true;
     };
-  }, [selected, offset, version, getAccessToken]);
+  }, [selected, offset, version, reloads, getAccessToken]);
 
   const needle = filter.trim().toLowerCase();
   const shown = needle

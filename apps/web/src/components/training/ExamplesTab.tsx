@@ -29,10 +29,13 @@ const PAGE = 50;
 export function ExamplesTab({
   targets,
   embeddingsAvailable,
+  reloads = 0,
   onChanged,
 }: {
   targets: TrainingTarget[];
   embeddingsAvailable: boolean;
+  /** Changes when the page is refreshed: load the list again. */
+  reloads?: number;
   onChanged: () => void;
 }) {
   const { getAccessToken } = useAgentOsToken();
@@ -90,7 +93,7 @@ export function ExamplesTab({
     return () => {
       cancelled = true;
     };
-  }, [target, status, embedding, query, offset, version, getAccessToken]);
+  }, [target, status, embedding, query, offset, version, reloads, getAccessToken]);
 
   function reload(message?: string) {
     setVersion((value) => value + 1);
