@@ -1258,9 +1258,10 @@ class MCPProvider(BaseProvider):
             include_tools=parsed.include_tools,
             exclude_tools=parsed.exclude_tools,
             requires_confirmation_tools=approvals,
-            # Empty prefix keeps MCP tool names as published by the server.
-            # Discovery still uses a temporary "preview" prefix (stripped later).
-            tool_name_prefix=prefix,
+            # No prefix keeps MCP tool names as published by the server (Agno turns
+            # an empty prefix into a leading "_"). Discovery still uses a temporary
+            # "preview" prefix (stripped later).
+            tool_name_prefix=prefix or None,
             refresh_connection=True,
         )
 
