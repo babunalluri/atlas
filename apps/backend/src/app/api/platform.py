@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -349,7 +350,10 @@ def _scoped_context(actor: TenantContext, tenant: Tenant) -> TenantContext:
     )
 
 
+@asynccontextmanager
 async def _tenant_rls_session(tenant_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
+    """A session that sees only ``tenant_id``'s rows; it commits when the block ends
+    normally, so a ``return`` inside the block keeps what was written."""
     async with SessionFactory() as session, session.begin():
         if session.bind and session.bind.dialect.name == "postgresql":
             await session.execute(
@@ -502,7 +506,7 @@ async def import_tenant_resources(
     dest_context = _scoped_context(context, destination)
 
     try:
-        async for source_session in _tenant_rls_session(source.id):
+        async with _tenant_rls_session(source.id) as source_session:
             bundle = await collect_import_bundle(
                 source_session,
                 source_context,
@@ -510,7 +514,7 @@ async def import_tenant_resources(
                 workflow_ids=payload.workflow_ids,
                 wing_ids=payload.wing_ids,
             )
-        async for dest_session in _tenant_rls_session(destination.id):
+        async with _tenant_rls_session(destination.id) as dest_session:
             result = await materialize_import_bundle(
                 dest_session, dest_context, bundle
             )
@@ -650,7 +654,7 @@ async def get_tenant_catalog(
     if tenant is None or not tenant.is_active:
         raise HTTPException(status_code=404, detail="Active tenant not found")
     scoped = _scoped_context(context, tenant)
-    async for tenant_session in _tenant_rls_session(tenant.id):
+    async with _tenant_rls_session(tenant.id) as tenant_session:
         items = await list_tenant_catalog(tenant_session, scoped)
         return [
             TenantCatalogItemOut(
@@ -662,7 +666,6 @@ async def get_tenant_catalog(
             )
             for item in items
         ]
-    return []
 
 
 @router.get("/audit", response_model=list[PlatformAuditOut])
@@ -857,7 +860,7 @@ async def get_tenant_platform_wallet(
     del context, session
     from app.billing.service import BillingService, wallet_available
 
-    async for tenant_session in _tenant_rls_session(tenant_id):
+    async with _tenant_rls_session(tenant_id) as tenant_session:
         billing = BillingService(tenant_session)
         wallet = await billing.provision_tenant_wallets(tenant_id)
         return PlatformWalletOut(
@@ -868,7 +871,6 @@ async def get_tenant_platform_wallet(
             subscription_status=wallet.subscription_status,
             plan_id=wallet.plan_id,
         )
-    raise HTTPException(status_code=404, detail="Tenant not found")
 
 
 @router.post("/billing/tenants/{tenant_id}/grant", response_model=PlatformWalletOut)
@@ -880,7 +882,7 @@ async def grant_tenant_platform_credits(
 ) -> PlatformWalletOut:
     from app.billing.service import BillingService, wallet_available
 
-    async for tenant_session in _tenant_rls_session(tenant_id):
+    async with _tenant_rls_session(tenant_id) as tenant_session:
         billing = BillingService(tenant_session)
         wallet = await billing.grant_credits(
             tenant_id=tenant_id,
@@ -905,4 +907,3 @@ async def grant_tenant_platform_credits(
             subscription_status=wallet.subscription_status,
             plan_id=wallet.plan_id,
         )
-    raise HTTPException(status_code=404, detail="Tenant not found")

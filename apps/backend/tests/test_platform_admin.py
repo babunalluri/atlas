@@ -553,3 +553,45 @@ async def test_admin_service_account_fails_platform_role_check(scopes):
         await require_roles(Role.platform_admin)(context)
     assert error.value.status_code == 403
     assert await require_roles(Role.platform_admin, Role.tenant_admin)(context) is context
+
+
+@pytest.mark.asyncio
+async def test_platform_credit_grant_is_saved(own_auth, monkeypatch):
+    """The grant answers with the new balance, and that balance is still there after."""
+    from app.api.platform import (
+        PlatformGrantIn,
+        get_tenant_platform_wallet,
+        grant_tenant_platform_credits,
+    )
+    from app.db.models import BillingWallet
+
+    http_db = own_auth
+    monkeypatch.setattr("app.api.platform.SessionFactory", http_db)
+    acme = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    owner = TenantContext(
+        tenant_id=acme,
+        user_id="platform-owner",
+        role=Role.platform_admin,
+        auth_org_id="org_demo_acme",
+    )
+
+    async def wallet() -> BillingWallet | None:
+        async with http_db() as db:
+            return await db.scalar(
+                select(BillingWallet).where(
+                    BillingWallet.owner_type == "tenant", BillingWallet.owner_id == str(acme)
+                )
+            )
+
+    async with http_db() as db:
+        shown = await get_tenant_platform_wallet(acme, owner, db)
+    assert (await wallet()) is not None
+
+    async with http_db() as db:
+        granted = await grant_tenant_platform_credits(
+            acme, PlatformGrantIn(credits=500, description="Top-up"), owner, db
+        )
+        await db.commit()
+    assert granted.balance_credits == shown.balance_credits + 500
+    saved = await wallet()
+    assert saved is not None and saved.balance_credits == granted.balance_credits

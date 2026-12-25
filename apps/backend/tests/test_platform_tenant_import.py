@@ -1,4 +1,5 @@
 import uuid
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
@@ -205,6 +206,7 @@ async def test_import_endpoint_writes_audit(
     destination = await session.get(Tenant, tenant_b.tenant_id)
     assert source is not None and destination is not None
 
+    @asynccontextmanager
     async def fake_rls(tenant_id: uuid.UUID):
         session.info["tenant_id"] = tenant_id
         yield session
@@ -242,6 +244,7 @@ async def test_catalog_lists_source_teams_and_workflows(
     source = await session.get(Tenant, tenant_a.tenant_id)
     assert source is not None
 
+    @asynccontextmanager
     async def fake_rls(tenant_id: uuid.UUID):
         session.info["tenant_id"] = tenant_id
         yield session
