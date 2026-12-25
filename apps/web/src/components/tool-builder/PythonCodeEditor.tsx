@@ -3,7 +3,11 @@ import { lazy, Suspense, useEffect, useId, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
-const MonacoEditor = lazy(() => import("@monaco-editor/react"));
+const MonacoEditor = lazy(async () => {
+  // Point the editor at the bundled Monaco before it first loads.
+  await import("./monaco-setup");
+  return import("@monaco-editor/react");
+});
 
 const editorLoading = (
   <div className="flex h-full min-h-[360px] items-center justify-center bg-raised text-sm text-slate-muted">

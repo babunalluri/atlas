@@ -49,8 +49,33 @@ function dashboardReact(): Plugin {
   };
 }
 
+/**
+ * The Python tool editor bundles Monaco (src/components/tool-builder/monaco-setup.ts).
+ * Monaco's TypeScript, CSS, HTML and JSON language services, and their large workers,
+ * are left out: Atlas edits only Python, which needs none of them.
+ */
+function monacoWithoutLanguageServices(): Plugin {
+  const empty = "\0atlas-monaco-no-language-service";
+  return {
+    name: "atlas-monaco-without-language-services",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (
+        importer?.includes("monaco-editor") &&
+        /languages\/features\/(css|html|json|typescript)\/register\.js$/.test(source)
+      ) {
+        return empty;
+      }
+      return null;
+    },
+    load(id) {
+      return id === empty ? "export {};" : null;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), dashboardReact()],
+  plugins: [react(), dashboardReact(), monacoWithoutLanguageServices()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
