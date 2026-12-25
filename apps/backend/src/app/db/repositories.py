@@ -3506,7 +3506,9 @@ class SessionRepository(TenantRepository):
             "updated_at": func.now(),
         }
         if title:
-            values["title"] = title[:255]
+            # A conversation is named after its first message, once: later turns, and
+            # a name someone gave it, are left alone.
+            values["title"] = func.coalesce(ConversationSession.title, title[:255])
         await self.session.execute(
             update(ConversationSession)
             .where(

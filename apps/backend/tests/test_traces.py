@@ -163,3 +163,21 @@ async def test_trace_list_can_filter_by_user(session, tenant_a):
     listed = await repo.list(user_id=tenant_a.user_id)
     assert [row.id for row in listed] == [mine.id]
     assert other.id not in {row.id for row in listed}
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_keeps_its_first_title_and_a_given_name(session, tenant_a):
+    session.info["tenant_id"] = tenant_a.tenant_id
+    _config, _version, conversation = await _conversation(session, tenant_a)
+    sessions = SessionRepository(session, tenant_a)
+
+    await sessions.touch_run("trace-session", run_id="r1", status="running", title="First question")
+    await sessions.touch_run("trace-session", run_id="r2", status="running", title="A follow-up")
+    await session.refresh(conversation)
+    assert conversation.title == "First question"
+
+    conversation.title = "Renamed by an admin"
+    await session.flush()
+    await sessions.touch_run("trace-session", run_id="r3", status="running", title="Another turn")
+    await session.refresh(conversation)
+    assert conversation.title == "Renamed by an admin"
