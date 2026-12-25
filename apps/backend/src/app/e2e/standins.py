@@ -9,6 +9,7 @@ read through ``GET /e2e/outbox``. Secrets in URLs and headers are not recorded.
 from __future__ import annotations
 
 import asyncio
+import base64
 import itertools
 import json
 import re
@@ -144,8 +145,10 @@ def _redacted(value: Any) -> Any:
     return value
 
 
-def _record(service: str, request: httpx.Request, status: int, note: str = "") -> dict[str, Any]:
-    body = _redacted(_body(request))
+def _record(
+    service: str, request: httpx.Request, status: int, note: str = "", *, body: Any = None
+) -> dict[str, Any]:
+    body = body if body is not None else _redacted(_body(request))
     if service == "model" and isinstance(body, dict):
         # Keep what a test checks; whole prompts are large.
         body = {
@@ -338,8 +341,22 @@ def _resend(request: httpx.Request) -> httpx.Response:
 
 
 def _push(request: httpx.Request) -> httpx.Response:
-    _record("push", request, 201)
-    return httpx.Response(201, request=request)
+    """A browser vendor's push service. An endpoint path with ``e2e-gone`` answers 410
+    (the browser dropped the subscription), with ``e2e-down`` 500 (try again later).
+    The encrypted message is kept (base64) so a test holding the browser's keys can read it."""
+    path = request.url.path
+    status = 410 if "e2e-gone" in path else 500 if "e2e-down" in path else 201
+    try:
+        raw = request.content
+    except httpx.RequestNotRead:
+        raw = b""
+    body = {
+        "encrypted": base64.b64encode(raw).decode(),
+        "content_encoding": request.headers.get("content-encoding"),
+        "vapid": request.headers.get("authorization", "").startswith("vapid t="),
+    }
+    _record("push", request, status, body=body)
+    return httpx.Response(status, request=request)
 
 
 def _razorpay(request: httpx.Request) -> httpx.Response:

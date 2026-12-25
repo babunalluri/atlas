@@ -3,13 +3,13 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "notifications",
   title: "Notifications",
-  done: false,
+  done: true,
   cases: [
-    { id: "NOTIFY-001", title: "Admin sends a notification to people; estimate shows recipients" },
-    { id: "NOTIFY-002", title: "The bell shows unread count; open, read all" },
-    { id: "NOTIFY-003", title: "Notification types and system notices (schedule, support, alert, approval)" },
-    { id: "NOTIFY-004", title: "Web push: subscribe a device (stand-in push service), receive a push, remove the device" },
-    { id: "NOTIFY-005", title: "Admin lists devices and batches; deletes a notification" },
-    { id: "NOTIFY-006", title: "A notification link opens only an in-app page" },
+    { id: "NOTIFY-001", title: "An admin sends a notification to one person or everyone, seeing who it reaches" },
+    { id: "NOTIFY-002", title: "The bell shows what's unread; open one, read all, copy and delete" },
+    { id: "NOTIFY-003", title: "Atlas tells people about schedules, support tickets, failures and approvals" },
+    { id: "NOTIFY-004", title: "Web push: turn it on in a browser, get pushes there (stand-in push service), turn it off" },
+    { id: "NOTIFY-005", title: "Admins list what was sent and the devices, filter, and delete" },
+    { id: "NOTIFY-006", title: "Opening a notification goes only to a page inside Atlas" },
   ],
 });
