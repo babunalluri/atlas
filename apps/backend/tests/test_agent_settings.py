@@ -507,7 +507,9 @@ async def test_binding_another_orgs_tool_is_refused_not_a_crash(http_db):
 async def test_an_agents_slug_can_be_changed(http_db):
     admin = _headers(http_db["tenant_id"])
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        first = await client.post("/admin/agents", json={"slug": "first", "name": "A"}, headers=admin)
+        first = await client.post(
+            "/admin/agents", json={"slug": "first", "name": "A"}, headers=admin
+        )
         second = await client.post(
             "/admin/agents", json={"slug": "second", "name": "B"}, headers=admin
         )
