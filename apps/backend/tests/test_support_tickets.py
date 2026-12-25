@@ -252,6 +252,8 @@ async def test_requester_raises_and_follows_a_ticket(http_db):  # noqa: F811
         )
         assert raised.status_code == 201, raised.text
         assert raised.json()["number"] == 1 and raised.json()["status"] == "open"
+        # The answer is the view the list gives: its history already has "created".
+        assert [step["kind"] for step in raised.json()["history"]] == ["created"]
         dup = await client.post("/api/sessions/chat-1/tickets", json={}, headers=owner)
         assert dup.status_code == 409
 

@@ -285,7 +285,22 @@ async def raise_session_ticket(
         ticket = await desk.create_ticket(session, context, row, body.message)
     except desk.TicketError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
-    return _requester_ticket(ticket, [])
+    from sqlalchemy import select
+
+    from app.db.models import SupportTicketEvent
+
+    # The same view as the list: the new ticket's history starts with "created".
+    events = (
+        await session.scalars(
+            select(SupportTicketEvent)
+            .where(
+                SupportTicketEvent.tenant_id == context.tenant_id,
+                SupportTicketEvent.ticket_id == ticket.id,
+            )
+            .order_by(SupportTicketEvent.created_at, SupportTicketEvent.id)
+        )
+    ).all()
+    return _requester_ticket(ticket, list(events))
 
 
 @router.delete("/sessions/{external_session_id}", status_code=204)
