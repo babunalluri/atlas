@@ -3,10 +3,10 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "alerts",
   title: "Alerts",
-  done: false,
+  done: true,
   cases: [
-    { id: "ALERTS-001", title: "Admin sets credit thresholds and recipients" },
-    { id: "ALERTS-002", title: "Crossing a threshold emails admins and ALERT_EMAILS (stand-in) and notifies them once" },
-    { id: "ALERTS-003", title: "Alerts re-arm after credits are added" },
+    { id: "ALERTS-001", title: "An admin sets credit thresholds and sees who gets them" },
+    { id: "ALERTS-002", title: "Falling to a threshold emails the admins and the platform list (stand-in), and tells admins in the bell, once" },
+    { id: "ALERTS-003", title: "Adding credits re-arms the alerts" },
   ],
 });

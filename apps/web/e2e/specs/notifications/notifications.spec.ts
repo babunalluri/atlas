@@ -1,9 +1,8 @@
 /** Notifications: admins send them, people read them in the bell, and browsers get them as pushes. */
 import type { Locator, Page } from "@playwright/test";
 
-import { PASSWORD } from "../../support/accounts";
-import type { Api, OutboxEntry, Standins } from "../../support/api";
-import { freshWorkspace, publishedAgent, publishedTeam, runTeam, unique, userIds, wing, type Made } from "../../support/build";
+import type { Api, OutboxEntry } from "../../support/api";
+import { freshWorkspace, publishedAgent, publishedTeam, runTeam, unique, userIds, wing, workspaceOfOne, type Made } from "../../support/build";
 import { API_URL } from "../../support/env";
 import { at, expect, expectRendered, test } from "../../support/fixtures";
 import { allowPush, browserKeys, decryptPush, subscription, type BrowserKeys } from "../../support/push";
@@ -49,18 +48,6 @@ async function memberActivity(admin: Api, member: Api, tag: string): Promise<{ t
     })
     .not.toBe("");
   return { team, activityId, sessionId: run.sessionId };
-}
-
-/** A new workspace whose only person is an admin with a password: every count is exact. */
-async function workspaceOfOne(standins: Standins, apiAs: (who: { email: string }) => Promise<Api>) {
-  const fresh = await freshWorkspace(standins, apiAs);
-  const email = `notify-${fresh.person.tag}@e2e.example`;
-  const made = await fresh.api.post<{ user_id: string }>(
-    "/admin/users",
-    { email, display_name: `Notify ${fresh.person.tag}`, role: "tenant_admin", password: PASSWORD, password_confirm: PASSWORD },
-    201,
-  );
-  return { ...fresh, person: { email }, api: await apiAs({ email }), id: made.user_id };
 }
 
 async function inbox(api: Api, title: string): Promise<Note> {

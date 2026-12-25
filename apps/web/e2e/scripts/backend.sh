@@ -48,6 +48,8 @@ export CORS_ORIGINS="http://localhost:$web_port"
 # Answered by the stand-ins; never a real key.
 export OPENAI_API_KEY="sk-e2e-standin"
 export RESEND_API_KEY="re_e2e_standin"
+# The platform team's address for every workspace's low-credit alerts (a stand-in inbox).
+export ALERT_EMAILS="platform-alerts@e2e.example"
 # Google and Microsoft sign-in, answered by the stand-in provider (app/e2e/idp.py).
 export AUTH_GOOGLE_CLIENT_ID="e2e-google-client"
 export AUTH_GOOGLE_CLIENT_SECRET="e2e-google-secret"

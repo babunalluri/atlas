@@ -6,7 +6,7 @@
  */
 import { expect } from "@playwright/test";
 
-import { ACCOUNTS, type RoleKey } from "./accounts";
+import { ACCOUNTS, PASSWORD, type RoleKey } from "./accounts";
 import type { Api, Standins } from "./api";
 import { API_URL } from "./env";
 
@@ -29,6 +29,22 @@ export async function freshWorkspace(standins: Standins, apiAs: (who: { email: s
   const slug = `fresh-works-${person.tag}`;
   await api.post("/admin/onboarding/workspace", { name, slug }, 201);
   return { person, api, name, slug };
+}
+
+/**
+ * A new workspace whose only person is an admin with a password, so every count is
+ * exact. Making a workspace doesn't make its maker one of its people, so the platform
+ * admin who made it (`owner`) adds them.
+ */
+export async function workspaceOfOne(standins: Standins, apiAs: (who: { email: string }) => Promise<Api>) {
+  const fresh = await freshWorkspace(standins, apiAs);
+  const email = `admin-${fresh.person.tag}@e2e.example`;
+  const made = await fresh.api.post<{ user_id: string }>(
+    "/admin/users",
+    { email, display_name: `Admin ${fresh.person.tag}`, role: "tenant_admin", password: PASSWORD, password_confirm: PASSWORD },
+    201,
+  );
+  return { name: fresh.name, slug: fresh.slug, owner: fresh.api, person: { email }, api: await apiAs({ email }), id: made.user_id };
 }
 
 export async function publishedAgent(api: Api, name = "Helper Agent"): Promise<Made> {
