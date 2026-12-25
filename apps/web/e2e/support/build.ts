@@ -218,6 +218,11 @@ async function runTarget(
   return { status: response.status(), events: response.ok() ? parseEvents(body) : [], sessionId, body };
 }
 
+/** Run a published agent as this person, the way the workspace chat does, and read every event. */
+export async function runAgent(api: Api, agentId: string, message: string, sessionId: string = crypto.randomUUID()) {
+  return runTarget(api, "agent", agentId, message, sessionId);
+}
+
 /** Run a published team as this person, the way the workspace chat does, and read every event. */
 export async function runTeam(api: Api, teamId: string, message: string, sessionId: string = crypto.randomUUID()) {
   return runTarget(api, "team", teamId, message, sessionId);
