@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { getOnboardingStatus, getWorkspaceInfo } from "@/lib/api/admin";
 import { useAgentOsToken } from "@/lib/auth/token";
 
+const NO_WORKSPACE =
+  "Your organization doesn't have an Atlas workspace yet. Ask an organization admin to create the workspace, or contact your Atlas platform administrator to provision access.";
+
 /**
  * Resolves the signed-in user's tenant and redirects into their workspace:
  * `/t/{slug}/chat`. Kept for deep links and bookmarks; home no longer promotes this.
@@ -29,7 +32,13 @@ export default function ChatEntryPage() {
         const status = await getOnboardingStatus(token);
         if (cancelled) return;
         if (!status.provisioned) {
-          router.replace("/admin/onboarding");
+          // Only someone who can create the workspace is sent to do it; the admin
+          // app sends everyone else here, so sending them back would loop.
+          if (status.can_create) {
+            router.replace("/admin/onboarding");
+          } else {
+            setError(NO_WORKSPACE);
+          }
           return;
         }
         const workspace = await getWorkspaceInfo(token);
