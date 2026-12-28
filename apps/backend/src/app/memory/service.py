@@ -75,7 +75,8 @@ def single_spaced(text: str | None) -> str:
 
 
 def fact_key(text: str) -> str:
-    return hashlib.sha256(single_spaced(text).lower().encode()).hexdigest()
+    """Case, spacing and a final period don't make a different fact (as in impressions)."""
+    return hashlib.sha256(single_spaced(text).lower().rstrip(".").rstrip().encode()).hexdigest()
 
 
 def name_key(text: str) -> str:
