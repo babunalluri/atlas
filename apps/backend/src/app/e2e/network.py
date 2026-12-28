@@ -144,6 +144,16 @@ def install() -> None:
     urllib.request.urlopen = urlopen
     _bridge_requests()
     _switch_embeddings()
+    _offline_tokenizer()
+
+
+def _offline_tokenizer() -> None:
+    """tiktoken downloads its encodings from openaipublic.blob.core.windows.net on first
+    use (Agno counts tokens with it, for instance when summarizing memories). Offline,
+    Agno's own fallback counts about four characters a token."""
+    from agno.utils import tokens
+
+    tokens._get_tiktoken_encoding = lambda _model_id: None  # type: ignore[assignment]  # noqa: SLF001
 
 
 def _bridge_requests() -> None:

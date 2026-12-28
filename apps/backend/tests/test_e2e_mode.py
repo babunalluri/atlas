@@ -140,6 +140,9 @@ def test_network_guard_keeps_the_process_offline():
             print("urlopen: reached")
         except (urllib.error.URLError, OSError):
             print("urlopen: refused")
+        # Token counting needs no download (tiktoken would fetch its encodings).
+        from agno.utils.tokens import count_text_tokens
+        print("tokens:", count_text_tokens("x" * 40, "gpt-4o"))
         """
     )
     result = subprocess.run(  # noqa: S603 - our own interpreter and script
@@ -160,6 +163,7 @@ def test_network_guard_keeps_the_process_offline():
         "httpx: refused",
         "urlopen standin: 200 1",
         "urlopen: refused",
+        "tokens: 10",
     ]
 
 

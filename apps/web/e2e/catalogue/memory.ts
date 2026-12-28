@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "memory",
   title: "Memory",
-  done: false,
+  done: true,
   cases: [
     { id: "MEMORY-001", title: "Create memory groups (cap 20) with their settings" },
     { id: "MEMORY-002", title: "Agents learn personal facts and recall shared + own facts (scripted model)" },

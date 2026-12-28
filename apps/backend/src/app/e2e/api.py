@@ -250,6 +250,43 @@ async def stalled_crawl(body: StalledCrawl) -> dict[str, str]:
         return {"id": str(crawl.id)}
 
 
+class EmptyWallet(BaseModel):
+    tenant_id: str
+
+
+@router.post("/billing/empty")
+async def empty_wallet(body: EmptyWallet) -> dict[str, int]:
+    """Spend a workspace's credits to nothing, for the "no credits left" paths."""
+    import uuid
+
+    from sqlalchemy import update
+
+    from app.billing.service import BillingService
+    from app.db.models import BillingWallet, Role
+    from app.tenancy.context import TenantContext
+
+    tenant_id = uuid.UUID(body.tenant_id)
+    async with db_session.SessionFactory() as db:
+        await db_session.apply_tenant_guc(db, tenant_id)
+        context = TenantContext(tenant_id, "e2e", Role.platform_admin, "")
+        billing = BillingService(db, context)
+        wallet = await billing.get_wallet(
+            tenant_id=tenant_id, owner_type="tenant", owner_id=str(tenant_id)
+        )
+        if wallet is None:
+            await billing.provision_tenant_wallets(tenant_id)
+        emptied = await db.execute(
+            update(BillingWallet)
+            .where(
+                BillingWallet.tenant_id == tenant_id,
+                BillingWallet.owner_type == "tenant",
+            )
+            .values(balance_credits=0, allowance_remaining=0)
+        )
+        await db.commit()
+        return {"emptied": int(getattr(emptied, "rowcount", 0) or 0)}
+
+
 @router.post("/accounts/restore")
 async def restore_account(body: Restore) -> dict[str, bool]:
     """Put one seeded account back as the seed left it: the seeded password, active,

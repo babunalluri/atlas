@@ -142,4 +142,9 @@ export class Standins {
   async fixtures(values: Record<string, unknown>): Promise<void> {
     await json(await this.request.post(`${API_URL}/e2e/fixtures`, { data: values }), 200);
   }
+
+  /** Spend a workspace's credits to nothing (the "no credits left" paths). */
+  async emptyCredits(tenantId: string): Promise<void> {
+    await json(await this.request.post(`${API_URL}/e2e/billing/empty`, { data: { tenant_id: tenantId } }), 200);
+  }
 }
