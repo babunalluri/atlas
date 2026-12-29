@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "users",
   title: "Users",
-  done: false,
+  done: true,
   cases: [
     { id: "USERS-001", title: "Admin creates a user with a role; bulk import" },
     { id: "USERS-002", title: "Edit role, department, designation; disable and remove (personal data forgotten)" },
