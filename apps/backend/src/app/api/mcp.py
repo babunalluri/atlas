@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -73,18 +74,16 @@ def _settings_out(row: TenantMcpSettings | None) -> dict[str, Any]:
     }
 
 
-async def _get_settings(
-    session: AsyncSession, context: TenantContext
-) -> TenantMcpSettings | None:
+async def _get_settings(session: AsyncSession, context: TenantContext) -> TenantMcpSettings | None:
     return await session.scalar(
-        select(TenantMcpSettings).where(
-            TenantMcpSettings.tenant_id == context.tenant_id
-        )
+        select(TenantMcpSettings).where(TenantMcpSettings.tenant_id == context.tenant_id)
     )
 
 
 def _require_scope(context: TenantContext, scope: str) -> None:
-    if context.can_administer():
+    """Signed-in admins pass; an API key needs the scope whatever its role (its MCP
+    access switch is the only way in)."""
+    if context.can_administer() and context.api_key_id is None:
         return
     if not context.has_scope(scope):
         raise HTTPException(status_code=403, detail=f"{scope} scope is required")
@@ -143,17 +142,17 @@ def _tools() -> list[dict[str, Any]]:
     return [
         {
             "name": "atlas_list_agents",
-            "description": "List published agents visible to the authenticated tenant.",
+            "description": "List the published agents you may run.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {
             "name": "atlas_list_teams",
-            "description": "List published teams visible to the authenticated tenant.",
+            "description": "List the published teams you may run.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {
             "name": "atlas_list_workflows",
-            "description": "List published workflows visible to the authenticated tenant.",
+            "description": "List the published workflows you may run.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {
@@ -210,6 +209,24 @@ def _resource(row: Any) -> dict[str, Any]:
             str(row.published_version_id) if row.published_version_id else None
         ),
     }
+
+
+async def _runnable(
+    rows: Sequence[Any], kind: str, session: AsyncSession, context: TenantContext
+) -> list[dict[str, Any]]:
+    """The published ones this principal may run: the lists show nothing more."""
+    from app.agent_runtime.run_access import require_run_access
+
+    out = []
+    for row in rows:
+        if not row.published_version_id:
+            continue
+        try:
+            await require_run_access(session, context, kind, row.id)  # type: ignore[arg-type]
+        except PermissionError:
+            continue
+        out.append(_resource(row))
+    return out
 
 
 def _session(row: Any) -> dict[str, Any]:
@@ -336,15 +353,15 @@ async def _call_tool(
     if name == "atlas_list_agents":
         _require_scope(context, "mcp:read")
         agent_rows = await AgentRepository(session, context).list_configs()
-        return [_resource(row) for row in agent_rows if row.published_version_id]
+        return await _runnable(agent_rows, "agent", session, context)
     if name == "atlas_list_teams":
         _require_scope(context, "mcp:read")
         team_rows = await TeamRepository(session, context).list_configs()
-        return [_resource(row) for row in team_rows if row.published_version_id]
+        return await _runnable(team_rows, "team", session, context)
     if name == "atlas_list_workflows":
         _require_scope(context, "mcp:read")
         workflow_rows = await WorkflowRepository(session, context).list_configs()
-        return [_resource(row) for row in workflow_rows if row.published_version_id]
+        return await _runnable(workflow_rows, "workflow", session, context)
     if name == "atlas_list_sessions":
         _require_scope(context, "mcp:sessions:read")
         session_rows = await SessionRepository(session, context).list_for_user(
@@ -384,9 +401,7 @@ async def _call_tool(
                 TeamRuntimeRequest(team_config.published_version_id, session_id)
             )
         elif kind == "workflow":
-            workflow_config = await WorkflowRepository(session, context).get_config(
-                config_id
-            )
+            workflow_config = await WorkflowRepository(session, context).get_config(config_id)
             if workflow_config is None or workflow_config.published_version_id is None:
                 raise LookupError("Published workflow not found")
             component = await WorkflowFactoryService(factory).create(
