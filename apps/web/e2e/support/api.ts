@@ -143,6 +143,12 @@ export class Standins {
     await json(await this.request.post(`${API_URL}/e2e/fixtures`, { data: values }), 200);
   }
 
+  /** Move an API key's expiry into the past (the API only takes future dates). */
+  async expireKey(tenantId: string, keyId: string): Promise<void> {
+    const done = await json<{ expired: number }>(await this.request.post(`${API_URL}/e2e/api-keys/expire`, { data: { tenant_id: tenantId, key_id: keyId } }), 200);
+    expect(done.expired).toBe(1);
+  }
+
   /** Spend a workspace's credits to nothing (the "no credits left" paths). */
   async emptyCredits(tenantId: string): Promise<void> {
     await json(await this.request.post(`${API_URL}/e2e/billing/empty`, { data: { tenant_id: tenantId } }), 200);

@@ -287,6 +287,33 @@ async def empty_wallet(body: EmptyWallet) -> dict[str, int]:
         return {"emptied": int(getattr(emptied, "rowcount", 0) or 0)}
 
 
+class ExpireKey(BaseModel):
+    tenant_id: str
+    key_id: str
+
+
+@router.post("/api-keys/expire")
+async def expire_key(body: ExpireKey) -> dict[str, int]:
+    """Move an API key's expiry into the past (the API only takes future dates)."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.db.models import ApiKey
+
+    tenant_id = uuid.UUID(body.tenant_id)
+    async with db_session.SessionFactory() as db:
+        await db_session.apply_tenant_guc(db, tenant_id)
+        expired = await db.execute(
+            update(ApiKey)
+            .where(ApiKey.tenant_id == tenant_id, ApiKey.id == uuid.UUID(body.key_id))
+            .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
+        )
+        await db.commit()
+        return {"expired": int(getattr(expired, "rowcount", 0) or 0)}
+
+
 @router.post("/accounts/restore")
 async def restore_account(body: Restore) -> dict[str, bool]:
     """Put one seeded account back as the seed left it: the seeded password, active,

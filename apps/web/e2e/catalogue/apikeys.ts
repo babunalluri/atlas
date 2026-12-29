@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "apikeys",
   title: "API keys, public API and MCP",
-  done: false,
+  done: true,
   cases: [
     { id: "APIKEYS-001", title: "Create a personal and a service-account key; the key is shown once" },
     { id: "APIKEYS-002", title: "Extend, revoke and delete keys; a revoked key stops working at once" },
