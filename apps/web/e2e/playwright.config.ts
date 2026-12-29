@@ -31,6 +31,9 @@ export default defineConfig({
     // Chrome can't reach anything but this machine: every other name fails to
     // resolve, whatever asks for it (a page, a redirect, Chrome itself).
     launchOptions: {
+      // A managed Mac may force-install a Chrome extension; Chrome started with
+      // --disable-extensions is then killed at once, so leave that flag out.
+      ignoreDefaultArgs: ["--disable-extensions"],
       args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "--no-proxy-server"],
     },
     headless: process.env.E2E_HEADED !== "1",
