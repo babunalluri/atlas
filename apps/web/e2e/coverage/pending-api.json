@@ -4,11 +4,8 @@
   "DELETE /admin/platform/organizations/{org_id}/embed",
   "DELETE /admin/platform/organizations/{org_id}/oidc",
   "DELETE /admin/platform/organizations/{org_id}/saml",
-  "DELETE /admin/platform/secrets/{value_id}",
-  "DELETE /admin/secrets-variables/{variable_id}",
   "DELETE /api/admin/evals/{definition_id}",
   "DELETE /api/admin/learnings/{learning_id}",
-  "DELETE /api/me/vault/{name}",
   "DELETE /api/sessions/{external_session_id}",
   "GET /admin/customers",
   "GET /admin/customers/{customer_id}",
@@ -69,7 +66,6 @@
   "POST /admin/platform/organizations",
   "POST /admin/platform/organizations/{org_id}/import-llms",
   "POST /admin/platform/organizations/{org_id}/oidc/check",
-  "POST /admin/platform/secrets",
   "POST /admin/platform/support-mode/grants/{grant_id}/end",
   "POST /admin/platform/support-mode/links",
   "POST /admin/platform/tenants",
@@ -109,7 +105,5 @@
   "PUT /admin/platform/organizations/{org_id}/oidc",
   "PUT /admin/platform/organizations/{org_id}/saml",
   "PUT /admin/platform/organizations/{org_id}/signup",
-  "PUT /admin/platform/secrets/{value_id}",
-  "PUT /admin/secrets-variables/{variable_id}",
-  "PUT /api/me/vault/{name}"
+  "PUT /admin/platform/secrets/{value_id}"
 ]

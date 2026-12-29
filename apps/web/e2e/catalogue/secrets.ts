@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "secrets",
   title: "Secrets and variables",
-  done: false,
+  done: true,
   cases: [
     { id: "SECRETS-001", title: "Create, edit and delete org variables and secrets; secrets are write-only" },
     { id: "SECRETS-002", title: "Platform variables listed for org admins as allowed" },
