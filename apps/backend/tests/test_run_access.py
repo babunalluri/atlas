@@ -196,3 +196,23 @@ async def test_agent_run_endpoint_refuses_end_users_without_dashboard(http_db, m
 
 async def _noop():
     return None
+
+
+@pytest.mark.asyncio
+async def test_the_a2a_and_agui_interfaces_follow_the_same_rules(session, tenant_a):
+    """A member can't reach through A2A or AG-UI what Atlas's own run routes refuse."""
+    from fastapi import HTTPException
+
+    from app.api.interfaces import _published_config
+
+    allowed, _other, _wing, _board = await _dashboard_world(session, tenant_a)
+    end = TenantContext(tenant_a.tenant_id, "end-1", Role.end_user, tenant_a.auth_org_id)
+
+    made = await _published_config(kind="agent", slug="allowed", session=session, context=tenant_a)
+    assert made.id == allowed.id
+    with pytest.raises(HTTPException) as refused:
+        await _published_config(kind="agent", slug="allowed", session=session, context=end)
+    assert refused.value.status_code == 403
+    with pytest.raises(HTTPException) as missing:
+        await _published_config(kind="team", slug="no-such-team", session=session, context=end)
+    assert missing.value.status_code == 404

@@ -44,9 +44,7 @@ async def _public_tenant_context(tenant_slug: str):  # type: ignore[no-untyped-d
     return session, tenant, context
 
 
-_PUBLIC_AGENT_DISABLED = (
-    "Public agent chat is not available. Use a published team or workflow."
-)
+_PUBLIC_AGENT_DISABLED = "Public agent chat is not available. Use a published team or workflow."
 
 
 @router.get("/t/{tenant_slug}/agents/{agent_slug}")
@@ -124,11 +122,7 @@ async def workflow_surface(
         if step.target_type != "team" or step.team_config_id is None:
             continue
         team = await team_repo.get_config(step.team_config_id)
-        if (
-            team is None
-            or team.published_version_id is None
-            or not await may_run_team(team)
-        ):
+        if team is None or team.published_version_id is None or not await may_run_team(team):
             continue
         teams.append(
             {
@@ -207,6 +201,9 @@ async def get_published_agent(
     context: Annotated[TenantContext, Depends(require_tenant)],
     session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> AgentConfigOut:
+    # An agent's instructions and model are how it is built: for those who build.
+    if not context.can_build():
+        raise HTTPException(status_code=403, detail="Build access required")
     repo = AgentRepository(session, context)
     config = await repo.get_config_by_slug(slug)
     if config is None or config.published_version_id is None:
