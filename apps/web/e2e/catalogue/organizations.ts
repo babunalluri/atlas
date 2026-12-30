@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "organizations",
   title: "Organizations (platform)",
-  done: false,
+  done: true,
   cases: [
     { id: "ORGS-001", title: "Platform admin lists, creates and edits organizations; summary" },
     { id: "ORGS-002", title: "Members tab with bulk CSV" },

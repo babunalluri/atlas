@@ -156,9 +156,7 @@ def _record(
         body = {
             "model": body.get("model"),
             "stream": body.get("stream"),
-            "tools": [
-                (t.get("function") or {}).get("name") for t in body.get("tools") or []
-            ],
+            "tools": [(t.get("function") or {}).get("name") for t in body.get("tools") or []],
             "last_user": model._last_user_text(body.get("messages") or []),  # noqa: SLF001
             "system": next(
                 (
@@ -419,9 +417,7 @@ def _mcp(request: httpx.Request) -> httpx.Response:
     result: dict[str, Any]
     if method == "initialize":
         result = {
-            "protocolVersion": (message.get("params") or {}).get(
-                "protocolVersion", "2025-03-26"
-            ),
+            "protocolVersion": (message.get("params") or {}).get("protocolVersion", "2025-03-26"),
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": "e2e-mcp", "version": "1.0.0"},
         }
@@ -613,10 +609,22 @@ def answer(request: httpx.Request) -> httpx.Response:
         return _razorpay(request)
     if any(host == s or host.endswith(f".{s}") or host.endswith(s) for s in PUSH_SUFFIXES):
         return _push(request)
+    if host == idp.ORG_HOST:
+        if host_path_is_saml(request):
+            return httpx.Response(404, request=request)
+        form = _body(request)
+        found = idp.org_answer(request, form if isinstance(form, dict) else {})
+        _record("idp", request, found.status_code)
+        return found
     if host.endswith(SITE_SUFFIX):
         return _site(request)
     _record("blocked", request, 0, "no stand-in")
     raise httpx.ConnectError(f"E2E mode: no stand-in for {host}", request=request)
+
+
+def host_path_is_saml(request: httpx.Request) -> bool:
+    """The SAML IdP's pages are visited by the browser only, never by Atlas."""
+    return request.url.path.startswith("/saml/")
 
 
 def is_standin_host(host: str) -> bool:

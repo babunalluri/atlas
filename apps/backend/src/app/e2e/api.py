@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.auth import accounts, session_api
 from app.core.settings import get_settings
 from app.db import session as db_session
-from app.e2e import apps, coverage, idp, model, standins
+from app.e2e import apps, coverage, idp, model, saml_idp, standins
 
 router = APIRouter(prefix="/e2e", tags=["e2e"])
 
@@ -37,6 +37,25 @@ class IdpAuthorize(BaseModel):
     authorize_url: str
     account: dict[str, Any] | None = None
     deny: bool = False
+
+
+class OrgIdToken(BaseModel):
+    realm: str
+    client_id: str
+    account: dict[str, Any]
+
+
+class SamlRespond(BaseModel):
+    # The IdP sign-in URL Atlas sent the browser to (with SAMLRequest and RelayState),
+    # or, for a response nobody asked for, the org's slug.
+    login_url: str | None = None
+    slug: str | None = None
+    account: dict[str, Any]
+    signing: saml_idp.Signing = "assertion"
+    wrong_key: bool = False
+    tamper_email: str | None = None
+    issuer: str = saml_idp.ENTITY_ID
+    expired: bool = False
 
 
 class AppAuthorize(BaseModel):
@@ -180,6 +199,55 @@ async def idp_authorize(body: IdpAuthorize) -> dict[str, str]:
     except (KeyError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"redirect": redirect}
+
+
+@router.post("/idp/org-id-token")
+async def org_id_token(body: OrgIdToken) -> dict[str, str]:
+    """An ID token from an organization's stand-in IdP (``https://sso.e2e.example/<realm>``)."""
+    return {"id_token": idp.org_id_token(body.realm, body.client_id, body.account)}
+
+
+@router.get("/saml/idp")
+async def saml_idp_details() -> dict[str, str]:
+    """The stand-in SAML IdP's entity id, sign-in and sign-out URLs and certificate."""
+    return saml_idp.idp()
+
+
+@router.post("/saml/respond")
+async def saml_respond(body: SamlRespond) -> dict[str, str]:
+    """The stand-in SAML IdP's sign-in page: the response it posts back for this account
+    (to the ACS the request named, with its RelayState), or an unsolicited one."""
+    if body.login_url:
+        try:
+            request = saml_idp.read_request(body.login_url)
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=f"Not a SAML request: {exc}") from exc
+    elif body.slug:
+        base = f"{get_settings().api_public_url.rstrip('/')}/auth/saml/{body.slug}"
+        request = {
+            "id": "",
+            "acs_url": f"{base}/acs",
+            "sp_entity_id": f"{base}/metadata",
+            "relay_state": "",
+        }
+    else:
+        raise HTTPException(status_code=422, detail="login_url or slug is required")
+    response = saml_idp.respond(
+        acs_url=request["acs_url"],
+        sp_entity_id=request["sp_entity_id"],
+        request_id=request["id"] or None,
+        account=body.account,
+        signing=body.signing,
+        wrong_key=body.wrong_key,
+        tamper_email=body.tamper_email,
+        issuer=body.issuer,
+        expired=body.expired,
+    )
+    return {
+        "acs_url": request["acs_url"],
+        "saml_response": response,
+        "relay_state": request["relay_state"],
+    }
 
 
 @router.post("/apps/authorize")

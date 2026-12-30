@@ -1,6 +1,5 @@
 [
   "/:locale/admin/evals/:evalId",
-  "/:locale/admin/organizations/:orgId",
   "/:locale/embed/:tenantSlug/team/:teamSlug",
   "/:locale/embed/:tenantSlug/workflow/:workflowSlug"
 ]
