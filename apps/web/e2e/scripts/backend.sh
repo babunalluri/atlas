@@ -48,6 +48,11 @@ export CORS_ORIGINS="http://localhost:$web_port"
 # Answered by the stand-ins; never a real key.
 export OPENAI_API_KEY="sk-e2e-standin"
 export RESEND_API_KEY="re_e2e_standin"
+# Inbound email: Resend's webhook (signed with this secret, as RESEND_WEBHOOK_SECRET in
+# support/env.ts), addresses at this domain, and the mail server whose DMARC results count.
+export EMAIL_INBOUND_DOMAIN="inbound.e2e.example"
+export RESEND_WEBHOOK_SECRET="whsec_ZTJlLXJlc2VuZC13ZWJob29rLXNlY3JldA=="
+export EMAIL_TRUSTED_AUTHSERV_IDS="mx.e2e.example"
 # The platform team's address for every workspace's low-credit alerts (a stand-in inbox).
 export ALERT_EMAILS="platform-alerts@e2e.example"
 # Google and Microsoft sign-in, answered by the stand-in provider (app/e2e/idp.py).

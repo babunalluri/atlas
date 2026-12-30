@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "channels",
   title: "Slack, Telegram, WhatsApp and email channels",
-  done: false,
+  done: true,
   cases: [
     { id: "CHANNELS-001", title: "Admin binds a Slack workspace to a team; a signed Slack event is answered (stand-in)" },
     { id: "CHANNELS-002", title: "Slack people: guests / match / members; DMs run as the matched member" },
