@@ -53,6 +53,13 @@ export RESEND_API_KEY="re_e2e_standin"
 export EMAIL_INBOUND_DOMAIN="inbound.e2e.example"
 export RESEND_WEBHOOK_SECRET="whsec_ZTJlLXJlc2VuZC13ZWJob29rLXNlY3JldA=="
 export EMAIL_TRUSTED_AUTHSERV_IDS="mx.e2e.example"
+# Payments through Razorpay, answered by the stand-in (payment links send the person
+# straight back); its webhooks are signed with this secret (RAZORPAY_WEBHOOK_SECRET in
+# support/env.ts).
+export BILLING_PROVIDER="razorpay"
+export RAZORPAY_KEY_ID="rzp_test_e2e"
+export RAZORPAY_KEY_SECRET="rzp-e2e-standin-secret"
+export RAZORPAY_WEBHOOK_SECRET="rzp-e2e-webhook-secret"
 # The platform team's address for every workspace's low-credit alerts (a stand-in inbox).
 export ALERT_EMAILS="platform-alerts@e2e.example"
 # Google and Microsoft sign-in, answered by the stand-in provider (app/e2e/idp.py).

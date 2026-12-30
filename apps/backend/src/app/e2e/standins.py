@@ -381,6 +381,34 @@ def _razorpay(request: httpx.Request) -> httpx.Response:
         }
         _record("razorpay", request, 200, "order")
         return _json(request, 200, order)
+    if request.method == "POST" and request.url.path.endswith("/payment_links"):
+        # Razorpay's page would take the payment, then send the person back to the
+        # callback; here it sends them straight back (paying is the webhook's part).
+        link = {
+            "id": f"plink_e2e{next(_ids)}",
+            "entity": "payment_link",
+            "amount": body.get("amount"),
+            "currency": body.get("currency", "INR"),
+            "reference_id": body.get("reference_id"),
+            "short_url": body.get("callback_url"),
+            "notes": body.get("notes") or {},
+            "status": "created",
+        }
+        _record("razorpay", request, 200, "payment_link")
+        return _json(request, 200, link)
+    if request.method == "POST" and request.url.path.endswith("/subscriptions"):
+        sub = {
+            "id": f"sub_e2e{next(_ids)}",
+            "entity": "subscription",
+            "plan_id": body.get("plan_id"),
+            "notes": body.get("notes") or {},
+            "status": "created",
+        }
+        _record("razorpay", request, 200, "subscription")
+        return _json(request, 200, sub)
+    if request.method == "POST" and request.url.path.endswith("/customers"):
+        _record("razorpay", request, 200, "customer")
+        return _json(request, 200, {"id": f"cust_e2e{next(_ids)}", "entity": "customer"})
     _record("razorpay", request, 404)
     return _json(request, 404, {"error": {"description": "No E2E stand-in"}})
 

@@ -149,8 +149,12 @@ export class Standins {
     expect(done.expired).toBe(1);
   }
 
-  /** Spend a workspace's credits to nothing (the "no credits left" paths). */
-  async emptyCredits(tenantId: string): Promise<void> {
-    await json(await this.request.post(`${API_URL}/e2e/billing/empty`, { data: { tenant_id: tenantId } }), 200);
+  /** Spend a workspace's credits (or, with a user id, that person's) to nothing (the "no credits left" paths). */
+  async emptyCredits(tenantId: string, userId?: string): Promise<void> {
+    const emptied = await json<{ emptied: number }>(
+      await this.request.post(`${API_URL}/e2e/billing/empty`, { data: { tenant_id: tenantId, ...(userId ? { user_id: userId } : {}) } }),
+      200,
+    );
+    expect(emptied.emptied).toBe(1);
   }
 }

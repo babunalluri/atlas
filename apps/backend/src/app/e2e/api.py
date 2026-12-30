@@ -320,11 +320,13 @@ async def stalled_crawl(body: StalledCrawl) -> dict[str, str]:
 
 class EmptyWallet(BaseModel):
     tenant_id: str
+    # With a person's user id, their own wallet instead of the organization's.
+    user_id: str | None = None
 
 
 @router.post("/billing/empty")
 async def empty_wallet(body: EmptyWallet) -> dict[str, int]:
-    """Spend a workspace's credits to nothing, for the "no credits left" paths."""
+    """Spend a workspace's (or one person's) credits to nothing, for the "no credits left" paths."""
     import uuid
 
     from sqlalchemy import update
@@ -343,11 +345,14 @@ async def empty_wallet(body: EmptyWallet) -> dict[str, int]:
         )
         if wallet is None:
             await billing.provision_tenant_wallets(tenant_id)
+        if body.user_id:
+            await billing.provision_user_wallet(tenant_id, body.user_id)
         emptied = await db.execute(
             update(BillingWallet)
             .where(
                 BillingWallet.tenant_id == tenant_id,
-                BillingWallet.owner_type == "tenant",
+                BillingWallet.owner_type == ("user" if body.user_id else "tenant"),
+                *([BillingWallet.owner_id == body.user_id] if body.user_id else []),
             )
             .values(balance_credits=0, allowance_remaining=0)
         )
