@@ -14,6 +14,7 @@ from app.auth.dependencies import require_roles
 from app.billing.service import BillingService
 from app.core.settings import get_settings
 from app.db.models import MEMBER_ROLES, BillingLedgerEntry, BillingPlan, BillingWallet, Role
+from app.db.repositories import MembershipRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 
@@ -170,6 +171,17 @@ def _organization_wallet_is_the_platforms(context: TenantContext, owner_type: st
         )
 
 
+async def _owner_is_ours(
+    session: AsyncSession, context: TenantContext, owner_type: str, owner_id: str | None
+) -> None:
+    """A person's wallet here belongs to one of this organization's people: an id from
+    anywhere else is not found, and no wallet is made for it."""
+    if owner_type != "user" or owner_id is None or owner_id == context.user_id:
+        return
+    if await MembershipRepository(session, context).get_by_user_id(owner_id) is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+
 def _public_url(path: str) -> str:
     base = get_settings().app_public_url.rstrip("/")
     if path.startswith("http"):
@@ -225,6 +237,7 @@ async def get_user_wallet_admin(
     context: AdminContext,
     session: TenantSession,
 ) -> WalletOut:
+    await _owner_is_ours(session, context, "user", user_id)
     billing = BillingService(session, context)
     wallet = await billing.provision_user_wallet(context.tenant_id, user_id)
     await session.commit()
@@ -242,6 +255,7 @@ async def grant_credits(
     owner_id = body.owner_id
     if body.owner_type == "tenant":
         owner_id = str(context.tenant_id)
+    await _owner_is_ours(session, context, body.owner_type, owner_id)
     try:
         wallet = await billing.grant_credits(
             tenant_id=context.tenant_id,
@@ -269,6 +283,7 @@ async def subscribe(
     owner_id = body.owner_id or (
         str(context.tenant_id) if owner_type == "tenant" else context.user_id
     )
+    await _owner_is_ours(session, context, owner_type, owner_id)
     try:
         wallet = await billing.subscribe_wallet(
             tenant_id=context.tenant_id,
@@ -296,6 +311,7 @@ async def checkout_subscription(
     owner_id = body.owner_id or (
         str(context.tenant_id) if owner_type == "tenant" else context.user_id
     )
+    await _owner_is_ours(session, context, owner_type, owner_id)
     try:
         wallet, checkout = await billing.start_subscription_checkout(
             tenant_id=context.tenant_id,
@@ -329,6 +345,7 @@ async def checkout_credit_pack(
     owner_id = body.owner_id or (
         str(context.tenant_id) if owner_type == "tenant" else context.user_id
     )
+    await _owner_is_ours(session, context, owner_type, owner_id)
     try:
         wallet, checkout = await billing.purchase_credit_pack(
             tenant_id=context.tenant_id,

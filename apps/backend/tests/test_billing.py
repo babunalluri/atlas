@@ -204,9 +204,11 @@ async def test_two_first_runs_at_once_share_one_wallet(session, tenant_a, monkey
     )
     assert again.id == wallet.id
     # The session is still usable afterwards.
-    assert (await billing.get_wallet(
-        tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing"
-    )).id == wallet.id
+    assert (
+        await billing.get_wallet(
+            tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing"
+        )
+    ).id == wallet.id
 
 
 @pytest.mark.asyncio
@@ -261,3 +263,29 @@ def test_only_platform_admins_add_to_an_organization_wallet_without_paying(tenan
     with pytest.raises(HTTPException) as refused:
         _organization_wallet_is_the_platforms(admin, "tenant")
     assert refused.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_persons_wallet_is_only_for_this_organizations_people(session, tenant_a):
+    import uuid
+
+    from app.api.billing import _owner_is_ours
+    from app.db.models import Membership
+
+    session.info["tenant_id"] = tenant_a.tenant_id
+    session.add(
+        Membership(
+            id=uuid.uuid4(),
+            tenant_id=tenant_a.tenant_id,
+            user_id="ours-1",
+            display_name="Ours",
+            role=Role.end_user,
+        )
+    )
+    await session.flush()
+    await _owner_is_ours(session, tenant_a, "user", "ours-1")
+    await _owner_is_ours(session, tenant_a, "user", tenant_a.user_id)
+    await _owner_is_ours(session, tenant_a, "tenant", str(tenant_a.tenant_id))
+    with pytest.raises(HTTPException) as refused:
+        await _owner_is_ours(session, tenant_a, "user", "someone-elsewhere")
+    assert refused.value.status_code == 404
