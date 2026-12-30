@@ -64,6 +64,28 @@ def _find_requirement(run_output: Any, requirement_id: str) -> tuple[Any | None,
     return None, ""
 
 
+def _decided_into_tools(run_output: Any) -> None:
+    """Put each decided requirement's tool call into the run's own tool list.
+
+    A run read back from storage holds its requirements' tool calls as copies of the
+    ones in ``run_output.tools``, which is what Agno reads when the run goes on: without
+    this an approved call would be taken as rejected.
+    """
+    decided = {
+        tool.tool_call_id: tool
+        for tool in (
+            getattr(item, "tool_execution", None)
+            for item in list(getattr(run_output, "requirements", None) or [])
+        )
+        if tool is not None and getattr(tool, "tool_call_id", None)
+    }
+    tools = list(getattr(run_output, "tools", None) or [])
+    if decided and tools:
+        run_output.tools = [
+            decided.get(getattr(tool, "tool_call_id", None), tool) for tool in tools
+        ]
+
+
 @router.get("", response_model=list[ApprovalOut])
 async def list_approvals(
     context: Annotated[
@@ -181,6 +203,7 @@ async def resolve_approval(
                 session_id=conversation.runtime_session_id,
             )
         else:
+            _decided_into_tools(run_output)
             await component.acontinue_run(
                 run_response=run_output,
                 requirements=list(getattr(run_output, "requirements", None) or []),

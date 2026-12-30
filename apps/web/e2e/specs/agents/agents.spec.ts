@@ -618,6 +618,8 @@ test.describe("running agents", () => {
     const session = await admin.get<{ status: string; history: unknown }>(`/api/sessions/${run.sessionId}`);
     expect(session.status).toBe("completed");
     expect(JSON.stringify(session.history)).toContain(`Tool ${tool.fn} said`);
+    // Approved means the call really ran.
+    expect(JSON.stringify(session.history)).not.toContain("rejected by the user");
     await admin.refused("POST", `/admin/approvals/${approval!.id}/resolve`, 409, { approved: true });
   });
 });
