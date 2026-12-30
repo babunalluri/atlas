@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "public",
   title: "Public chat, embed and interfaces",
-  done: false,
+  done: true,
   cases: [
     { id: "PUBLIC-001", title: "A team or flow opened to the public answers anonymous chat; closed ones don't" },
     { id: "PUBLIC-002", title: "Identity challenge and verify (stand-in email code), wrong codes counted" },

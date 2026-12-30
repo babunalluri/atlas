@@ -1658,9 +1658,11 @@ def create_app() -> FastAPI:
         # Keep a handle for tests / operational tooling.
         app.state.agent_os = agent_os
     if settings.e2e_standins:
+        from app.e2e.client import E2EClientAddressMiddleware
         from app.e2e.coverage import RouteCoverageMiddleware
 
         app.add_middleware(
             RouteCoverageMiddleware, routes_app=app, path=settings.e2e_coverage_file
         )
+        app.add_middleware(E2EClientAddressMiddleware)
     return app
