@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "supportmode",
   title: "Support mode",
-  done: false,
+  done: true,
   cases: [
     { id: "SUPPORTMODE-001", title: "Platform admin creates a one-time support link with a reason" },
     { id: "SUPPORTMODE-002", title: "The link signs in as the person with a banner; it is listed in their devices" },

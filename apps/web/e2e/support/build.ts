@@ -44,7 +44,7 @@ export async function workspaceOfOne(standins: Standins, apiAs: (who: { email: s
     { email, display_name: `Admin ${fresh.person.tag}`, role: "tenant_admin", password: PASSWORD, password_confirm: PASSWORD },
     201,
   );
-  return { name: fresh.name, slug: fresh.slug, tenantId: fresh.tenantId, owner: fresh.api, person: { email }, api: await apiAs({ email }), id: made.user_id };
+  return { name: fresh.name, slug: fresh.slug, tenantId: fresh.tenantId, owner: fresh.api, ownerEmail: fresh.person.email, person: { email }, api: await apiAs({ email }), id: made.user_id };
 }
 
 /** Another person in a workspace, signed in with the seeded password. */
