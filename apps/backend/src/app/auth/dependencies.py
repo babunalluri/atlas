@@ -265,6 +265,14 @@ async def require_tenant(
                 )
             )
             home_org_provisioned = home_tenant is not None
+            # Made inactive by the platform admin, rather than not set up yet.
+            home_org_off = (
+                not home_org_provisioned
+                and await session.scalar(
+                    select(Tenant.id).where(Tenant.auth_org_id == claims.org_id)
+                )
+                is not None
+            )
             tenant = home_tenant
             if x_platform_tenant_id:
                 if role != Role.platform_admin:
@@ -328,6 +336,8 @@ async def require_tenant(
                     except Exception:
                         # Taking up an invitation is best-effort; it is tried again next time.
                         await session.rollback()
+        if home_org_off and role != Role.platform_admin:
+            raise HTTPException(status_code=403, detail="This organization is inactive")
         if not home_org_provisioned:
             raise HTTPException(
                 status_code=403,

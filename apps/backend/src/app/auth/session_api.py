@@ -370,7 +370,7 @@ async def oidc_callback(
             user = await signup.sign_up(db, account)
             if user is not None:
                 logger.info("auth_signup", user_id=str(user.id), method=config.name)
-        if user is None or not user.is_active:
+        if user is None or not user.is_active or await accounts.organization_off(db, user):
             await db.commit()
             logger.info("auth_sso_no_account", provider=config.name)
             return _failed(settings, "no_account")

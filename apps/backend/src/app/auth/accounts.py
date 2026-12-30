@@ -116,6 +116,17 @@ async def find_by_email(db: AsyncSession, email: str) -> AuthUser | None:
     return await db.scalar(select(AuthUser).where(AuthUser.email == normalized))
 
 
+async def organization_off(db: AsyncSession, user: AuthUser) -> bool:
+    """Whether the person's organization has been made inactive (platform admins excepted).
+
+    An organization that has no workspace yet is not "off": its people sign in to set one up.
+    """
+    if user.platform_admin or not user.org_id:
+        return False
+    active = await db.scalar(select(Tenant.is_active).where(Tenant.auth_org_id == user.org_id))
+    return active is False
+
+
 async def create_user(
     db: AsyncSession,
     *,
@@ -190,8 +201,9 @@ async def authenticate(
 ) -> AuthUser:
     """The user for these credentials, or ``InvalidCredentialsError``.
 
-    Unknown accounts, wrong passwords, disabled and locked accounts all fail the
-    same way and take the same time, so the answer reveals nothing. ``source`` (the
+    Unknown accounts, wrong passwords, disabled and locked accounts, and people whose
+    organization is inactive all fail the same way and take the same time, so the answer
+    reveals nothing. ``source`` (the
     caller's address) keeps one address's failures from locking the account for all.
     """
     from app.core.rate_limit import limiter
@@ -222,6 +234,8 @@ async def authenticate(
             user.locked_until = now() + timedelta(minutes=settings.auth_lockout_minutes)
             user.failed_logins = 0
         await db.flush()
+        raise InvalidCredentialsError()
+    if await organization_off(db, user):
         raise InvalidCredentialsError()
     if user.password_hash and passwords.needs_rehash(user.password_hash):
         user.password_hash = passwords.hash_password(candidate)

@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.auth import accounts, session_api, sso, tokens
 from app.core.settings import get_settings
-from app.db.models import Membership, Role
+from app.db.models import Membership, Role, Tenant
 from app.main import app
 
 AUTH = {"x-atlas-auth": "1"}
@@ -126,6 +126,33 @@ async def test_disabled_account_cannot_sign_in(own_auth):
             await db.commit()
         assert (await client.get("/admin/workspace", headers=_bearer(access))).status_code == 401
         assert (await _login(client)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_nobody_signs_in_to_an_inactive_organization(own_auth):
+    await _make_user(own_auth)
+    async with _client() as client:
+        access = (await _login(client)).json()["access_token"]
+
+        async def set_active(value: bool) -> None:
+            async with own_auth() as db:
+                tenant = await db.get(Tenant, TENANT_ID)
+                tenant.is_active = value
+                await db.commit()
+
+        await set_active(False)
+        try:
+            # Refused like a wrong password, so it reveals nothing about the account.
+            refused = await _login(client)
+            assert refused.status_code == 401
+            assert refused.json() == {"detail": "Invalid username or password"}
+            # A session already open says why it no longer works.
+            open_session = await client.get("/admin/workspace", headers=_bearer(access))
+            assert open_session.status_code == 403
+            assert open_session.json() == {"detail": "This organization is inactive"}
+        finally:
+            await set_active(True)
+        assert (await _login(client)).status_code == 200
 
 
 @pytest.mark.asyncio
