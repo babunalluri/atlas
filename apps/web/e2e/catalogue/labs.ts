@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "labs",
   title: "Evaluations, learnings, metrics and approvals",
-  done: false,
+  done: true,
   cases: [
     { id: "LABS-001", title: "Evaluations: create, run, view results, delete" },
     { id: "LABS-002", title: "Learnings: list, add, edit, delete (own organization only)" },
