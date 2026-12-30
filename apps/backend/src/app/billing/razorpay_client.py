@@ -75,9 +75,7 @@ class RazorpayClient:
         async with httpx.AsyncClient(base_url=RAZORPAY_API, timeout=30.0) as client:
             response = await client.post(path, json=body, auth=self._auth)
         if response.status_code >= 400:
-            raise RazorpayError(
-                f"Razorpay {path} failed ({response.status_code}): {response.text}"
-            )
+            raise RazorpayError(f"Razorpay {path} failed ({response.status_code}): {response.text}")
         payload = response.json()
         if not isinstance(payload, dict):
             raise RazorpayError(f"Unexpected Razorpay response for {path}")
@@ -144,12 +142,19 @@ def webhook_dedupe_key(payload: dict[str, Any], event_id: str | None) -> str | N
     return None
 
 
+def webhook_subscription_plan_id(payload: dict[str, Any]) -> str | None:
+    """Razorpay's plan id of the subscription an event is about, if any."""
+    plan_id = _entity(payload, "subscription").get("plan_id")
+    return str(plan_id) if plan_id else None
+
+
 def webhook_amount_paid(payload: dict[str, Any]) -> int | None:
     """Paise actually paid, from the payment (or the payment link)."""
     payment = _entity(payload, "payment")
-    if payment.get("status") in {"captured", "authorized"} and str(
-        payment.get("currency") or "INR"
-    ).upper() == "INR":
+    if (
+        payment.get("status") in {"captured", "authorized"}
+        and str(payment.get("currency") or "INR").upper() == "INR"
+    ):
         try:
             return int(payment.get("amount"))  # type: ignore[arg-type]
         except (TypeError, ValueError):

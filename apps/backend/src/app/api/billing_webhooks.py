@@ -11,6 +11,7 @@ from app.billing.razorpay_client import (
     webhook_amount_paid,
     webhook_dedupe_key,
     webhook_payment_notes,
+    webhook_subscription_plan_id,
 )
 from app.billing.service import BillingService
 from app.core.settings import get_settings
@@ -82,6 +83,7 @@ async def razorpay_webhook(request: Request) -> dict[str, str]:
             pack_credits=pack_credits,
             plan_id=plan_id,
             amount_paid=webhook_amount_paid(payload),
+            provider_plan_id=webhook_subscription_plan_id(payload),
         )
         await session.commit()
         if wallet is None:

@@ -33,6 +33,14 @@ def wallet_available(wallet: BillingWallet) -> int:
     return max(0, wallet.balance_credits) + max(0, wallet.allowance_remaining)
 
 
+def _plan_fits_wallet(plan: BillingPlan, *, owner_type: str, tenant_id: uuid.UUID) -> None:
+    """An organization's wallet takes the platform's plans; a person's, their organization's."""
+    if owner_type == "tenant" and plan.scope != "platform":
+        raise ValueError("Tenant wallets require a platform plan")
+    if owner_type == "user" and (plan.scope != "tenant" or plan.tenant_id != tenant_id):
+        raise ValueError("User wallets require a tenant plan")
+
+
 class BillingService:
     DEFAULT_PLATFORM_PLAN = {
         "slug": "platform-starter",
@@ -175,7 +183,6 @@ class BillingService:
             period_end=(datetime.now(UTC) + timedelta(days=30)) if plan else None,
         )
 
-
         async def existing() -> BillingWallet | None:
             return await self.get_wallet(
                 tenant_id=tenant_id, owner_type=owner_type, owner_id=owner_id
@@ -205,9 +212,7 @@ class BillingService:
             plan=platform_plan,
         )
 
-    async def provision_user_wallet(
-        self, tenant_id: uuid.UUID, user_id: str
-    ) -> BillingWallet:
+    async def provision_user_wallet(self, tenant_id: uuid.UUID, user_id: str) -> BillingWallet:
         tenant_plan = await self.ensure_default_tenant_plan(tenant_id)
         return await self.get_or_create_wallet(
             tenant_id=tenant_id,
@@ -396,12 +401,7 @@ class BillingService:
         plan = await self.session.get(BillingPlan, plan_id)
         if plan is None or not plan.is_active:
             raise ValueError("Plan not found")
-        if owner_type == "tenant" and plan.scope != "platform":
-            raise ValueError("Tenant wallets require a platform plan")
-        if owner_type == "user" and (
-            plan.scope != "tenant" or plan.tenant_id != tenant_id
-        ):
-            raise ValueError("User wallets require a tenant plan")
+        _plan_fits_wallet(plan, owner_type=owner_type, tenant_id=tenant_id)
         wallet = await self.get_or_create_wallet(
             tenant_id=tenant_id,
             owner_type=owner_type,
@@ -463,7 +463,10 @@ class BillingService:
                 reference_id=checkout.checkout_id,
                 description=f"Credit pack — {plan.credit_pack_credits:,} credits",
                 created_by=created_by,
-                details={"provider": checkout.provider, "price_cents": plan.credit_pack_price_cents},
+                details={
+                    "provider": checkout.provider,
+                    "price_cents": plan.credit_pack_price_cents,
+                },
             )
             await self.session.flush()
         return wallet, checkout
@@ -482,6 +485,8 @@ class BillingService:
         plan = await self.session.get(BillingPlan, plan_id)
         if plan is None or not plan.is_active:
             raise ValueError("Plan not found")
+        # Before anyone pays: a plan that can't be this wallet's would be paid for nothing.
+        _plan_fits_wallet(plan, owner_type=owner_type, tenant_id=tenant_id)
         wallet = await self.get_or_create_wallet(
             tenant_id=tenant_id,
             owner_type=owner_type,
@@ -524,6 +529,7 @@ class BillingService:
         pack_credits: int | None = None,
         plan_id: uuid.UUID | None = None,
         amount_paid: int | None = None,
+        provider_plan_id: str | None = None,
         created_by: str = "razorpay_webhook",
     ) -> BillingWallet | None:
         """Credit a paid checkout once (``checkout_id`` is the payment's key).
@@ -531,6 +537,9 @@ class BillingService:
         A credit pack counts only when the amount paid covers the plan's pack
         price and the credits match the plan's pack: the notes alone (which
         another checkout on the merchant account could set) never mint credits.
+        A plan counts only when the amount paid covers its monthly price, or the
+        payment is for Razorpay's own subscription to the plan's Razorpay plan,
+        and only for a wallet the plan is for.
         """
         wallet = await self.session.get(BillingWallet, wallet_id)
         if wallet is None or wallet.tenant_id != tenant_id:
@@ -548,7 +557,10 @@ class BillingService:
         if kind == "credit_pack" and pack_credits and pack_credits > 0:
             try:
                 plan = await self._resolve_pack_plan(
-                    wallet, plan_id, tenant_id, wallet.owner_type  # type: ignore[arg-type]
+                    wallet,
+                    plan_id,
+                    tenant_id,
+                    wallet.owner_type,  # type: ignore[arg-type]
                 )
             except ValueError:
                 plan = None
@@ -584,13 +596,34 @@ class BillingService:
             plan = await self.session.get(BillingPlan, target) if target else None
             if plan is None:
                 return wallet
-            renewed = await self.subscribe_wallet(
-                tenant_id=tenant_id,
-                owner_type=wallet.owner_type,  # type: ignore[arg-type]
-                owner_id=wallet.owner_id,
-                plan_id=plan.id,
-                created_by=created_by,
+            paid_for = (amount_paid is not None and amount_paid >= plan.monthly_price_cents) or (
+                bool(plan.razorpay_monthly_plan_id)
+                and provider_plan_id == plan.razorpay_monthly_plan_id
             )
+            if not paid_for:
+                logger.warning(
+                    "billing.subscription_payment_refused",
+                    checkout_id=checkout_id,
+                    plan_id=str(plan.id),
+                    amount_paid=amount_paid,
+                )
+                return wallet
+            try:
+                renewed = await self.subscribe_wallet(
+                    tenant_id=tenant_id,
+                    owner_type=wallet.owner_type,  # type: ignore[arg-type]
+                    owner_id=wallet.owner_id,
+                    plan_id=plan.id,
+                    created_by=created_by,
+                )
+            except ValueError:
+                # A plan that isn't for this wallet (another org's, or the wrong kind).
+                logger.warning(
+                    "billing.subscription_plan_refused",
+                    checkout_id=checkout_id,
+                    plan_id=str(plan.id),
+                )
+                return wallet
             # Mark this payment/event as taken: a redelivery must not reset the
             # allowance again.
             await self._append_ledger(
@@ -658,6 +691,9 @@ class BillingService:
             plan = await self.session.get(BillingPlan, plan_id)
             if plan is None or not plan.is_active:
                 raise ValueError("Plan not found")
+            # The pack's price and size come from the plan: an organization's own
+            # plan (which its admins price) never sells credits for its platform wallet.
+            _plan_fits_wallet(plan, owner_type=owner_type, tenant_id=tenant_id)
             return plan
         return await self._plan_for_wallet(wallet)
 

@@ -159,6 +159,17 @@ def _ledger_out(entry: BillingLedgerEntry) -> LedgerOut:
     )
 
 
+def _organization_wallet_is_the_platforms(context: TenantContext, owner_type: str) -> None:
+    """An organization's own wallet pays the platform: only platform admins add to it
+    without a payment (a grant, or a plan's allowance). Its admins buy credits or a
+    plan through checkout, and grant credits to their own people."""
+    if owner_type == "tenant" and context.role != Role.platform_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Only platform admins add credits or a plan to an organization",
+        )
+
+
 def _public_url(path: str) -> str:
     base = get_settings().app_public_url.rstrip("/")
     if path.startswith("http"):
@@ -226,6 +237,7 @@ async def grant_credits(
     context: AdminContext,
     session: TenantSession,
 ) -> WalletOut:
+    _organization_wallet_is_the_platforms(context, body.owner_type)
     billing = BillingService(session, context)
     owner_id = body.owner_id
     if body.owner_type == "tenant":
@@ -251,6 +263,7 @@ async def subscribe(
     context: AdminContext,
     session: TenantSession,
 ) -> WalletOut:
+    _organization_wallet_is_the_platforms(context, body.owner_type)
     billing = BillingService(session, context)
     owner_type = body.owner_type
     owner_id = body.owner_id or (

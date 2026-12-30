@@ -207,3 +207,57 @@ async def test_two_first_runs_at_once_share_one_wallet(session, tenant_a, monkey
     assert (await billing.get_wallet(
         tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing"
     )).id == wallet.id
+
+
+@pytest.mark.asyncio
+async def test_the_dummy_provider_never_completes_a_checkout_outside_development():
+    """Without a real payment provider, a checkout anywhere but a developer's machine
+    is refused: completing it would be free credits."""
+    import uuid
+
+    from app.billing.provider import DummyBillingProvider, get_billing_provider
+    from app.core.settings import Settings
+
+    pack = {
+        "wallet_id": uuid.uuid4(),
+        "tenant_id": uuid.uuid4(),
+        "pack_credits": 1000,
+        "pack_price_cents": 1000,
+        "success_url": "https://app.example/billing",
+        "cancel_url": "https://app.example/billing",
+        "customer_id": None,
+    }
+    assert (await DummyBillingProvider().create_credit_pack_checkout(**pack)).status == "completed"
+    refusing = DummyBillingProvider(allowed=False)
+    with pytest.raises(ValueError, match="Payments are not set up"):
+        await refusing.create_credit_pack_checkout(**pack)
+    with pytest.raises(ValueError, match="Payments are not set up"):
+        await refusing.create_subscription_checkout(
+            wallet_id=uuid.uuid4(),
+            tenant_id=uuid.uuid4(),
+            plan_name="Pro",
+            monthly_price_cents=1000,
+            provider_plan_id=None,
+            billing_plan_id=None,
+            success_url="https://app.example/billing",
+            cancel_url="https://app.example/billing",
+            customer_id=None,
+        )
+    # Razorpay chosen but its keys missing falls back to the dummy, which then refuses.
+    production = Settings.model_construct(
+        billing_provider="razorpay", environment="production", razorpay_key_id=""
+    )
+    provider = get_billing_provider(production)
+    assert isinstance(provider, DummyBillingProvider) and not provider.allowed
+
+
+def test_only_platform_admins_add_to_an_organization_wallet_without_paying(tenant_a):
+    from app.api.billing import _organization_wallet_is_the_platforms
+
+    admin = TenantContext(tenant_a.tenant_id, "admin", Role.tenant_admin, tenant_a.auth_org_id)
+    platform = TenantContext(tenant_a.tenant_id, "owner", Role.platform_admin, tenant_a.auth_org_id)
+    _organization_wallet_is_the_platforms(admin, "user")
+    _organization_wallet_is_the_platforms(platform, "tenant")
+    with pytest.raises(HTTPException) as refused:
+        _organization_wallet_is_the_platforms(admin, "tenant")
+    assert refused.value.status_code == 403

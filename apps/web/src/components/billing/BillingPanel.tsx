@@ -182,9 +182,8 @@ export function BillingPanel({
     setError(null);
     try {
       const token = await getAccessToken();
-      const result = await purchaseTenantCreditPack(token, {
-        planId: plan?.id ?? null,
-      });
+      // The organization's pack is the platform plan's (the plan below is for users).
+      const result = await purchaseTenantCreditPack(token);
       if (result.checkoutUrl && result.status === "pending") {
         window.location.href = result.checkoutUrl;
         return;
