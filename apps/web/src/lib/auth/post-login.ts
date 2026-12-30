@@ -87,9 +87,10 @@ export function workspaceDeskHref(slug: string): string {
   return `/t/${encodeURIComponent(slug)}/chat`;
 }
 
+/** Where anyone in the org may be sent back to after signing in: their desk, or an embed they signed in from. */
 export function isWorkspacePath(pathname: string): boolean {
   const path = stripLocalePrefix(pathname);
-  return path === "/chat" || path.startsWith("/t/");
+  return path === "/chat" || path.startsWith("/t/") || path.startsWith("/embed/");
 }
 
 /** Home or default admin index — not a deep link the user asked for. */

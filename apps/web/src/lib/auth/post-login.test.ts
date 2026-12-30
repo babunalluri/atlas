@@ -31,6 +31,7 @@ describe("isWorkspacePath / isGenericAdminLanding", () => {
     expect(isWorkspacePath("/t/acme/chat")).toBe(true);
     expect(isWorkspacePath("/en/t/acme/chat")).toBe(true);
     expect(isWorkspacePath("/chat")).toBe(true);
+    expect(isWorkspacePath("/en/embed/acme/team/front")).toBe(true);
     expect(isWorkspacePath("/en/admin")).toBe(false);
   });
 
