@@ -2,7 +2,6 @@
   "DELETE /admin/credentials/{credential_id}",
   "DELETE /api/admin/evals/{definition_id}",
   "DELETE /api/admin/learnings/{learning_id}",
-  "DELETE /api/sessions/{external_session_id}",
   "GET /admin/platform/billing/plans",
   "GET /api/admin/evals/runs/{run_id}",
   "GET /api/admin/evals/{definition_id}",

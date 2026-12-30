@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "workspace",
   title: "Workspace (members)",
-  done: false,
+  done: true,
   cases: [
     { id: "WORKSPACE-001", title: "A member sees their assigned wings, teams and flows and searches them" },
     { id: "WORKSPACE-002", title: "Chat with a team / flow: streamed answer, markdown, images as links" },
