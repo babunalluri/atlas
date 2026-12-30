@@ -1,5 +1,4 @@
 [
-  "DELETE /admin/credentials/{credential_id}",
   "GET /docs",
   "GET /docs/oauth2-redirect",
   "GET /openapi.json",

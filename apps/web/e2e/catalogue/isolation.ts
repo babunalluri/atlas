@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "isolation",
   title: "Tenant isolation",
-  done: false,
+  done: true,
   cases: [
     { id: "ISOLATION-001", title: "For every resource, another organization's admin gets 404 on read, update and delete by id" },
     { id: "ISOLATION-002", title: "Members get 403 on every admin API" },
