@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "platformsecrets",
   title: "Platform secrets",
-  done: false,
+  done: true,
   cases: [
     { id: "PSECRETS-001", title: "Platform admin creates, edits and deletes platform values for platform tools" },
     { id: "PSECRETS-002", title: "Org override only where allowed" },

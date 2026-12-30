@@ -70,6 +70,5 @@
   "POST /public/webhooks/whatsapp",
   "PUT /admin/billing/plans/{slug}",
   "PUT /admin/platform/agent-mail/{org_id}/{inbox_pk}",
-  "PUT /admin/platform/billing/plans/{slug}",
-  "PUT /admin/platform/secrets/{value_id}"
+  "PUT /admin/platform/billing/plans/{slug}"
 ]
