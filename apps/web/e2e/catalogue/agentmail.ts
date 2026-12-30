@@ -3,7 +3,7 @@ import { defineModule } from "./types";
 export default defineModule({
   key: "agentmail",
   title: "AgentMail",
-  done: false,
+  done: true,
   cases: [
     { id: "AGENTMAIL-001", title: "Platform admin links an inbox to an org with a published team or flow" },
     { id: "AGENTMAIL-002", title: "An inbound email (signed stand-in webhook) is answered in the same thread" },

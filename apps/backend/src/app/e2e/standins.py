@@ -304,11 +304,18 @@ def _meta(request: httpx.Request) -> httpx.Response:
 def _agentmail(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     messages = _fixture("agentmail_messages")
-    match = re.search(r"/inboxes/([^/]+)(/messages(?:/([^/]+))?)?(/(send|reply))?", path)
+    match = re.search(r"/inboxes/([^/]+)(/messages(?:/(?!send$)([^/]+))?)?(/(send|reply))?$", path)
     if match is None:
         _record("agentmail", request, 404)
         return _json(request, 404, {"message": "Not found"})
     inbox = match.group(1)
+    # A key starting am_refused is refused; AgentMail has no inbox starting missing.
+    if request.headers.get("authorization", "").startswith("Bearer am_refused"):
+        _record("agentmail", request, 401)
+        return _json(request, 401, {"message": "Invalid API key"})
+    if inbox.startswith("missing"):
+        _record("agentmail", request, 404)
+        return _json(request, 404, {"message": "Inbox not found"})
     if request.method == "POST":
         message_id = f"<e2e-{next(_ids)}@agentmail.to>"
         _record("agentmail", request, 200, match.group(5) or "post")
