@@ -12,6 +12,7 @@ import inspect
 import logging
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +20,8 @@ from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
+from app.agents.settings import parse_settings as parse_agent_settings
+from app.agents.settings import runtime_kwargs as agent_runtime_kwargs
 from app.core.settings import get_settings
 from app.credentials.provider import AwsKmsCipher, EncryptedEnvelope, LocalFernetCipher
 from app.db.models import AgentToolBinding, AgentVersion, TeamToolBinding
@@ -31,10 +34,21 @@ from app.db.repositories import (
     ToolDefinitionVersionRepository,
     WorkflowRepository,
 )
-from app.knowledge.embeddings import EmbeddingService
+from app.impressions.service import impression_context, join_context
+from app.integrations.service import PersonAccess
 from app.knowledge import build_tenant_knowledge_store
+from app.knowledge.attach import ids_from_config
+from app.knowledge.embeddings import EmbeddingService
 from app.knowledge.store import MemoryConfig
+from app.memory.runtime import memory_retriever
 from app.observability.tracing import trace_metadata
+from app.storages.tools import access_for, storage_tools
+from app.teams.settings import (
+    parse_settings,
+    plan_tool,
+    planning_instructions,
+    runtime_kwargs,
+)
 from app.tenancy.context import TenantContext, current_tenant
 from app.tools.providers import (
     PROVIDERS,
@@ -46,8 +60,10 @@ from app.tools.registry import (
     SafeRestClient,
     build_mutating_rest_tool,
     build_read_rest_tool,
+    confirmable_tools,
     web_search,
 )
+from app.training.runtime import combine_retrievers, training_retriever
 
 try:
     from agno.agent import Agent
@@ -128,7 +144,7 @@ class McpToolSkipped(Exception):
     def user_message(self) -> str:
         return (
             f"Skipped MCP tool '{self.name}' ({self.slug}): {self.args[0]}. "
-            "Detach it from this team or keep only a published Python groww_toolkit."
+            "Detach it from this team or reconnect its credential."
         )
 
 
@@ -232,6 +248,7 @@ class AgentFactoryService:
         self.context = context
         self.session = session
         self._user_vault: dict[str, str] | None = None
+        self._org_values: dict[str, str] | None = None
         settings = get_settings()
         self.rest_client = SafeRestClient(allowed_hosts or settings.allowed_outbound_hosts)
 
@@ -242,14 +259,54 @@ class AgentFactoryService:
             self._user_vault = await aload_user_vault_map(self.session, self.context)
         return self._user_vault
 
-    async def _attach_session_state(self, component: Any) -> None:
-        from app.vault import session_state_for_user
+    async def _feature_on(self, key: str) -> bool:
+        from app.organizations.features import feature_on
 
-        vault = await self._user_vault_map()
-        component._saas_session_state = session_state_for_user(self.context, vault)
+        return await feature_on(self.context.tenant_id, key)
+
+    async def _agentmail_access(self, config: Any) -> Any:
+        """The inbox behind an AgentMail tool, if it is still set up and on."""
+        from sqlalchemy import select
+
+        from app.agentmail import InboxAccess, inbox_uuid
+        from app.db.models import AgentMailInbox
+        from app.variables import decrypt
+
+        inbox_id = inbox_uuid(dict(config))
+        if inbox_id is None:
+            return None
+        row = await self.session.scalar(
+            select(AgentMailInbox).where(
+                AgentMailInbox.id == inbox_id,
+                AgentMailInbox.tenant_id == self.context.tenant_id,
+                AgentMailInbox.enabled.is_(True),
+            )
+        )
+        if row is None:
+            return None
+        return InboxAccess(
+            row.inbox_id, await decrypt(row.encrypted_api_key, row.api_key_version)
+        )
+
+    async def _platform_values_map(self, tool_key: str) -> dict[str, str]:
+        from app.variables.platform import load_platform_tool_values
+
+        return await load_platform_tool_values(self.session, self.context, tool_key)
+
+    async def _org_values_map(self) -> dict[str, str]:
+        if self._org_values is None:
+            from app.variables import load_tool_values
+
+            self._org_values = await load_tool_values(self.session, self.context)
+        return self._org_values
+
+    async def _attach_session_state(self, component: Any) -> None:
+        # Never the person's vault: Agno stores session_state in plain text
+        # (see app.vault.session_state_for_user).
+        component._saas_session_state = None
 
     async def create(self, request: RuntimeRequest) -> Any:
-        allow_draft = request.preview and self.context.can_administer()
+        allow_draft = request.preview and self.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Agent version not found for tenant")
@@ -274,13 +331,39 @@ class AgentFactoryService:
         model = await self._build_model(version)
 
         memory = MemoryConfig(mode=version.memory_mode)  # type: ignore[arg-type]
-        kb_id = request.knowledge_base_id
-        if kb_id is None and version.team_config:
-            raw = version.team_config.get("knowledge_base_id")
-            kb_id = uuid.UUID(raw) if raw else None
+        kb_ids = (
+            [request.knowledge_base_id]
+            if request.knowledge_base_id
+            else ids_from_config(version.team_config)
+        )
 
-        knowledge_retriever = await self._knowledge_retriever(kb_id) if kb_id else None
+        agent_settings = parse_agent_settings(version.settings)
+        knowledge_retriever = combine_retrievers(
+            await self._knowledge_retriever(kb_ids) if kb_ids else None,
+            # Approved training examples close to the person's message.
+            await training_retriever(self.session, self.context, "agent", version.agent_config_id),
+            # Facts from the agent's memory group (app.memory).
+            await memory_retriever(
+                self.session,
+                self.context,
+                retrieval=agent_settings.memory_retrieval and await self._feature_on("memory"),
+                group_id=agent_settings.memory_group_id,
+            ),
+        )
         pre_hooks = _guardrails_from_team_config(version.team_config)
+        # Storages the agent may use by name (app.storages).
+        extra_tools, storage_note = await storage_tools(
+            self.session,
+            access_for(
+                self.context,
+                enabled=agent_settings.storage and await self._feature_on("storages"),
+                scope=agent_settings.storage_scope,
+                storage_ids=agent_settings.storage_ids,
+                write=agent_settings.storage_write,
+                actor=f"agent:{version.agent_config_id}/{self.context.user_id}",
+            ),
+        )
+        tools = [*tools, *extra_tools]
 
         values = {
             "id": str(version.agent_config_id),
@@ -306,7 +389,21 @@ class AgentFactoryService:
             "metadata": self._metadata(version, request),
             "debug_mode": False,
             "pre_hooks": pre_hooks or None,
+            # Goal, expected output, tool call limit, output schema, learning.
+            **agent_runtime_kwargs(agent_settings),
         }
+        if agent_settings.impressions:
+            # What this agent learned about this person in earlier conversations.
+            values["additional_context"] = join_context(
+                values.get("additional_context"),
+                await impression_context(
+                    self.session, self.context, "agent", version.agent_config_id
+                ),
+            )
+        if storage_note:
+            values["additional_context"] = join_context(
+                values.get("additional_context"), storage_note
+            )
         agent = Agent(**_supported_kwargs(Agent, values))
         if hasattr(agent, "initialize_agent"):
             agent.initialize_agent()
@@ -316,7 +413,8 @@ class AgentFactoryService:
         await self._attach_session_state(agent)
         return agent
 
-    async def _knowledge_retriever(self, knowledge_base_id: uuid.UUID) -> Any:
+    async def _knowledge_retriever(self, knowledge_base_ids: Sequence[uuid.UUID]) -> Any:
+        """Searches the knowledge bases for each run; keywords only without an embedder."""
         settings = get_settings()
         api_key = settings.openai_api_key.get_secret_value() or None
         tenant_credential = await self.credentials.get_for_provider("openai")
@@ -341,7 +439,12 @@ class AgentFactoryService:
 
             from app.db.session import SessionFactory
 
-            vector = (await embedder.embed([query]))[0]
+            vector = None
+            if embedder.available:
+                try:
+                    vector = (await embedder.embed([query]))[0]
+                except Exception:  # noqa: BLE001 - keywords still find documents
+                    logger.warning("knowledge_query_embedding_failed")
             async with SessionFactory() as session:
                 if session.bind and session.bind.dialect.name == "postgresql":
                     await session.execute(
@@ -352,7 +455,7 @@ class AgentFactoryService:
                 return await build_tenant_knowledge_store(
                     session, context, settings=settings
                 ).search(
-                    knowledge_base_id,
+                    list(knowledge_base_ids),
                     query,
                     vector,
                     top_k=min(num_documents or settings.knowledge_top_k, settings.knowledge_top_k),
@@ -444,6 +547,18 @@ class AgentFactoryService:
         return agent
 
     async def _build_model(self, version: AgentVersion) -> Any:
+        if version.model_id.startswith("llm:"):
+            # A model this workspace registered (LLMs page), within this tenant only.
+            from app.llms.service import build_llm_model
+
+            return await build_llm_model(
+                self.session,
+                self.context,
+                version.model_id,
+                temperature=version.temperature,
+                decrypt=self._decrypt,
+                allowed_hosts=self.rest_client.allowed_hosts,
+            )
         model_name = ALLOWED_MODELS.get(version.model_id)
         if model_name is None:
             raise ValueError(f"Model is not allowlisted: {version.model_id}")
@@ -508,11 +623,29 @@ class AgentFactoryService:
             tools.extend(built if isinstance(built, list) else [built])
         return tools, skipped
 
-    async def _build_tool(self, binding: AgentToolBinding | TeamToolBinding) -> Any:
+    async def _build_tool(
+        self, binding: AgentToolBinding | TeamToolBinding, *, prefer_draft: bool = False
+    ) -> Any:
+        """Build one bound tool as Agno tools.
+
+        ``prefer_draft`` is for an admin testing an editable Python tool: its
+        latest saved draft is built instead of the published version.
+        """
         if binding.tool_definition_id is not None:
             definition = await self.tool_definitions.get(binding.tool_definition_id)
+            if definition is not None and definition.kind in {"integration", "agentmail"} and (
+                not definition.active
+            ):
+                # An admin turned the connected app off: its tools just go away.
+                return []
             if definition is None or not definition.active:
                 raise ValueError("Active tool definition was not found for tenant")
+            if definition.kind == "integration" and not await self._feature_on("integrations"):
+                return []
+            if definition.kind in {"tenant_python", "custom_python"} and not await self._feature_on(
+                "python_tools"
+            ):
+                raise ValueError("Custom Python tools are turned off for this organization")
             provider_key = "http" if definition.kind in {"rest", "webhook"} else definition.kind
             provider = PROVIDERS.get(provider_key)
             if provider is None:
@@ -534,11 +667,15 @@ class AgentFactoryService:
                 else definition.config
             )
             if provider_key == "tenant_python":
-                if definition.published_version_id is None:
-                    raise ValueError("Editable Python tool has no published version")
-                published = await self.tool_versions.get(definition.published_version_id)
-                if published is None or published.status != "published":
-                    raise ValueError("Editable Python published version was not found")
+                published = (
+                    await self.tool_versions.latest_draft(definition.id) if prefer_draft else None
+                )
+                if published is None:
+                    if definition.published_version_id is None:
+                        raise ValueError("Editable Python tool has no published version")
+                    published = await self.tool_versions.get(definition.published_version_id)
+                    if published is None or published.status != "published":
+                        raise ValueError("Editable Python published version was not found")
                 config = {
                     "source_code": published.source_code,
                     "dependencies": published.dependencies,
@@ -581,8 +718,28 @@ class AgentFactoryService:
                         credential_provider=credential_provider,
                         credential_value=credential_value,
                         tenant_id=str(self.context.tenant_id),
+                        tool_id=str(definition.id),
+                        user_id=self.context.user_id,
                         user_vault=await self._user_vault_map()
                         if provider_key == "tenant_python"
+                        else None,
+                        org_values=await self._org_values_map()
+                        if provider_key == "tenant_python"
+                        else None,
+                        platform_values=await self._platform_values_map(
+                            str(config.get("custom_tool", ""))
+                        )
+                        if provider_key == "custom_python"
+                        else None,
+                        agentmail=await self._agentmail_access(config)
+                        if provider_key == "agentmail"
+                        else None,
+                        integration_access=PersonAccess(
+                            self.context.tenant_id,
+                            self.context.user_id,
+                            str(config.get("integration", "")),
+                        )
+                        if provider_key == "integration"
                         else None,
                     ),
                 )
@@ -649,12 +806,15 @@ class TeamFactoryService:
     async def create(self, request: TeamRuntimeRequest) -> Any:
         if Team is None:
             raise RuntimeError("Agno Team runtime is unavailable")
-        allow_draft = request.preview and self.agent_factory.context.can_administer()
+        allow_draft = request.preview and self.agent_factory.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Team version not found for tenant")
+        settings = parse_settings(version.settings)
+        lite = version.mode == "lite"
         # Empty members is valid: Agno Team can run leader-only with tools.
-        member_rows = await self.repo.members(version.id)
+        # Lite teams skip members entirely: one direct model call with tools.
+        member_rows = [] if lite else await self.repo.members(version.id)
         members = [
             await self.agent_factory.create(
                 RuntimeRequest(
@@ -691,22 +851,114 @@ class TeamFactoryService:
             "team_mode": version.mode,
             "skipped_tools": skipped_mcp,
         }
+        plan = plan_tool(settings)
+        if plan is not None:
+            tools = [*tools, plan]
+        # Storages the team may use by name (app.storages).
+        extra_tools, storage_note = await storage_tools(
+            self.agent_factory.session,
+            access_for(
+                self.agent_factory.context,
+                enabled=settings.storage
+                and await self.agent_factory._feature_on("storages"),  # noqa: SLF001
+                scope=settings.storage_scope,
+                storage_ids=settings.storage_ids,
+                write=settings.storage_write,
+                actor=f"team:{version.team_config_id}/{self.agent_factory.context.user_id}",
+            ),
+        )
+        tools = [*tools, *extra_tools]
+        instructions = planning_instructions(
+            _with_skipped_mcp_note(version.instructions, skipped_mcp), settings
+        )
+        name = f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}"
+        examples = combine_retrievers(
+            await self.agent_factory._knowledge_retriever(settings.knowledge_base_ids)  # noqa: SLF001
+            if settings.knowledge_base_ids
+            else None,
+            await training_retriever(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                "team",
+                version.team_config_id,
+            ),
+            await memory_retriever(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                retrieval=settings.memory_retrieval
+                and await self.agent_factory._feature_on("memory"),  # noqa: SLF001
+                group_id=settings.memory_group_id,
+            ),
+        )
+        about_person = (
+            await impression_context(
+                self.agent_factory.session,
+                self.agent_factory.context,
+                "team",
+                version.team_config_id,
+            )
+            if settings.impressions
+            else None
+        )
+        guidance = (
+            {
+                "knowledge_retriever": examples,
+                "add_knowledge_to_context": True,
+                "search_knowledge": False,
+            }
+            if examples is not None
+            else {}
+        )
+        if lite:
+            if Agent is None:
+                raise RuntimeError("Agno Agent runtime is unavailable")
+            agent_values = {
+                "id": str(version.team_config_id),
+                "name": name,
+                "model": model,
+                "instructions": instructions,
+                "tools": tools,
+                "db": get_agno_db(),
+                "metadata": metadata,
+                "markdown": True,
+                "add_history_to_context": True,
+                "max_tool_calls_from_history": None if settings.include_tool_results else 0,
+                "cache_session": True,
+                "store_events": True,
+                "stream_events": True,
+                **guidance,
+                **runtime_kwargs(settings),
+            }
+            agent_values["additional_context"] = join_context(
+                agent_values.get("additional_context"), about_person, storage_note
+            )
+            agent = Agent(**_supported_kwargs(Agent, agent_values))
+            if hasattr(agent, "initialize_agent"):
+                agent.initialize_agent()
+            agent._saas_metadata = metadata
+            await self.agent_factory._attach_session_state(agent)
+            return agent
         values = {
             "id": str(version.team_config_id),
-            "name": f"tenant-{self.agent_factory.context.tenant_id}-team-{version.team_config_id}",
+            "name": name,
             "members": members,
-            "instructions": _with_skipped_mcp_note(version.instructions, skipped_mcp),
+            "instructions": instructions,
             "mode": version.mode,
             "model": model,
-            "tools": tools,
+            # Teams ignore Agno's approval marker on plain functions.
+            "tools": confirmable_tools(tools),
             "db": get_agno_db(),
             "metadata": metadata,
             "add_history_to_context": True,
             "cache_session": True,
             "store_events": True,
             "stream_events": True,
-            "debug_mode": False,
+            **guidance,
+            **runtime_kwargs(settings),
         }
+        values["additional_context"] = join_context(
+            values.get("additional_context"), about_person, storage_note
+        )
         team = Team(**_supported_kwargs(Team, values))
         if hasattr(team, "initialize_team"):
             team.initialize_team()
@@ -728,7 +980,7 @@ class WorkflowFactoryService:
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError("Agno Workflow runtime is unavailable") from exc
 
-        allow_draft = request.preview and self.agent_factory.context.can_administer()
+        allow_draft = request.preview and self.agent_factory.context.can_build()
         version = await self.repo.get_version(request.version_id, allow_draft=allow_draft)
         if version is None:
             raise LookupError("Workflow version not found for tenant")
@@ -743,23 +995,28 @@ class WorkflowFactoryService:
 
         built_steps: list[Any] = []
         team_factory = TeamFactoryService(self.agent_factory)
-        for row in step_rows:
-            if row.target_type == "agent":
-                executor = await self.agent_factory.create(
-                    RuntimeRequest(
-                        version_id=row.agent_version_id,  # type: ignore[arg-type]
-                        session_id=request.session_id,
-                        preview=request.preview,
-                        pin_session=False,
-                    )
+        members = await self.repo.step_agents([row.id for row in step_rows])
+
+        async def agent_executor(version_id: uuid.UUID) -> Any:
+            return await self.agent_factory.create(
+                RuntimeRequest(
+                    version_id=version_id,
+                    session_id=request.session_id,
+                    preview=request.preview,
+                    pin_session=False,
                 )
+            )
+
+        for row in step_rows:
+            step: Any
+            if row.target_type == "agent":
                 step = Step(
                     name=row.name,
                     step_id=str(row.id),
-                    agent=executor,
+                    agent=await agent_executor(row.agent_version_id),  # type: ignore[arg-type]
                     description=f"Tenant agent step {row.position + 1}",
                 )
-            else:
+            elif row.target_type == "team":
                 executor = await team_factory.create(
                     TeamRuntimeRequest(
                         version_id=row.team_version_id,  # type: ignore[arg-type]
@@ -774,6 +1031,27 @@ class WorkflowFactoryService:
                     team=executor,
                     description=f"Tenant team step {row.position + 1}",
                 )
+            elif row.target_type == "agents":
+                branch = members.get(row.id, [])
+                if len(branch) < 2:
+                    raise ValueError(f"Parallel step {row.name!r} has fewer than 2 agents")
+                step = Parallel(
+                    *[
+                        Step(
+                            name=f"{row.name} · {index + 1}",
+                            step_id=f"{row.id}:{index}",
+                            agent=await agent_executor(member.agent_version_id),
+                            description=f"Parallel agent {index + 1} of step {row.position + 1}",
+                        )
+                        for index, member in enumerate(branch)
+                    ],
+                    name=row.name,
+                    description=f"Parallel agents step {row.position + 1}",
+                )
+            elif row.target_type == "tool":
+                step = await self._tool_step(row)
+            else:
+                raise ValueError(f"Unknown flow step type {row.target_type!r}")
             if row.condition_expression:
                 if Condition is None:  # pragma: no cover
                     raise RuntimeError("Agno Condition runtime is unavailable")
@@ -828,6 +1106,34 @@ class WorkflowFactoryService:
         workflow._saas_metadata = metadata
         await self.agent_factory._attach_session_state(workflow)
         return workflow
+
+    async def _tool_step(self, row: Any) -> Any:
+        """Build the tool now, while the session is open; call it when the step runs."""
+        from agno.workflow.step import Step
+
+        from app.agent_runtime.flow_steps import tool_step_executor
+        from app.db.repositories import ToolDefinitionRepository, check_tool_step
+        from app.tools.direct_call import DirectCallError, prepare_tool_function
+
+        context = self.agent_factory.context
+        session = self.agent_factory.repo.session
+        tool = await ToolDefinitionRepository(session, context).get(row.tool_definition_id)
+        if tool is None:
+            raise LookupError(f"Tool for flow step {row.name!r} not found")
+        check_tool_step(tool, row.tool_function, row.tool_arguments)
+        try:
+            target = await prepare_tool_function(session, context, tool, row.tool_function)
+        except DirectCallError as exc:
+            raise ValueError(f"Flow step {row.name!r}: {exc}") from exc
+        return Step(
+            name=row.name,
+            step_id=str(row.id),
+            executor=tool_step_executor(
+                target, dict(row.tool_arguments or {}), step_name=row.name
+            ),
+            description=f"Tool {tool.slug}.{row.tool_function}",
+            max_retries=0,
+        )
 
 
 # Backwards-compatible aliases used by earlier scaffold files/tests.

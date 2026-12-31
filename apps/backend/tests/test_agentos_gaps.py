@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.agent_runtime.agent_os import _flatten_workflow_requirements, _normalize_event_name
-from app.api.approvals import _find_requirement
+from app.api.approvals import _decided_into_tools, _find_requirement
 from app.auth.middleware import TenantAuthMiddleware
 
 
@@ -59,3 +59,29 @@ def test_find_requirement_searches_step_and_executor():
     assert found is not None
     assert found.id == "e1"
     assert kind == "workflow"
+
+
+def test_an_approved_call_reaches_the_run_read_back_from_storage():
+    from agno.models.response import ToolExecution
+    from agno.run.agent import RunOutput
+    from agno.run.requirement import RunRequirement
+
+    paused = ToolExecution(
+        tool_call_id="call_1", tool_name="send", tool_args={}, requires_confirmation=True
+    )
+    other = ToolExecution(tool_call_id="call_0", tool_name="read", tool_args={}, result="done")
+    stored = RunOutput(
+        run_id="r1", tools=[other, paused], requirements=[RunRequirement(tool_execution=paused)]
+    )
+    # Read back from storage, the requirement holds a copy of the tool call.
+    run_output = RunOutput.from_dict(stored.to_dict())
+    requirement = run_output.requirements[0]
+    assert requirement.tool_execution is not run_output.tools[1]
+    requirement.confirm()
+    assert run_output.tools[1].confirmed is None
+
+    _decided_into_tools(run_output)
+
+    assert [tool.tool_call_id for tool in run_output.tools] == ["call_0", "call_1"]
+    assert run_output.tools[1].confirmed is True
+    assert run_output.tools[0].result == "done"

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -27,7 +28,6 @@ from app.db.models import (
     Membership,
     PlatformPythonPackage,
     Role,
-    ServiceAccount,
     TeamAssignment,
     TeamConfig,
     TeamMember,
@@ -40,23 +40,18 @@ from app.db.models import (
     UserNotification,
     UserVaultEntry,
     VerificationChallenge,
+    Wing,
+    WingAssignment,
+    WingMember,
+    WingStatus,
     WorkflowAssignment,
     WorkflowConfig,
     WorkflowStep,
+    WorkflowStepAgent,
     WorkflowVersion,
 )
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id, validate_slug
-
-
-async def _stored_config_domain(
-    session: AsyncSession,
-    tenant_id: uuid.UUID,
-    domain: str | None,
-) -> str:
-    from app.domains.catalog_groups import stored_config_domain
-
-    return await stored_config_domain(session, tenant_id, domain)
 
 
 def _validate_cel_condition_expression(expression: str) -> None:
@@ -69,6 +64,97 @@ def _validate_cel_condition_expression(expression: str) -> None:
         raise ValueError("Invalid CEL condition expression")
     if not validate_cel_expression(expression):
         raise ValueError("Invalid CEL condition expression")
+
+
+MAX_PARALLEL_AGENTS = 8
+MAX_CATEGORY_CHARS = 100
+
+
+def clean_category(value: str | None) -> str | None:
+    """Trim and collapse spaces; empty means no category."""
+    if value is None:
+        return None
+    cleaned = " ".join(value.split())[:MAX_CATEGORY_CHARS]
+    return cleaned or None
+MAX_TOOL_ARGUMENT_BYTES = 16 * 1024
+_TOOL_FUNCTION_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,119}$")
+
+
+def check_tool_step(tool: Any, function: Any, arguments: Any) -> None:
+    """Rules for a flow step that calls one tool function directly.
+
+    Approval-gated tools are refused: a flow step has nobody to approve the
+    call, so those must run inside an agent or team where approval applies.
+    """
+    if not isinstance(function, str) or not _TOOL_FUNCTION_RE.match(function):
+        raise ValueError("Tool step needs a function name (letters, digits, underscores)")
+    if arguments is not None and not isinstance(arguments, dict):
+        raise ValueError("Tool step arguments must be a JSON object")
+    if len(json.dumps(arguments or {}, default=str).encode("utf-8")) > MAX_TOOL_ARGUMENT_BYTES:
+        raise ValueError("Tool step arguments are too large")
+    if tool.approval_required:
+        raise ValueError(
+            f"Tool {tool.name} needs human approval, so it cannot be a flow step. "
+            "Give it to an agent or team instead."
+        )
+
+
+def step_input_dict(step: WorkflowStep, members: Sequence[Any] = ()) -> dict[str, Any]:
+    """One stored step in the shape ``WorkflowRepository.create_draft`` takes."""
+    base: dict[str, Any] = {
+        "name": step.name,
+        "target_type": step.target_type,
+        "condition_expression": step.condition_expression,
+    }
+    if step.target_type == "agent":
+        return base | {"target_config_id": step.agent_config_id}
+    if step.target_type == "team":
+        return base | {"target_config_id": step.team_config_id}
+    if step.target_type == "agents":
+        return base | {
+            "target_config_id": None,
+            "agent_config_ids": [member.agent_config_id for member in members],
+        }
+    return base | {
+        "target_config_id": step.tool_definition_id,
+        "tool_function": step.tool_function,
+        "tool_arguments": dict(step.tool_arguments or {}),
+    }
+
+
+def wing_granted_targets(tenant_id: uuid.UUID, user_id: str, column: Any) -> Select[Any]:
+    """Team or workflow config ids a user reaches through an active wing.
+
+    ``column`` is ``WingMember.team_config_id`` or
+    ``WingMember.workflow_config_id``.
+    """
+    return (
+        select(column)
+        .join(
+            Wing,
+            (Wing.id == WingMember.wing_id) & (Wing.tenant_id == WingMember.tenant_id),
+        )
+        .join(
+            WingAssignment,
+            (WingAssignment.wing_id == Wing.id)
+            & (WingAssignment.tenant_id == Wing.tenant_id),
+        )
+        .where(
+            WingMember.tenant_id == tenant_id,
+            Wing.status == WingStatus.active,
+            WingAssignment.user_id == user_id,
+            column.is_not(None),
+        )
+    )
+
+
+# Roles a workspace admin can give a user (platform_admin is never assignable here).
+ASSIGNABLE_ROLES = frozenset(
+    {Role.tenant_admin, Role.builder, Role.end_user, Role.support_l1, Role.support_l2}
+)
+ASSIGNABLE_ROLES_ERROR = (
+    "Tenant users must be tenant_admin, builder, end_user, support_l1 or support_l2"
+)
 
 
 class TenantRepository:
@@ -143,20 +229,36 @@ class AgentRepository(TenantRepository):
         *,
         q: str | None = None,
         status: str | None = None,
+        category: str | None = None,
         page: int = 1,
         page_size: int = 25,
     ) -> tuple[Sequence[AgentConfig], int]:
+        """Search name, slug, description, category and the goal of live/draft versions."""
         page = max(1, page)
         page_size = min(max(1, page_size), 100)
         filters = [AgentConfig.tenant_id == self.context.tenant_id]
         if q and q.strip():
             pattern = f"%{q.strip().lower()}%"
+            goal_matches = select(AgentVersion.agent_config_id).where(
+                AgentVersion.tenant_id == self.context.tenant_id,
+                AgentVersion.status != AgentStatus.archived,
+                func.lower(AgentVersion.settings["goal"].as_string()).like(pattern),
+            )
             filters.append(
                 or_(
                     func.lower(AgentConfig.name).like(pattern),
                     func.lower(AgentConfig.slug).like(pattern),
+                    func.lower(func.coalesce(AgentConfig.description, "")).like(pattern),
+                    func.lower(func.coalesce(AgentConfig.category, "")).like(pattern),
+                    AgentConfig.id.in_(goal_matches),
                 )
             )
+        if category is not None:
+            cleaned = clean_category(category)
+            if cleaned is None:
+                filters.append(AgentConfig.category.is_(None))
+            else:
+                filters.append(func.lower(AgentConfig.category) == cleaned.lower())
         if status == "published":
             filters.append(AgentConfig.published_version_id.is_not(None))
         elif status == "draft":
@@ -172,6 +274,18 @@ class AgentRepository(TenantRepository):
             .limit(page_size)
         )
         return rows.all(), int(total or 0)
+
+    async def categories(self) -> list[str]:
+        rows = await self.session.scalars(
+            select(AgentConfig.category)
+            .where(
+                AgentConfig.tenant_id == self.context.tenant_id,
+                AgentConfig.category.is_not(None),
+            )
+            .distinct()
+            .order_by(AgentConfig.category)
+        )
+        return [row for row in rows.all() if row]
 
     async def get_config(self, config_id: uuid.UUID) -> AgentConfig | None:
         return await self.session.scalar(
@@ -189,7 +303,7 @@ class AgentRepository(TenantRepository):
         slug: str,
         name: str,
         description: str | None = None,
-        domain: str | None = None,
+        category: str | None = None,
     ) -> AgentConfig:
         config = AgentConfig(
             id=new_id(),
@@ -197,9 +311,7 @@ class AgentRepository(TenantRepository):
             slug=validate_slug(slug),
             name=name,
             description=description,
-            domain=await _stored_config_domain(
-                self.session, self.context.tenant_id, domain
-            ),
+            category=clean_category(category),
         )
         self.session.add(config)
         await self.session.flush()
@@ -211,17 +323,59 @@ class AgentRepository(TenantRepository):
         return config
 
     async def update_config(
-        self, config_id: uuid.UUID, *, name: str | None = None, description: str | None = None
+        self,
+        config_id: uuid.UUID,
+        *,
+        slug: str | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        category: str | None = None,
     ) -> AgentConfig | None:
+        """Change config fields; ``category=""`` clears the category, None leaves it."""
         config = await self.get_config(config_id)
         if config is None:
             return None
+        if slug is not None:
+            normalized = validate_slug(slug)
+            if normalized != config.slug:
+                existing = await self.get_config_by_slug(normalized)
+                if existing is not None and existing.id != config.id:
+                    raise ValueError(f"Agent slug '{normalized}' is already in use")
+                config.slug = normalized
         if name is not None:
             config.name = name
         if description is not None:
             config.description = description
+        if category is not None:
+            config.category = clean_category(category)
         await self.session.flush()
         return config
+
+    async def draft_inputs(self, version: AgentVersion) -> dict[str, Any]:
+        """Everything ``create_draft`` needs to copy ``version`` (clone, restore, edit)."""
+        from app.knowledge.attach import ids_from_config
+
+        team_config = version.team_config or {}
+        guardrails = team_config.get("guardrails")
+        return {
+            "instructions": version.instructions,
+            "model_id": version.model_id,
+            "temperature": version.temperature,
+            "memory_mode": version.memory_mode,
+            "tools": [
+                {
+                    "tool_key": binding.tool_key,
+                    "tool_definition_id": binding.tool_definition_id,
+                    "config": binding.config or {},
+                    "credential_id": binding.credential_id,
+                }
+                for binding in await self.bindings(version.id)
+            ],
+            "knowledge_base_ids": ids_from_config(team_config),
+            "guardrails": guardrails if isinstance(guardrails, dict) else None,
+            "framework_adapter": str(team_config.get("framework_adapter") or "agno"),
+            "settings": dict(version.settings or {}) or None,
+        }
 
     async def get_version(
         self, version_id: uuid.UUID, *, allow_draft: bool = False
@@ -300,21 +454,32 @@ class AgentRepository(TenantRepository):
         *,
         config_id: uuid.UUID,
         instructions: str,
-        model_id: str,
+        model_id: str | None,
         temperature: float,
         memory_mode: str = "session",
         tools: list[dict[str, Any]] | None = None,
         knowledge_base_id: uuid.UUID | None = None,
         guardrails: dict[str, Any] | None = None,
         framework_adapter: str = "agno",
+        settings: Any = None,
+        knowledge_base_ids: Sequence[uuid.UUID] | None = None,
     ) -> AgentVersion:
+        from app.agents.settings import stored_settings
+
         config = await self.get_config(config_id)
         if config is None:
             raise LookupError("Agent config not found")
+        from app.llms.service import draft_model_id
+
+        model_id = await draft_model_id(self.session, self.context, model_id)
+        settings_json = stored_settings(settings)
         await self._archive_drafts(config_id)
+        from app.knowledge.attach import store_ids
+
         team_config: dict[str, Any] = {}
-        if knowledge_base_id:
-            team_config["knowledge_base_id"] = str(knowledge_base_id)
+        if knowledge_base_ids is None:
+            knowledge_base_ids = [knowledge_base_id] if knowledge_base_id else []
+        store_ids(team_config, knowledge_base_ids)
         if guardrails:
             cleaned = {
                 "prompt_injection": bool(guardrails.get("prompt_injection")),
@@ -350,6 +515,7 @@ class AgentRepository(TenantRepository):
                 temperature=temperature,
                 memory_mode=memory_mode,
                 team_config=team_config or None,
+                settings=settings_json,
                 created_by=self.context.user_id,
             )
             try:
@@ -440,31 +606,8 @@ class AgentRepository(TenantRepository):
             raise LookupError("Agent version not found")
 
         if as_draft:
-            kb_raw = (version.team_config or {}).get("knowledge_base_id")
-            knowledge_base_id = uuid.UUID(str(kb_raw)) if kb_raw else None
-            guardrails = (version.team_config or {}).get("guardrails")
-            framework_adapter = str(
-                (version.team_config or {}).get("framework_adapter") or "agno"
-            )
-            tools = [
-                {
-                    "tool_key": binding.tool_key,
-                    "tool_definition_id": binding.tool_definition_id,
-                    "config": binding.config or {},
-                    "credential_id": binding.credential_id,
-                }
-                for binding in await self.bindings(version.id)
-            ]
             draft = await self.create_draft(
-                config_id=config_id,
-                instructions=version.instructions,
-                model_id=version.model_id,
-                temperature=version.temperature,
-                memory_mode=version.memory_mode,
-                tools=tools,
-                knowledge_base_id=knowledge_base_id,
-                guardrails=guardrails if isinstance(guardrails, dict) else None,
-                framework_adapter=framework_adapter,
+                config_id=config_id, **await self.draft_inputs(version)
             )
             await self.audit(
                 action="agent.restore_draft",
@@ -520,10 +663,16 @@ class AgentRepository(TenantRepository):
                 WorkflowStep.agent_config_id == config_id,
             )
         )
-        if int(workflow_refs or 0) > 0:
-            raise ValueError(
-                "Agent is used by a workflow — remove it from workflows first"
+        parallel_refs = await self.session.scalar(
+            select(func.count())
+            .select_from(WorkflowStepAgent)
+            .where(
+                WorkflowStepAgent.tenant_id == self.context.tenant_id,
+                WorkflowStepAgent.agent_config_id == config_id,
             )
+        )
+        if int(workflow_refs or 0) + int(parallel_refs or 0) > 0:
+            raise ValueError("Agent is used by a flow — remove it from flows first")
         config.published_version_id = None
         await self.session.flush()
         await self.session.delete(config)
@@ -593,7 +742,6 @@ class TeamRepository(TenantRepository):
         slug: str,
         name: str,
         description: str | None = None,
-        domain: str | None = None,
     ) -> TeamConfig:
         config = TeamConfig(
             id=new_id(),
@@ -601,9 +749,6 @@ class TeamRepository(TenantRepository):
             slug=validate_slug(slug),
             name=name,
             description=description,
-            domain=await _stored_config_domain(
-                self.session, self.context.tenant_id, domain
-            ),
         )
         self.session.add(config)
         await self.session.flush()
@@ -747,6 +892,7 @@ class TeamRepository(TenantRepository):
                 temperature=version.temperature,
                 member_config_ids=member_ids,
                 tools=tools,
+                settings=version.settings,
             )
             await self.audit(
                 action="team.restore_draft",
@@ -787,18 +933,25 @@ class TeamRepository(TenantRepository):
         config_id: uuid.UUID,
         instructions: str,
         mode: str,
-        model_id: str,
+        model_id: str | None,
         temperature: float,
         member_config_ids: list[uuid.UUID],
         tools: list[dict[str, Any]] | None = None,
+        settings: dict[str, Any] | None = None,
     ) -> TeamVersion:
-        if mode not in {"route", "coordinate"}:
-            raise ValueError("Team mode must be route or coordinate")
+        from app.teams.settings import TEAM_MODES, stored_settings
+
+        if mode not in TEAM_MODES:
+            raise ValueError("Team mode must be route, coordinate or lite")
+        stored = stored_settings(settings) if settings is not None else None
         if len(set(member_config_ids)) != len(member_config_ids):
             raise ValueError("A team cannot contain the same agent more than once")
         config = await self.get_config(config_id)
         if config is None:
             raise LookupError("Team config not found")
+        from app.llms.service import draft_model_id
+
+        model_id = await draft_model_id(self.session, self.context, model_id)
 
         await self._archive_drafts(config_id)
         agent_repo = AgentRepository(self.session, self.context)
@@ -837,6 +990,7 @@ class TeamRepository(TenantRepository):
                 mode=mode,
                 model_id=model_id,
                 temperature=temperature,
+                settings=stored,
                 created_by=self.context.user_id,
             )
             try:
@@ -954,7 +1108,7 @@ class TeamRepository(TenantRepository):
         )
         if int(workflow_refs or 0) > 0:
             raise ValueError(
-                "Team is used by a workflow — remove it from workflows first"
+                "Team is used by a flow — remove it from flows first"
             )
         await self.session.execute(
             delete(TeamAssignment).where(
@@ -973,33 +1127,39 @@ class TeamRepository(TenantRepository):
         )
 
     async def list_available_for_user(self, user_id: str) -> Sequence[TeamConfig]:
+        """Published teams assigned directly or through an active wing."""
+        direct = select(TeamAssignment.team_config_id).where(
+            TeamAssignment.tenant_id == self.context.tenant_id,
+            TeamAssignment.user_id == user_id,
+        )
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.team_config_id
+        )
         rows = await self.session.scalars(
             select(TeamConfig)
-            .join(
-                TeamAssignment,
-                TeamAssignment.team_config_id == TeamConfig.id,
-            )
             .where(
                 TeamConfig.tenant_id == self.context.tenant_id,
                 TeamConfig.published_version_id.is_not(None),
-                TeamAssignment.tenant_id == self.context.tenant_id,
-                TeamAssignment.user_id == user_id,
+                or_(TeamConfig.id.in_(direct), TeamConfig.id.in_(via_wing)),
             )
             .order_by(TeamConfig.name)
         )
         return rows.all()
 
     async def is_assigned(self, config_id: uuid.UUID, user_id: str) -> bool:
-        return (
-            await self.session.scalar(
-                select(TeamAssignment.id).where(
-                    TeamAssignment.tenant_id == self.context.tenant_id,
-                    TeamAssignment.team_config_id == config_id,
-                    TeamAssignment.user_id == user_id,
-                )
+        direct = await self.session.scalar(
+            select(TeamAssignment.id).where(
+                TeamAssignment.tenant_id == self.context.tenant_id,
+                TeamAssignment.team_config_id == config_id,
+                TeamAssignment.user_id == user_id,
             )
-            is not None
         )
+        if direct is not None:
+            return True
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.team_config_id
+        ).where(WingMember.team_config_id == config_id)
+        return await self.session.scalar(via_wing.limit(1)) is not None
 
     async def assigned_team_ids(self, user_id: str) -> list[uuid.UUID]:
         rows = await self.session.scalars(
@@ -1226,12 +1386,14 @@ class MembershipRepository(TenantRepository):
         is_active: bool = True,
         phone: str | None = None,
         timezone: str = "UTC",
+        department_id: uuid.UUID | None = None,
+        designation: str = "",
     ) -> Membership:
         existing = await self.get_by_user_id(user_id)
         if existing is not None:
             raise ValueError("A user with this ID already exists in the tenant")
-        if role not in {Role.tenant_admin, Role.end_user}:
-            raise ValueError("Tenant users must be tenant_admin or end_user")
+        if role not in ASSIGNABLE_ROLES:
+            raise ValueError(ASSIGNABLE_ROLES_ERROR)
         membership = Membership(
             id=new_id(),
             tenant_id=self.context.tenant_id,
@@ -1242,6 +1404,8 @@ class MembershipRepository(TenantRepository):
             timezone=timezone,
             role=role,
             is_active=is_active,
+            department_id=department_id,
+            designation=" ".join(designation.split()),
         )
         self.session.add(membership)
         await self.session.flush()
@@ -1264,6 +1428,9 @@ class MembershipRepository(TenantRepository):
         is_active: bool | None = None,
         timezone: str | None = None,
         clear_phone: bool = False,
+        department_id: uuid.UUID | None = None,
+        set_department: bool = False,
+        designation: str | None = None,
     ) -> Membership | None:
         membership = await self.get(membership_id)
         if membership is None:
@@ -1279,11 +1446,15 @@ class MembershipRepository(TenantRepository):
         if timezone is not None:
             membership.timezone = timezone
         if role is not None:
-            if role not in {Role.tenant_admin, Role.end_user}:
-                raise ValueError("Tenant users must be tenant_admin or end_user")
+            if role not in ASSIGNABLE_ROLES:
+                raise ValueError(ASSIGNABLE_ROLES_ERROR)
             membership.role = role
         if is_active is not None:
             membership.is_active = is_active
+        if set_department:
+            membership.department_id = department_id
+        if designation is not None:
+            membership.designation = " ".join(designation.split())
         await self.session.flush()
         await self.audit(
             action="user.update",
@@ -1326,17 +1497,20 @@ class MembershipRepository(TenantRepository):
 
 class WorkflowRepository(TenantRepository):
     async def list_available_for_user(self, user_id: str) -> Sequence[WorkflowConfig]:
+        """Published workflows assigned directly or through an active wing."""
+        direct = select(WorkflowAssignment.workflow_config_id).where(
+            WorkflowAssignment.tenant_id == self.context.tenant_id,
+            WorkflowAssignment.user_id == user_id,
+        )
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.workflow_config_id
+        )
         rows = await self.session.scalars(
             select(WorkflowConfig)
-            .join(
-                WorkflowAssignment,
-                WorkflowAssignment.workflow_config_id == WorkflowConfig.id,
-            )
             .where(
                 WorkflowConfig.tenant_id == self.context.tenant_id,
                 WorkflowConfig.published_version_id.is_not(None),
-                WorkflowAssignment.tenant_id == self.context.tenant_id,
-                WorkflowAssignment.user_id == user_id,
+                or_(WorkflowConfig.id.in_(direct), WorkflowConfig.id.in_(via_wing)),
             )
             .order_by(WorkflowConfig.name)
         )
@@ -1354,16 +1528,19 @@ class WorkflowRepository(TenantRepository):
         return list(rows.all())
 
     async def is_assigned(self, config_id: uuid.UUID, user_id: str) -> bool:
-        return (
-            await self.session.scalar(
-                select(WorkflowAssignment.id).where(
-                    WorkflowAssignment.tenant_id == self.context.tenant_id,
-                    WorkflowAssignment.workflow_config_id == config_id,
-                    WorkflowAssignment.user_id == user_id,
-                )
+        direct = await self.session.scalar(
+            select(WorkflowAssignment.id).where(
+                WorkflowAssignment.tenant_id == self.context.tenant_id,
+                WorkflowAssignment.workflow_config_id == config_id,
+                WorkflowAssignment.user_id == user_id,
             )
-            is not None
         )
+        if direct is not None:
+            return True
+        via_wing = wing_granted_targets(
+            self.context.tenant_id, user_id, WingMember.workflow_config_id
+        ).where(WingMember.workflow_config_id == config_id)
+        return await self.session.scalar(via_wing.limit(1)) is not None
 
     async def replace_assignments(
         self, config_id: uuid.UUID, user_ids: Sequence[str]
@@ -1371,6 +1548,21 @@ class WorkflowRepository(TenantRepository):
         if await self.get_config(config_id) is None:
             raise LookupError("Workflow configuration not found")
         normalized = sorted({value.strip() for value in user_ids if value.strip()})
+        if normalized:
+            # Only this workspace's people (a pending invite counts: it binds on sign-in).
+            known = set(
+                (
+                    await self.session.scalars(
+                        select(Membership.user_id).where(
+                            Membership.tenant_id == self.context.tenant_id,
+                            Membership.user_id.in_(normalized),
+                        )
+                    )
+                ).all()
+            )
+            missing = [user_id for user_id in normalized if user_id not in known]
+            if missing:
+                raise ValueError(f"User {missing[0]} is not a member of this workspace")
         await self.session.execute(
             delete(WorkflowAssignment).where(
                 WorkflowAssignment.tenant_id == self.context.tenant_id,
@@ -1508,7 +1700,6 @@ class WorkflowRepository(TenantRepository):
         slug: str,
         name: str,
         description: str | None = None,
-        domain: str | None = None,
     ) -> WorkflowConfig:
         config = WorkflowConfig(
             id=new_id(),
@@ -1516,9 +1707,6 @@ class WorkflowRepository(TenantRepository):
             slug=validate_slug(slug),
             name=name,
             description=description,
-            domain=await _stored_config_domain(
-                self.session, self.context.tenant_id, domain
-            ),
         )
         self.session.add(config)
         await self.session.flush()
@@ -1608,6 +1796,31 @@ class WorkflowRepository(TenantRepository):
         )
         return rows.all()
 
+    async def step_agents(
+        self, step_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[WorkflowStepAgent]]:
+        """Members of parallel-agents steps, keyed by step id, in run order."""
+        if not step_ids:
+            return {}
+        rows = await self.session.scalars(
+            self.scoped(
+                select(WorkflowStepAgent)
+                .where(WorkflowStepAgent.workflow_step_id.in_(list(step_ids)))
+                .order_by(WorkflowStepAgent.workflow_step_id, WorkflowStepAgent.position),
+                WorkflowStepAgent,
+            )
+        )
+        grouped: dict[uuid.UUID, list[WorkflowStepAgent]] = {}
+        for row in rows.all():
+            grouped.setdefault(row.workflow_step_id, []).append(row)
+        return grouped
+
+    async def step_inputs(self, version_id: uuid.UUID) -> list[dict[str, Any]]:
+        """A version's steps in the shape ``create_draft`` takes (clone, restore, edit)."""
+        steps = list(await self.steps(version_id))
+        members = await self.step_agents([step.id for step in steps])
+        return [step_input_dict(step, members.get(step.id, [])) for step in steps]
+
     async def restore_version(
         self, config_id: uuid.UUID, version_id: uuid.UUID, *, as_draft: bool = False
     ) -> WorkflowVersion:
@@ -1620,19 +1833,7 @@ class WorkflowRepository(TenantRepository):
             raise LookupError("Workflow version not found")
 
         if as_draft:
-            steps = [
-                {
-                    "name": step.name,
-                    "target_type": step.target_type,
-                    "target_config_id": (
-                        step.agent_config_id
-                        if step.target_type == "agent"
-                        else step.team_config_id
-                    ),
-                    "condition_expression": step.condition_expression,
-                }
-                for step in await self.steps(version.id)
-            ]
+            steps = await self.step_inputs(version.id)
             draft = await self.create_draft(
                 config_id=config_id,
                 mode=version.mode,
@@ -1708,37 +1909,51 @@ class WorkflowRepository(TenantRepository):
         await self._archive_drafts(config_id)
         agent_repo = AgentRepository(self.session, self.context)
         team_repo = TeamRepository(self.session, self.context)
+        tool_repo = ToolDefinitionRepository(self.session, self.context)
+
+        async def runnable_agent(agent_id: Any) -> tuple[uuid.UUID, uuid.UUID]:
+            agent_target = await agent_repo.get_config(agent_id)
+            if agent_target is None:
+                raise LookupError("Flow agent step not found for tenant")
+            agent_draft = await agent_repo.get_latest_draft(agent_target.id)
+            agent_version = agent_draft.id if agent_draft else agent_target.published_version_id
+            if agent_version is None:
+                raise ValueError(f"Agent {agent_target.name} has no runnable version")
+            return agent_target.id, agent_version
+
         resolved: list[dict[str, Any]] = []
         for step in steps:
             target_type = step["target_type"]
-            target_config_id = step["target_config_id"]
             if target_type == "agent":
-                agent_target = await agent_repo.get_config(target_config_id)
-                if agent_target is None:
-                    raise LookupError("Workflow agent step not found for tenant")
-                agent_draft = await agent_repo.get_latest_draft(agent_target.id)
-                version_id = (
-                    agent_draft.id if agent_draft else agent_target.published_version_id
-                )
-                target_id = agent_target.id
-                target_name = agent_target.name
+                target_id, version_id = await runnable_agent(step["target_config_id"])
+                resolved.append(step | {"target_id": target_id, "version_id": version_id})
             elif target_type == "team":
-                team_target = await team_repo.get_config(target_config_id)
+                team_target = await team_repo.get_config(step["target_config_id"])
                 if team_target is None:
-                    raise LookupError("Workflow team step not found for tenant")
+                    raise LookupError("Flow team step not found for tenant")
                 team_draft = await team_repo.get_latest_draft(team_target.id)
-                version_id = (
-                    team_draft.id if team_draft else team_target.published_version_id
-                )
-                target_id = team_target.id
-                target_name = team_target.name
+                team_version = team_draft.id if team_draft else team_target.published_version_id
+                if team_version is None:
+                    raise ValueError(f"Team {team_target.name} has no runnable version")
+                resolved.append(step | {"target_id": team_target.id, "version_id": team_version})
+            elif target_type == "agents":
+                agent_ids = list(step.get("agent_config_ids") or [])
+                if len(agent_ids) < 2 or len(agent_ids) > MAX_PARALLEL_AGENTS:
+                    raise ValueError(
+                        f"A parallel step needs 2 to {MAX_PARALLEL_AGENTS} agents"
+                    )
+                if len(set(agent_ids)) != len(agent_ids):
+                    raise ValueError("A parallel step lists the same agent twice")
+                members = [await runnable_agent(agent_id) for agent_id in agent_ids]
+                resolved.append(step | {"members": members})
+            elif target_type == "tool":
+                tool = await tool_repo.get(step["target_config_id"])
+                if tool is None:
+                    raise LookupError("Flow tool step not found for tenant")
+                check_tool_step(tool, step.get("tool_function"), step.get("tool_arguments"))
+                resolved.append(step | {"target_id": tool.id})
             else:
-                raise ValueError("Workflow step target must be agent or team")
-            if version_id is None:
-                raise ValueError(
-                    f"{target_type.title()} {target_name} has no runnable version"
-                )
-            resolved.append(step | {"target_id": target_id, "version_id": version_id})
+                raise ValueError("Flow step target must be agent, team, agents or tool")
 
         version: WorkflowVersion | None = None
         next_version = 0
@@ -1774,23 +1989,43 @@ class WorkflowRepository(TenantRepository):
         if version is None:
             raise RuntimeError("Could not allocate a unique workflow version number")
         for position, item in enumerate(resolved):
-            is_agent = item["target_type"] == "agent"
-            self.session.add(
-                WorkflowStep(
-                    id=new_id(),
-                    tenant_id=self.context.tenant_id,
-                    workflow_config_id=config_id,
-                    workflow_version_id=version.id,
-                    position=position,
-                    name=item["name"],
-                    target_type=item["target_type"],
-                    agent_config_id=item["target_id"] if is_agent else None,
-                    agent_version_id=item["version_id"] if is_agent else None,
-                    team_config_id=item["target_id"] if not is_agent else None,
-                    team_version_id=item["version_id"] if not is_agent else None,
-                    condition_expression=item.get("condition_expression"),
-                )
+            kind = item["target_type"]
+            step_row = WorkflowStep(
+                id=new_id(),
+                tenant_id=self.context.tenant_id,
+                workflow_config_id=config_id,
+                workflow_version_id=version.id,
+                position=position,
+                name=item["name"],
+                target_type=kind,
+                agent_config_id=item["target_id"] if kind == "agent" else None,
+                agent_version_id=item["version_id"] if kind == "agent" else None,
+                team_config_id=item["target_id"] if kind == "team" else None,
+                team_version_id=item["version_id"] if kind == "team" else None,
+                tool_definition_id=item["target_id"] if kind == "tool" else None,
+                tool_function=item.get("tool_function") if kind == "tool" else None,
+                tool_arguments=(
+                    dict(item.get("tool_arguments") or {}) if kind == "tool" else None
+                ),
+                condition_expression=item.get("condition_expression"),
             )
+            self.session.add(step_row)
+            if kind == "agents":
+                # The step row must exist before its members reference it.
+                await self.session.flush()
+                self.session.add_all(
+                    WorkflowStepAgent(
+                        id=new_id(),
+                        tenant_id=self.context.tenant_id,
+                        workflow_step_id=step_row.id,
+                        position=member_position,
+                        agent_config_id=agent_id,
+                        agent_version_id=agent_version,
+                    )
+                    for member_position, (agent_id, agent_version) in enumerate(
+                        item["members"]
+                    )
+                )
         await self.session.flush()
         await self.audit(
             action="workflow.draft",
@@ -1811,21 +2046,38 @@ class WorkflowRepository(TenantRepository):
             raise ValueError("Published workflows require at least one step")
         agents = AgentRepository(self.session, self.context)
         teams = TeamRepository(self.session, self.context)
+        tools = ToolDefinitionRepository(self.session, self.context)
+        members = await self.step_agents([step.id for step in steps])
         for step in steps:
             if step.target_type == "agent":
                 agent_config = await agents.get_config(
                     step.agent_config_id  # type: ignore[arg-type]
                 )
                 if agent_config is None or agent_config.published_version_id is None:
-                    raise ValueError("Every workflow agent step must be published")
+                    raise ValueError("Every flow agent step must be published")
                 step.agent_version_id = agent_config.published_version_id
-            else:
+            elif step.target_type == "team":
                 team_config = await teams.get_config(
                     step.team_config_id  # type: ignore[arg-type]
                 )
                 if team_config is None or team_config.published_version_id is None:
-                    raise ValueError("Every workflow team step must be published")
+                    raise ValueError("Every flow team step must be published")
                 step.team_version_id = team_config.published_version_id
+            elif step.target_type == "agents":
+                for member in members.get(step.id, []):
+                    member_config = await agents.get_config(member.agent_config_id)
+                    if member_config is None or member_config.published_version_id is None:
+                        raise ValueError(
+                            f"Every agent in parallel step {step.name!r} must be published"
+                        )
+                    member.agent_version_id = member_config.published_version_id
+            elif step.target_type == "tool":
+                tool = await tools.get(step.tool_definition_id)  # type: ignore[arg-type]
+                if tool is None:
+                    raise ValueError(f"Tool for step {step.name!r} no longer exists")
+                if not tool.active:
+                    raise ValueError(f"Tool {tool.name} is inactive")
+                check_tool_step(tool, step.tool_function, step.tool_arguments)
         version.status = AgentStatus.published
         await self._archive_drafts(
             version.workflow_config_id, except_version_id=version.id
@@ -2060,6 +2312,8 @@ class ChannelBindingRepository(TenantRepository):
         if active is not None:
             row.active = active
         await self.session.flush()
+        # updated_at is set by the database: load it here, not lazily outside the session.
+        await self.session.refresh(row)
         return row
 
     async def delete(self, binding_id: uuid.UUID) -> bool:
@@ -2172,6 +2426,10 @@ class UserNotificationRepository(TenantRepository):
         created_by: str,
         audience: str,
         recipient_user_ids: Sequence[str],
+        type: str = "general",
+        source: str = "admin",
+        activity_id: uuid.UUID | None = None,
+        link: str | None = None,
     ) -> tuple[uuid.UUID, list[UserNotification]]:
         recipients = [
             uid.strip()
@@ -2204,6 +2462,10 @@ class UserNotificationRepository(TenantRepository):
                 body=body,
                 created_by=created_by,
                 audience=audience,
+                type=type,
+                source=source,
+                activity_id=activity_id,
+                link=link,
             )
             self.session.add(row)
             rows.append(row)
@@ -2216,9 +2478,94 @@ class UserNotificationRepository(TenantRepository):
                 "audience": audience,
                 "recipient_count": len(rows),
                 "title": title[:80],
+                "type": type,
+                "source": source,
             },
         )
         return batch_id, rows
+
+    def _filtered(
+        self,
+        statement: Select[Any],
+        *,
+        state: str = "all",
+        type: str | None = None,
+        query: str | None = None,
+        user_id: str | None = None,
+    ) -> Select[Any]:
+        statement = self.scoped(statement, UserNotification)
+        if state == "unread":
+            statement = statement.where(UserNotification.read_at.is_(None))
+        elif state == "read":
+            statement = statement.where(UserNotification.read_at.is_not(None))
+        if type:
+            statement = statement.where(UserNotification.type == type)
+        if user_id:
+            statement = statement.where(UserNotification.user_id == user_id)
+        if query:
+            like = f"%{query.strip().lower()}%"
+            statement = statement.where(
+                func.lower(UserNotification.title).like(like)
+                | func.lower(UserNotification.body).like(like)
+                | func.lower(UserNotification.user_id).like(like)
+            )
+        return statement
+
+    async def list_all(
+        self,
+        *,
+        state: str = "all",
+        type: str | None = None,
+        query: str | None = None,
+        user_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[Sequence[UserNotification], int]:
+        """Every notification in the workspace, newest first, with the matching total."""
+        filters = {"state": state, "type": type, "query": query, "user_id": user_id}
+        total = await self.session.scalar(
+            self._filtered(select(func.count()).select_from(UserNotification), **filters)
+        )
+        rows = await self.session.scalars(
+            self._filtered(select(UserNotification), **filters)
+            .order_by(UserNotification.created_at.desc(), UserNotification.id)
+            .limit(max(1, min(limit, 100)))
+            .offset(max(0, offset))
+        )
+        return rows.all(), int(total or 0)
+
+    async def counts(self) -> dict[str, int]:
+        total = await self.session.scalar(
+            self.scoped(select(func.count()).select_from(UserNotification), UserNotification)
+        )
+        unread = await self.session.scalar(
+            self.scoped(
+                select(func.count())
+                .select_from(UserNotification)
+                .where(UserNotification.read_at.is_(None)),
+                UserNotification,
+            )
+        )
+        return {"total": int(total or 0), "unread": int(unread or 0)}
+
+    async def get(self, notification_id: uuid.UUID) -> UserNotification | None:
+        return await self.session.scalar(
+            self.scoped(
+                select(UserNotification).where(UserNotification.id == notification_id),
+                UserNotification,
+            )
+        )
+
+    async def delete(self, row: UserNotification, *, audit: bool = True) -> None:
+        await self.session.delete(row)
+        await self.session.flush()
+        if audit:
+            await self.audit(
+                action="notification.delete",
+                resource_type="user_notification",
+                resource_id=str(row.id),
+                details={"user_id": row.user_id},
+            )
 
     async def list_for_user(
         self,
@@ -2334,79 +2681,6 @@ class UserNotificationRepository(TenantRepository):
         ]
 
 
-class ServiceAccountRepository(TenantRepository):
-    async def list_accounts(self) -> Sequence[ServiceAccount]:
-        rows = await self.session.scalars(
-            self.scoped(
-                select(ServiceAccount).order_by(ServiceAccount.created_at.desc()),
-                ServiceAccount,
-            )
-        )
-        return rows.all()
-
-    async def get(self, account_id: uuid.UUID) -> ServiceAccount | None:
-        return await self.session.scalar(
-            self.scoped(
-                select(ServiceAccount).where(ServiceAccount.id == account_id),
-                ServiceAccount,
-            )
-        )
-
-    async def create(
-        self,
-        *,
-        name: str,
-        token_prefix: str,
-        token_hash: str,
-        scopes: list[str],
-        expires_at: datetime | None,
-    ) -> ServiceAccount:
-        account = ServiceAccount(
-            id=new_id(),
-            tenant_id=self.context.tenant_id,
-            name=name,
-            token_prefix=token_prefix,
-            token_hash=token_hash,
-            scopes=scopes,
-            created_by=self.context.user_id,
-            expires_at=expires_at,
-        )
-        self.session.add(account)
-        await self.session.flush()
-        await self.audit(
-            action="service_account.create",
-            resource_type="service_account",
-            resource_id=str(account.id),
-            details={
-                "name": name,
-                "scopes": scopes,
-                "expires_at": expires_at.isoformat() if expires_at else None,
-            },
-        )
-        return account
-
-    async def revoke(self, account_id: uuid.UUID) -> ServiceAccount | None:
-        account = await self.session.scalar(
-            self.scoped(
-                select(ServiceAccount).where(
-                    ServiceAccount.id == account_id,
-                    ServiceAccount.revoked_at.is_(None),
-                ),
-                ServiceAccount,
-            )
-        )
-        if account is None:
-            return None
-        account.revoked_at = datetime.now(UTC)
-        await self.session.flush()
-        await self.audit(
-            action="service_account.revoke",
-            resource_type="service_account",
-            resource_id=str(account.id),
-        )
-        return account
-
-
 class ToolDefinitionRepository(TenantRepository):
     async def list(self) -> Sequence[ToolDefinition]:
         rows = await self.session.scalars(
@@ -2416,6 +2690,18 @@ class ToolDefinitionRepository(TenantRepository):
             )
         )
         return rows.all()
+
+    async def categories(self) -> Sequence[str]:
+        rows = await self.session.scalars(
+            select(ToolDefinition.category)
+            .where(
+                ToolDefinition.tenant_id == self.context.tenant_id,
+                ToolDefinition.category.is_not(None),
+            )
+            .distinct()
+            .order_by(ToolDefinition.category)
+        )
+        return [row for row in rows.all() if row]
 
     async def get(
         self, definition_id: uuid.UUID, *, lock: bool = False
@@ -2489,6 +2775,16 @@ class ToolDefinitionRepository(TenantRepository):
         definition = await self.get(definition_id)
         if definition is None:
             return False
+        flow_refs = await self.session.scalar(
+            select(func.count())
+            .select_from(WorkflowStep)
+            .where(
+                WorkflowStep.tenant_id == self.context.tenant_id,
+                WorkflowStep.tool_definition_id == definition_id,
+            )
+        )
+        if int(flow_refs or 0) > 0:
+            raise ValueError("Tool is used by a flow — remove it from flows first")
         await self.audit(
             action="tool.delete",
             resource_type="tool_definition",
@@ -2620,8 +2916,8 @@ class ToolDefinitionVersionRepository(TenantRepository):
         config["settings"] = row.settings
         config["version_status"] = "published"
         tool.config = config
-        if any(bool(item.get("mutating")) for item in row.capabilities if isinstance(item, dict)):
-            tool.approval_required = True
+        # Approval is per function (capability "mutating"), applied when the
+        # tool is built; the tool-wide approval_required is the admin's switch.
         await self.session.flush()
         await self.session.refresh(tool)
         await self.audit(
@@ -2785,6 +3081,18 @@ class ApprovalRepository(TenantRepository):
             resource_type="approval",
             resource_id=str(row.id),
             details={"run_id": run_id, "tool_name": row.tool_name},
+        )
+        from app.notifications.service import members_with_roles, notify
+
+        admins = await members_with_roles(self.session, self.context, [Role.tenant_admin])
+        await notify(
+            self.session,
+            self.context,
+            admins,
+            type="approval_request",
+            title=f"Approval needed: {row.tool_name}"[:80],
+            body="A run is waiting for someone to approve a tool call.",
+            link=f"/admin/approvals?approval={row.id}",
         )
         return row
 
@@ -3198,7 +3506,9 @@ class SessionRepository(TenantRepository):
             "updated_at": func.now(),
         }
         if title:
-            values["title"] = title[:255]
+            # A conversation is named after its first message, once: later turns, and
+            # a name someone gave it, are left alone.
+            values["title"] = func.coalesce(ConversationSession.title, title[:255])
         await self.session.execute(
             update(ConversationSession)
             .where(
@@ -3412,7 +3722,10 @@ class VerificationChallengeRepository(TenantRepository):
                     VerificationChallenge.external_session_id == external_session_id,
                     VerificationChallenge.consumed_at.is_(None),
                 )
-                .order_by(VerificationChallenge.created_at.desc()),
+                .order_by(VerificationChallenge.created_at.desc())
+                .limit(1)
+                # Parallel guesses wait their turn, so each one is counted.
+                .with_for_update(),
                 VerificationChallenge,
             )
         )

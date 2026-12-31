@@ -2,11 +2,13 @@ import {
   MOCK_AGENT_DETAIL,
   MOCK_AGENTS,
   MOCK_APPROVALS,
-  MOCK_INGESTION,
 } from "./mocks";
+import { DEFAULT_AGENT_SETTINGS, DEFAULT_TEAM_SETTINGS } from "./types";
 import type {
+  AssignableRole,
   AgentConfig,
   AgentDraftInput,
+  AgentSettings,
   AgentSummary,
   AvailableWorkflow,
   AvailableTeam,
@@ -14,15 +16,14 @@ import type {
   ApprovalRequest,
   CatalogPage,
   ChatMessage,
-  KnowledgeBaseSummary,
-  KnowledgeSearchResult,
-  KnowledgeSource,
   PlatformAuditEvent,
   PlatformTenant,
   PublicTeamSurface,
   PublicWorkflowSurface,
   TeamConfig,
   TeamDraftInput,
+  TeamMode,
+  TeamSettings,
   TeamSummary,
   TeamVersionDetail,
   TeamVersionSummary,
@@ -30,10 +31,6 @@ import type {
   TenantUser,
   TenantUserInput,
   EndCustomer,
-  NotificationAudience,
-  NotificationBatch,
-  NotificationSendResult,
-  UserNotification,
   BillingPlan,
   BillingWallet,
   BillingLedgerEntry,
@@ -44,11 +41,10 @@ import type {
   ToolValidation,
   UserMemory,
   WorkflowConfig,
+  WorkflowStep,
   WorkflowAssignments,
   WorkflowDraftInput,
   WorkflowSummary,
-  WorkspaceDomain,
-  WorkspaceDomainOption,
 } from "./types";
 import { TOOL_CATALOG, toBackendModelId } from "./types";
 import {
@@ -57,9 +53,8 @@ import {
   type PublicApiCatalogLoad,
   type PublicApiTeamOption,
 } from "@/lib/api/public-api-catalog";
-import { agentOsUrl, apiFetch } from "@/lib/agentos/client";
-import { unpackAccessContext } from "@/lib/auth/access-context";
-import { devTenantHeaders } from "@/lib/auth/token";
+import { apiFetch } from "@/lib/agentos/client";
+import { apiMocksEnabled } from "@/lib/env";
 
 interface BackendVersion {
   id: string;
@@ -69,7 +64,60 @@ interface BackendVersion {
   model_id: string;
   temperature: number;
   memory_mode: string;
+  settings?: BackendAgentSettings | null;
   created_at: string;
+}
+
+interface BackendAgentSettings {
+  goal?: string;
+  expected_output?: string;
+  tool_call_limit?: number;
+  output_schema?: Record<string, unknown> | null;
+  learning?: boolean;
+  impressions?: boolean;
+  storage?: boolean;
+  storage_scope?: "all" | "selected";
+  storage_ids?: string[];
+  storage_write?: boolean;
+  memory_learning?: boolean;
+  memory_retrieval?: boolean;
+  memory_group_id?: string | null;
+}
+
+export function mapAgentSettings(raw: BackendAgentSettings | null | undefined): AgentSettings {
+  return {
+    goal: raw?.goal ?? DEFAULT_AGENT_SETTINGS.goal,
+    expectedOutput: raw?.expected_output ?? DEFAULT_AGENT_SETTINGS.expectedOutput,
+    toolCallLimit: raw?.tool_call_limit ?? DEFAULT_AGENT_SETTINGS.toolCallLimit,
+    outputSchema: raw?.output_schema ?? null,
+    learning: Boolean(raw?.learning),
+    impressions: Boolean(raw?.impressions),
+    storage: Boolean(raw?.storage),
+    storageScope: raw?.storage_scope === "selected" ? "selected" : "all",
+    storageIds: raw?.storage_ids ?? [],
+    storageWrite: Boolean(raw?.storage_write),
+    memoryLearning: Boolean(raw?.memory_learning),
+    memoryRetrieval: Boolean(raw?.memory_retrieval),
+    memoryGroupId: raw?.memory_group_id ?? null,
+  };
+}
+
+export function backendAgentSettings(settings: AgentSettings): BackendAgentSettings {
+  return {
+    goal: settings.goal.trim(),
+    expected_output: settings.expectedOutput.trim(),
+    tool_call_limit: settings.toolCallLimit,
+    output_schema: settings.outputSchema,
+    learning: settings.learning,
+    impressions: settings.impressions,
+    storage: settings.storage,
+    storage_scope: settings.storageScope,
+    storage_ids: settings.storageIds,
+    storage_write: settings.storageWrite,
+    memory_learning: settings.memoryLearning,
+    memory_retrieval: settings.memoryRetrieval,
+    memory_group_id: settings.memoryGroupId,
+  };
 }
 
 interface BackendAgent {
@@ -77,6 +125,7 @@ interface BackendAgent {
   name: string;
   slug: string;
   description: string | null;
+  category?: string | null;
   published_version_id: string | null;
   updated_at: string;
   tools: Array<{
@@ -86,6 +135,7 @@ interface BackendAgent {
     credential_id?: string | null;
   }>;
   knowledge_base_id: string | null;
+  knowledge_base_ids?: string[];
   framework_adapter?: string | null;
   guardrails?: {
     prompt_injection?: boolean;
@@ -129,7 +179,98 @@ interface BackendTeamVersion {
   model_id: string;
   temperature: number;
   members: BackendTeamMember[];
+  settings?: BackendTeamSettings | null;
   created_at: string;
+}
+
+export interface BackendTeamSettings {
+  expected_output?: string;
+  success_criteria?: string;
+  planning?: boolean;
+  requires_approval?: boolean;
+  time_context?: boolean;
+  timezone?: string;
+  tool_call_limit?: number | null;
+  debug?: boolean;
+  hidden?: boolean;
+  include_tool_results?: boolean;
+  suggestive_actions?: Array<{
+    label: string;
+    description?: string;
+    prompt: string;
+    active?: boolean;
+  }>;
+  knowledge_base_ids?: string[];
+  impressions?: boolean;
+  storage?: boolean;
+  storage_scope?: "all" | "selected";
+  storage_ids?: string[];
+  storage_write?: boolean;
+  memory_learning?: boolean;
+  memory_retrieval?: boolean;
+  memory_group_id?: string | null;
+}
+
+export function mapTeamSettings(raw: BackendTeamSettings | null | undefined): TeamSettings {
+  const d = DEFAULT_TEAM_SETTINGS;
+  if (!raw) return { ...d, suggestiveActions: [], knowledgeBaseIds: [], storageIds: [] };
+  return {
+    expectedOutput: raw.expected_output ?? d.expectedOutput,
+    successCriteria: raw.success_criteria ?? d.successCriteria,
+    planning: raw.planning ?? d.planning,
+    requiresApproval: raw.requires_approval ?? d.requiresApproval,
+    timeContext: raw.time_context ?? d.timeContext,
+    timezone: raw.timezone ?? d.timezone,
+    toolCallLimit: raw.tool_call_limit ?? null,
+    debug: raw.debug ?? d.debug,
+    hidden: raw.hidden ?? d.hidden,
+    includeToolResults: raw.include_tool_results ?? d.includeToolResults,
+    suggestiveActions: (raw.suggestive_actions ?? []).map((action) => ({
+      label: action.label,
+      description: action.description ?? "",
+      prompt: action.prompt,
+      active: action.active ?? true,
+    })),
+    knowledgeBaseIds: raw.knowledge_base_ids ?? [],
+    impressions: Boolean(raw.impressions),
+    storage: Boolean(raw.storage),
+    storageScope: raw.storage_scope === "selected" ? "selected" : "all",
+    storageIds: raw.storage_ids ?? [],
+    storageWrite: Boolean(raw.storage_write),
+    memoryLearning: Boolean(raw.memory_learning),
+    memoryRetrieval: Boolean(raw.memory_retrieval),
+    memoryGroupId: raw.memory_group_id ?? null,
+  };
+}
+
+export function backendTeamSettings(settings: TeamSettings): BackendTeamSettings {
+  return {
+    expected_output: settings.expectedOutput,
+    success_criteria: settings.successCriteria,
+    planning: settings.planning,
+    requires_approval: settings.planning && settings.requiresApproval,
+    time_context: settings.timeContext,
+    timezone: settings.timezone || "UTC",
+    tool_call_limit: settings.toolCallLimit,
+    debug: settings.debug,
+    hidden: settings.hidden,
+    include_tool_results: settings.includeToolResults,
+    suggestive_actions: settings.suggestiveActions.map((action) => ({
+      label: action.label.trim(),
+      description: action.description.trim(),
+      prompt: action.prompt,
+      active: action.active,
+    })),
+    knowledge_base_ids: settings.knowledgeBaseIds,
+    impressions: settings.impressions,
+    storage: settings.storage,
+    storage_scope: settings.storageScope,
+    storage_ids: settings.storageIds,
+    storage_write: settings.storageWrite,
+    memory_learning: settings.memoryLearning,
+    memory_retrieval: settings.memoryRetrieval,
+    memory_group_id: settings.memoryGroupId,
+  };
 }
 
 interface BackendTeam {
@@ -138,6 +279,7 @@ interface BackendTeam {
   slug: string;
   description: string | null;
   published_version_id: string | null;
+  public_access?: boolean;
   updated_at: string;
   tools: Array<{
     tool_key: ToolBinding["kind"] | null;
@@ -153,14 +295,72 @@ interface BackendWorkflowStep {
   id: string;
   position: number;
   name: string;
-  target_type: "agent" | "team";
-  target_config_id: string;
-  target_version_id: string;
+  target_type: WorkflowStep["targetType"];
+  target_config_id: string | null;
+  target_version_id: string | null;
   target_name: string;
   target_slug: string;
   target_version: number;
   target_status: WorkflowConfig["status"];
+  agents?: Array<{
+    config_id: string;
+    version_id: string;
+    name: string;
+    slug: string;
+    version: number;
+    status: string;
+  }>;
+  tool_function?: string | null;
+  tool_arguments?: Record<string, unknown> | null;
   condition_expression: string | null;
+}
+
+export function mapWorkflowStep(step: BackendWorkflowStep): WorkflowStep {
+  return {
+    id: step.id,
+    name: step.name,
+    targetType: step.target_type,
+    targetConfigId: step.target_config_id ?? "",
+    targetVersionId: step.target_version_id ?? undefined,
+    targetName: step.target_name,
+    targetSlug: step.target_slug,
+    targetVersion: step.target_version,
+    targetStatus: step.target_status,
+    agents: (step.agents ?? []).map((agent) => ({
+      configId: agent.config_id,
+      versionId: agent.version_id,
+      name: agent.name,
+      slug: agent.slug,
+      version: agent.version,
+      status: agent.status,
+    })),
+    toolFunction: step.tool_function ?? null,
+    toolArguments: step.tool_arguments ?? null,
+    conditionExpression: step.condition_expression,
+  };
+}
+
+export function backendWorkflowStep(step: WorkflowStep) {
+  const base = {
+    name: step.name,
+    target_type: step.targetType,
+    condition_expression: step.conditionExpression || null,
+  };
+  if (step.targetType === "agents") {
+    return {
+      ...base,
+      agent_config_ids: (step.agents ?? []).map((agent) => agent.configId),
+    };
+  }
+  if (step.targetType === "tool") {
+    return {
+      ...base,
+      target_config_id: step.targetConfigId,
+      tool_function: step.toolFunction ?? "",
+      tool_arguments: step.toolArguments ?? {},
+    };
+  }
+  return { ...base, target_config_id: step.targetConfigId };
 }
 
 interface BackendWorkflowVersion {
@@ -178,6 +378,7 @@ interface BackendWorkflow {
   slug: string;
   description: string | null;
   published_version_id: string | null;
+  public_access?: boolean;
   updated_at: string;
   draft: BackendWorkflowVersion | null;
   published: BackendWorkflowVersion | null;
@@ -209,7 +410,7 @@ function frontendModel(modelId: string): AgentConfig["model"] {
   ) as AgentConfig["model"];
 }
 
-function backendModel(modelId: AgentDraftInput["model"]): string {
+export function backendModel(modelId: AgentDraftInput["model"]): string {
   return toBackendModelId(modelId);
 }
 
@@ -246,8 +447,8 @@ function mapAgent(raw: BackendAgent): AgentConfig {
       editable?.memory_mode === "persistent_user" ? "persistent" : "session",
     status: raw.published ? "published" : "draft",
     tools,
-    knowledgeBaseId: raw.knowledge_base_id,
-    knowledgeBase: null,
+    knowledgeBaseIds:
+      raw.knowledge_base_ids ?? (raw.knowledge_base_id ? [raw.knowledge_base_id] : []),
     frameworkAdapter: (raw.framework_adapter ||
       "agno") as import("@/lib/api/types").FrameworkAdapter,
     guardrails: {
@@ -255,6 +456,8 @@ function mapAgent(raw: BackendAgent): AgentConfig {
       piiDetection: Boolean(raw.guardrails?.pii_detection),
       openaiModeration: Boolean(raw.guardrails?.openai_moderation),
     },
+    category: raw.category ?? null,
+    settings: mapAgentSettings(editable?.settings),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 1,
     publishedVersion: raw.published?.version ?? null,
     updatedAt: raw.updated_at,
@@ -263,6 +466,7 @@ function mapAgent(raw: BackendAgent): AgentConfig {
 
 function backendDraft(draft: AgentDraftInput) {
   return {
+    slug: draft.slug,
     name: draft.name,
     description: draft.description,
     instructions: draft.instructions,
@@ -284,13 +488,16 @@ function backendDraft(draft: AgentDraftInput) {
               : null,
         };
       }),
-    knowledge_base_id: draft.knowledgeBaseId,
+    knowledge_base_ids: draft.knowledgeBaseIds,
     framework_adapter: draft.frameworkAdapter,
     guardrails: {
       prompt_injection: draft.guardrails.promptInjection,
       pii_detection: draft.guardrails.piiDetection,
       openai_moderation: draft.guardrails.openaiModeration,
     },
+    // "" clears the category on the server.
+    category: draft.category ?? "",
+    settings: backendAgentSettings(draft.settings),
   };
 }
 
@@ -328,6 +535,7 @@ function mapTeam(raw: BackendTeam): TeamConfig {
       editable?.model_id ?? "openai:gpt-4.1-mini",
     ),
     temperature: editable?.temperature ?? 0.2,
+    settings: mapTeamSettings(editable?.settings),
     status: raw.published ? "published" : "draft",
     tools,
     members: (editable?.members ?? []).map((member) => ({
@@ -341,6 +549,7 @@ function mapTeam(raw: BackendTeam): TeamConfig {
     })),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 1,
     publishedVersion: raw.published?.version ?? null,
+    publicAccess: Boolean(raw.public_access),
     updatedAt: raw.updated_at,
   };
 }
@@ -354,26 +563,16 @@ function mapWorkflow(raw: BackendWorkflow): WorkflowConfig {
     description: raw.description ?? "",
     mode: editable?.mode ?? "sequential",
     status: raw.published ? "published" : "draft",
-    steps: (editable?.steps ?? []).map((step) => ({
-      id: step.id,
-      name: step.name,
-      targetType: step.target_type,
-      targetConfigId: step.target_config_id,
-      targetVersionId: step.target_version_id,
-      targetName: step.target_name,
-      targetSlug: step.target_slug,
-      targetVersion: step.target_version,
-      targetStatus: step.target_status,
-      conditionExpression: step.condition_expression,
-    })),
+    steps: (editable?.steps ?? []).map(mapWorkflowStep),
     draftVersion: raw.draft?.version ?? raw.published?.version ?? 0,
     publishedVersion: raw.published?.version ?? null,
+    publicAccess: Boolean(raw.public_access),
     updatedAt: raw.updated_at,
   };
 }
 
 function mocksEnabled() {
-  return process.env.NEXT_PUBLIC_USE_MOCKS === "1";
+  return apiMocksEnabled();
 }
 
 async function withFallback<T>(
@@ -393,6 +592,8 @@ async function withFallback<T>(
 export type CatalogListParams = {
   q?: string;
   status?: "all" | "published" | "draft";
+  /** Agents only: a category name, or "" for agents with none. */
+  category?: string;
   page?: number;
   pageSize?: number;
 };
@@ -400,6 +601,7 @@ export type CatalogListParams = {
 function catalogQuery(params: CatalogListParams = {}): string {
   const search = new URLSearchParams();
   if (params.q?.trim()) search.set("q", params.q.trim());
+  if (params.category !== undefined) search.set("category", params.category);
   if (params.status && params.status !== "all") {
     search.set("status", params.status);
   }
@@ -435,9 +637,12 @@ export async function listAgentCatalog(
       name: string;
       status: "draft" | "published" | "archived";
       model_id: string;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
+      description?: string | null;
+      category?: string | null;
+      tool_count?: number;
+      tool_kinds?: Record<string, number>;
     }>;
     total: number;
     page: number;
@@ -450,9 +655,12 @@ export async function listAgentCatalog(
       slug: item.slug,
       status: item.status,
       model: frontendModel(item.model_id),
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
+      description: item.description ?? "",
+      category: item.category ?? null,
+      toolCount: item.tool_count ?? 0,
+      toolKinds: item.tool_kinds ?? {},
     })),
     total: row.total,
     page: row.page,
@@ -469,10 +677,12 @@ export async function listTeamCatalog(
       id: string;
       slug: string;
       name: string;
+      description?: string | null;
       status: "draft" | "published" | "archived";
-      mode: "route" | "coordinate";
+      mode: TeamMode;
+      hidden?: boolean;
+      tool_count?: number;
       member_count: number;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
     }>;
@@ -485,10 +695,12 @@ export async function listTeamCatalog(
       id: item.id,
       name: item.name,
       slug: item.slug,
+      description: item.description ?? "",
       status: item.status,
       mode: item.mode,
+      hidden: item.hidden ?? false,
+      toolCount: item.tool_count ?? 0,
       memberCount: item.member_count,
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
     })),
@@ -510,7 +722,6 @@ export async function listWorkflowCatalog(
       status: "draft" | "published" | "archived";
       mode: "sequential" | "parallel";
       step_count: number;
-      domain?: string;
       published_version: number | null;
       updated_at: string;
     }>;
@@ -526,7 +737,6 @@ export async function listWorkflowCatalog(
       mode: item.mode,
       status: item.status,
       stepCount: item.step_count,
-      domain: item.domain || "generic",
       publishedVersion: item.published_version,
       updatedAt: item.updated_at,
     })),
@@ -571,8 +781,7 @@ export function getAgent(
           status: "draft",
           publishedVersion: null,
           draftVersion: 1,
-          knowledgeBaseId: null,
-          knowledgeBase: null,
+          knowledgeBaseIds: [],
           frameworkAdapter: "agno",
           guardrails: {
             promptInjection: false,
@@ -747,7 +956,6 @@ export function createAgent(
         method: "POST",
         body: {
           ...input,
-          model_id: "openai:gpt-4.1-mini",
           memory_mode: "session",
         },
       }).then(mapAgent),
@@ -762,16 +970,127 @@ export function createAgent(
       instructions: "Describe how this agent should behave.",
       description: "",
       tools: [],
-      knowledgeBaseId: null,
-      knowledgeBase: null,
+      knowledgeBaseIds: [],
       frameworkAdapter: "agno",
       guardrails: {
         promptInjection: false,
         piiDetection: false,
         openaiModeration: false,
       },
+      category: null,
+      settings: { ...DEFAULT_AGENT_SETTINGS },
       updatedAt: new Date().toISOString(),
     },
+  );
+}
+
+export function listAgentCategories(accessToken: string): Promise<string[]> {
+  return apiFetch<string[]>("/admin/agents/categories", { accessToken });
+}
+
+export interface AgentTestResult {
+  version: number;
+  status: "completed" | "paused";
+  content: string;
+  toolCalls: Array<{ name: string; arguments: string; error: boolean }>;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  durationMs: number | null;
+}
+
+/** Run an agent once on `input` (its draft by default) and get the reply. */
+export async function testAgent(
+  accessToken: string,
+  agentId: string,
+  input: string,
+  version: "draft" | "published" = "draft",
+): Promise<AgentTestResult> {
+  const raw = await apiFetch<{
+    version: number;
+    status: AgentTestResult["status"];
+    content: string;
+    tool_calls: Array<{ name: string; arguments: string; error: boolean }>;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    duration_ms: number | null;
+  }>(`/admin/agents/${encodeURIComponent(agentId)}/test`, {
+    accessToken,
+    method: "POST",
+    body: { input, version },
+  });
+  return {
+    version: raw.version,
+    status: raw.status,
+    content: raw.content,
+    toolCalls: raw.tool_calls,
+    inputTokens: raw.input_tokens,
+    outputTokens: raw.output_tokens,
+    durationMs: raw.duration_ms,
+  };
+}
+
+export interface GeneratedAgentDraft {
+  name: string;
+  slug: string;
+  description: string;
+  category: string | null;
+  instructions: string;
+  goal: string;
+  expectedOutput: string;
+  toolDefinitionIds: string[];
+}
+
+/** Ask the model to fill in a new agent from a description. Nothing is saved. */
+export async function generateAgentDraft(
+  accessToken: string,
+  prompt: string,
+): Promise<GeneratedAgentDraft> {
+  const raw = await apiFetch<{
+    name: string;
+    slug: string;
+    description: string;
+    category: string | null;
+    instructions: string;
+    goal: string;
+    expected_output: string;
+    tool_definition_ids: string[];
+  }>("/admin/agent-assist/generate", { accessToken, method: "POST", body: { prompt } });
+  return {
+    name: raw.name,
+    slug: raw.slug,
+    description: raw.description,
+    category: raw.category,
+    instructions: raw.instructions,
+    goal: raw.goal,
+    expectedOutput: raw.expected_output,
+    toolDefinitionIds: raw.tool_definition_ids,
+  };
+}
+
+/** Create a draft agent with everything the generator proposed. */
+export async function createAgentFromDraft(
+  accessToken: string,
+  draft: GeneratedAgentDraft,
+): Promise<AgentConfig> {
+  return mapAgent(
+    await apiFetch<BackendAgent>("/admin/agents", {
+      accessToken,
+      method: "POST",
+      body: {
+        slug: draft.slug,
+        name: draft.name,
+        description: draft.description,
+        category: draft.category,
+        instructions: draft.instructions,
+        memory_mode: "session",
+        tools: draft.toolDefinitionIds.map((id) => ({ tool_definition_id: id, config: {} })),
+        settings: backendAgentSettings({
+          ...DEFAULT_AGENT_SETTINGS,
+          goal: draft.goal,
+          expectedOutput: draft.expectedOutput,
+        }),
+      },
+    }),
   );
 }
 
@@ -801,6 +1120,41 @@ export async function createTeam(
       accessToken,
       method: "POST",
       body: input,
+    }),
+  );
+}
+
+/** Create a team with its first draft filled in (AI generator). */
+export async function createTeamWithDraft(
+  accessToken: string,
+  input: {
+    name: string;
+    slug: string;
+    description: string;
+    instructions: string;
+    mode: TeamMode;
+    memberConfigIds: string[];
+    toolDefinitionIds: string[];
+    settings: TeamSettings;
+  },
+): Promise<TeamConfig> {
+  return mapTeam(
+    await apiFetch<BackendTeam>("/admin/teams", {
+      accessToken,
+      method: "POST",
+      body: {
+        name: input.name,
+        slug: input.slug,
+        description: input.description,
+        instructions: input.instructions,
+        mode: input.mode,
+        member_config_ids: input.memberConfigIds,
+        tools: input.toolDefinitionIds.map((id) => ({
+          tool_definition_id: id,
+          config: {},
+        })),
+        settings: backendTeamSettings(input.settings),
+      },
     }),
   );
 }
@@ -835,6 +1189,7 @@ export async function saveTeamDraft(
         model_id: backendModel(draft.model),
         temperature: draft.temperature,
         member_config_ids: draft.memberConfigIds,
+        settings: backendTeamSettings(draft.settings),
         tools: draft.tools
           .filter((tool) => tool.enabled)
           .map((tool) => {
@@ -909,6 +1264,7 @@ export async function getTeamVersion(
     mode: raw.mode,
     model: frontendModel(raw.model_id),
     temperature: raw.temperature,
+    settings: mapTeamSettings(raw.settings),
     members: (raw.members ?? []).map((member) => ({
       agentConfigId: member.agent_config_id,
       agentVersionId: member.agent_version_id,
@@ -1045,14 +1401,20 @@ interface BackendTenantUser {
   display_name: string;
   email: string | null;
   phone?: string | null;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   is_active: boolean;
   timezone?: string;
+  department_id?: string | null;
+  department_name?: string | null;
+  designation?: string;
+  status?: "active" | "pending" | "disabled";
+  last_login_at?: string | null;
   invite_pending?: boolean;
   temporary_password?: string | null;
   sign_in_url?: string | null;
   workflow_ids: string[];
   team_ids?: string[];
+  wing_ids?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -1067,11 +1429,17 @@ function mapTenantUser(row: BackendTenantUser): TenantUser {
     role: row.role,
     isActive: row.is_active,
     timezone: row.timezone || "UTC",
+    departmentId: row.department_id ?? null,
+    departmentName: row.department_name ?? null,
+    designation: row.designation ?? "",
+    status: row.status ?? (row.is_active ? (row.invite_pending ? "pending" : "active") : "disabled"),
+    lastLoginAt: row.last_login_at ?? null,
     invitePending: Boolean(row.invite_pending),
     temporaryPassword: row.temporary_password ?? null,
     signInUrl: row.sign_in_url ?? null,
     workflowIds: row.workflow_ids ?? [],
     teamIds: row.team_ids ?? [],
+    wingIds: row.wing_ids ?? [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1113,8 +1481,11 @@ export async function createTenantUser(
         role: input.role,
         is_active: input.isActive,
         timezone: input.timezone || "UTC",
+        department_id: input.departmentId || null,
+        designation: input.designation?.trim() ?? "",
         workflow_ids: input.workflowIds,
         team_ids: input.teamIds,
+        ...(input.wingIds ? { wing_ids: input.wingIds } : {}),
         ...(input.password
           ? {
               password: input.password,
@@ -1146,10 +1517,15 @@ export async function updateTenantUser(
         ...(input.role !== undefined ? { role: input.role } : {}),
         ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
         ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.departmentId !== undefined
+          ? { department_id: input.departmentId || null }
+          : {}),
+        ...(input.designation !== undefined ? { designation: input.designation.trim() } : {}),
         ...(input.workflowIds !== undefined
           ? { workflow_ids: input.workflowIds }
           : {}),
         ...(input.teamIds !== undefined ? { team_ids: input.teamIds } : {}),
+        ...(input.wingIds !== undefined ? { wing_ids: input.wingIds } : {}),
         ...(input.password
           ? {
               password: input.password,
@@ -1174,6 +1550,136 @@ export async function syncTenantUserIdentity(
       },
     ),
   );
+}
+
+export type SignInLink = { url: string; expiresAt: string; emailed: boolean };
+
+/** A one-time link for the user to set their password; emailed when email is set up. */
+export async function createTenantUserSignInLink(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/sign-in-link`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+/** Resend the invitation to someone who has never signed in. */
+export async function resendTenantUserInvite(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/invite`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+/** Email a password reset link (the link also comes back, for when email is off). */
+export async function sendTenantUserPasswordReset(
+  accessToken: string,
+  membershipId: string,
+): Promise<SignInLink> {
+  const row = await apiFetch<{ url: string; expires_at: string; emailed: boolean }>(
+    `/admin/users/${membershipId}/password-reset`,
+    { accessToken, method: "POST" },
+  );
+  return { url: row.url, expiresAt: row.expires_at, emailed: row.emailed };
+}
+
+export type UsersSummary = {
+  total: number;
+  admins: number;
+  regular: number;
+  recent: number;
+  departments: number;
+  serviceAccounts: number;
+};
+
+export async function getUsersSummary(accessToken: string): Promise<UsersSummary> {
+  const row = await apiFetch<{
+    total: number;
+    admins: number;
+    regular: number;
+    recent: number;
+    departments: number;
+    service_accounts: number;
+  }>("/admin/users/summary", { accessToken });
+  return {
+    total: row.total,
+    admins: row.admins,
+    regular: row.regular,
+    recent: row.recent,
+    departments: row.departments,
+    serviceAccounts: row.service_accounts,
+  };
+}
+
+export type UserWingAccess = {
+  id: string;
+  name: string;
+  slug: string;
+  designation: string;
+  category: string | null;
+  status: string;
+  department: string | null;
+  teams: string[];
+  flows: string[];
+  tools: string[];
+  assigned: boolean;
+};
+
+export async function getUserWingAccess(
+  accessToken: string,
+  membershipId: string,
+): Promise<UserWingAccess[]> {
+  return apiFetch<UserWingAccess[]>(`/admin/users/${membershipId}/wings`, { accessToken });
+}
+
+export type KeptAbout = {
+  memoryFacts: number;
+  memoryWaiting: number;
+  impressions: number;
+  impressionFacts: number;
+  agentMemories: number | null;
+  connectedApps: number;
+  personalSecrets: number;
+  personalSchedules: number;
+  apiKeys: number;
+  lastLearnedAt: string | null;
+};
+
+export async function getKeptAboutUser(
+  accessToken: string,
+  membershipId: string,
+): Promise<KeptAbout> {
+  const row = await apiFetch<{
+    memory_facts: number;
+    memory_waiting: number;
+    impressions: number;
+    impression_facts: number;
+    agent_memories: number | null;
+    connected_apps: number;
+    personal_secrets: number;
+    personal_schedules: number;
+    api_keys?: number;
+    last_learned_at: string | null;
+  }>(`/admin/users/${membershipId}/kept`, { accessToken });
+  return {
+    memoryFacts: row.memory_facts,
+    memoryWaiting: row.memory_waiting,
+    impressions: row.impressions,
+    impressionFacts: row.impression_facts,
+    agentMemories: row.agent_memories,
+    connectedApps: row.connected_apps,
+    personalSecrets: row.personal_secrets,
+    personalSchedules: row.personal_schedules,
+    apiKeys: row.api_keys ?? 0,
+    lastLearnedAt: row.last_learned_at,
+  };
 }
 
 export async function setTenantUserPassword(
@@ -1314,12 +1820,7 @@ export async function saveWorkflowDraft(
         name: draft.name,
         description: draft.description,
         mode: draft.mode,
-        steps: draft.steps.map((step) => ({
-          name: step.name,
-          target_type: step.targetType,
-          target_config_id: step.targetConfigId,
-          condition_expression: step.conditionExpression || null,
-        })),
+        steps: draft.steps.map(backendWorkflowStep),
       },
     }),
   );
@@ -1394,18 +1895,7 @@ export async function getWorkflowVersion(
     version: raw.version,
     status: raw.status,
     mode: raw.mode,
-    steps: (raw.steps ?? []).map((step) => ({
-      id: step.id,
-      name: step.name,
-      targetType: step.target_type,
-      targetConfigId: step.target_config_id,
-      targetVersionId: step.target_version_id,
-      targetName: step.target_name,
-      targetSlug: step.target_slug,
-      targetVersion: step.target_version,
-      targetStatus: step.target_status,
-      conditionExpression: step.condition_expression,
-    })),
+    steps: (raw.steps ?? []).map(mapWorkflowStep),
     createdAt: raw.created_at,
   };
 }
@@ -1426,6 +1916,131 @@ export async function restoreWorkflowVersion(
       },
     ),
   );
+}
+
+export interface ToolFunctionInfo {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+  requiresApproval: boolean;
+}
+
+/**
+ * The functions a tool exposes, for a flow tool step or the test panel.
+ * `version: "draft"` describes an editable Python tool's saved draft.
+ */
+export async function listToolFunctions(
+  accessToken: string,
+  toolId: string,
+  version: "draft" | "published" = "published",
+): Promise<ToolFunctionInfo[]> {
+  const raw = await apiFetch<{
+    functions: Array<{
+      name: string;
+      description: string;
+      parameters: Record<string, unknown>;
+      requires_approval: boolean;
+    }>;
+  }>(
+    `/admin/tools/${encodeURIComponent(toolId)}/functions${version === "draft" ? "?version=draft" : ""}`,
+    { accessToken },
+  );
+  return raw.functions.map((fn) => ({
+    name: fn.name,
+    description: fn.description,
+    parameters: fn.parameters,
+    requiresApproval: fn.requires_approval,
+  }));
+}
+
+export function listToolCategories(accessToken: string): Promise<string[]> {
+  return apiFetch<string[]>("/admin/tools/categories", { accessToken });
+}
+
+export interface ToolRunResult {
+  function: string;
+  ok: boolean;
+  result: unknown;
+  error: string | null;
+  durationMs: number;
+}
+
+/**
+ * Call one tool function (the Test Tool panel). Functions that need approval
+ * run only with `confirm: true`; every run is audited on the server.
+ */
+export async function runToolFunction(
+  accessToken: string,
+  toolId: string,
+  input: {
+    function: string;
+    arguments: Record<string, unknown>;
+    version?: "draft" | "published";
+    confirm?: boolean;
+  },
+): Promise<ToolRunResult> {
+  const raw = await apiFetch<{
+    function: string;
+    ok: boolean;
+    result: unknown;
+    error: string | null;
+    duration_ms: number;
+  }>(`/admin/tools/${encodeURIComponent(toolId)}/run`, {
+    accessToken,
+    method: "POST",
+    body: {
+      function: input.function,
+      arguments: input.arguments,
+      version: input.version ?? "published",
+      confirm: input.confirm ?? false,
+    },
+  });
+  return {
+    function: raw.function,
+    ok: raw.ok,
+    result: raw.result,
+    error: raw.error,
+    durationMs: raw.duration_ms,
+  };
+}
+
+export interface GeneratedPythonTool {
+  name: string;
+  slug: string;
+  description: string;
+  category: string | null;
+  sourceCode: string;
+  settings: Record<string, unknown>;
+  functions: string[];
+  /** The sandbox validator's objection, when it has one. */
+  problem: string | null;
+}
+
+/** Draft an editable Python tool from a description. Nothing is saved. */
+export async function generatePythonTool(
+  accessToken: string,
+  prompt: string,
+): Promise<GeneratedPythonTool> {
+  const raw = await apiFetch<{
+    name: string;
+    slug: string;
+    description: string;
+    category: string | null;
+    source_code: string;
+    settings: Record<string, unknown>;
+    functions: string[];
+    problem: string | null;
+  }>("/admin/tool-assist/generate-python", { accessToken, method: "POST", body: { prompt } });
+  return {
+    name: raw.name,
+    slug: raw.slug,
+    description: raw.description,
+    category: raw.category,
+    sourceCode: raw.source_code,
+    settings: raw.settings,
+    functions: raw.functions,
+    problem: raw.problem,
+  };
 }
 
 export async function deleteWorkflow(
@@ -1466,343 +2081,6 @@ export function resolveApproval(
       status: decision,
     },
   );
-}
-
-export function listIngestionStatuses(
-  accessToken: string,
-): Promise<KnowledgeSource[]> {
-  return withFallback(
-    async () => {
-      const rows = await apiFetch<
-        Array<{
-          id: string;
-          knowledge_base_id: string;
-          status: string;
-          uri: string;
-          metadata: Record<string, unknown>;
-          created_at: string;
-          updated_at: string;
-        }>
-      >("/admin/knowledge/sources", { accessToken });
-      return rows.map((row) => ({
-        id: row.id,
-        knowledgeBaseId: row.knowledge_base_id,
-        name: String(row.metadata.filename ?? row.uri.split("/").pop() ?? "source"),
-        mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-        byteSize: Number(row.metadata.bytes ?? 0),
-        status:
-          row.status === "queued" || row.status === "indexing"
-            ? "processing"
-            : (row.status as KnowledgeSource["status"]),
-        errorMessage:
-          typeof row.metadata.error_message === "string"
-            ? row.metadata.error_message
-            : null,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
-    },
-    MOCK_INGESTION,
-  );
-}
-
-export async function uploadKnowledgeSource(
-  accessToken: string,
-  knowledgeBaseId: string,
-  file: File,
-): Promise<KnowledgeSource> {
-  const form = new FormData();
-  form.set("file", file);
-  // Same unpacking as apiFetch — packed platform-tenant tokens must not be
-  // sent raw as Bearer (breaks KB upload for platform admins in a workspace).
-  const access = unpackAccessContext(accessToken);
-  const response = await fetch(
-    agentOsUrl(`/admin/knowledge/bases/${knowledgeBaseId}/upload`),
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${access.token}`,
-        ...(access.platformTenantId
-          ? { "X-Platform-Tenant-ID": access.platformTenantId }
-          : {}),
-        ...devTenantHeaders(),
-      },
-      body: form,
-    },
-  );
-  if (!response.ok) {
-    throw new Error(`Upload failed (${response.status})`);
-  }
-  const row = (await response.json()) as {
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  };
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, file.name, file.type, file.size);
-}
-
-function mapKnowledgeSourceRow(
-  row: {
-    id: string;
-    uri?: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  },
-  knowledgeBaseId: string,
-  fallbackName: string,
-  fallbackMime = "text/plain",
-  fallbackBytes = 0,
-): KnowledgeSource {
-  return {
-    id: row.id,
-    knowledgeBaseId,
-    name: String(row.metadata.filename ?? fallbackName),
-    mimeType: String(row.metadata.content_type ?? fallbackMime),
-    byteSize: Number(row.metadata.bytes ?? fallbackBytes),
-    status:
-      row.status === "queued" || row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function ingestKnowledgeUrl(
-  accessToken: string,
-  knowledgeBaseId: string,
-  url: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/url`, {
-    accessToken,
-    method: "POST",
-    body: { url },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, url);
-}
-
-export async function ingestKnowledgeS3(
-  accessToken: string,
-  knowledgeBaseId: string,
-  uri: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/s3`, {
-    accessToken,
-    method: "POST",
-    body: { uri },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, uri);
-}
-
-export async function ingestKnowledgeGithub(
-  accessToken: string,
-  knowledgeBaseId: string,
-  input: { repo: string; path: string; ref?: string; credentialId?: string },
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    uri: string;
-    status: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/bases/${knowledgeBaseId}/ingest/github`, {
-    accessToken,
-    method: "POST",
-    body: {
-      repo: input.repo,
-      path: input.path,
-      ref: input.ref ?? "main",
-      credential_id: input.credentialId ?? null,
-    },
-  });
-  return mapKnowledgeSourceRow(row, knowledgeBaseId, input.path);
-}
-
-export async function createKnowledgeBase(
-  accessToken: string,
-  name: string,
-): Promise<{ id: string; name: string }> {
-  return apiFetch<{ id: string; name: string }>("/admin/knowledge/bases", {
-    accessToken,
-    method: "POST",
-    body: { name, config: {} },
-  });
-}
-
-export async function updateKnowledgeBase(
-  accessToken: string,
-  knowledgeBaseId: string,
-  input: { name: string },
-): Promise<{ id: string; name: string }> {
-  return apiFetch<{ id: string; name: string }>(
-    `/admin/knowledge/bases/${knowledgeBaseId}`,
-    {
-      accessToken,
-      method: "PATCH",
-      body: { name: input.name },
-    },
-  );
-}
-
-export async function deleteKnowledgeBase(
-  accessToken: string,
-  knowledgeBaseId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/knowledge/bases/${knowledgeBaseId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function listKnowledgeBases(
-  accessToken: string,
-): Promise<Array<Pick<KnowledgeBaseSummary, "id" | "name">>> {
-  return apiFetch<Array<{ id: string; name: string }>>(
-    "/admin/knowledge/bases",
-    { accessToken },
-  );
-}
-
-function mapKnowledgeSource(row: {
-  id: string;
-  knowledge_base_id: string;
-  status: string;
-  uri: string;
-  metadata: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}): KnowledgeSource {
-  return {
-    id: row.id,
-    knowledgeBaseId: row.knowledge_base_id,
-    name: String(row.metadata.filename ?? row.uri.split("/").pop() ?? "source"),
-    mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-    byteSize: Number(row.metadata.bytes ?? 0),
-    status:
-      row.status === "queued" || row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function listKnowledgeSources(
-  accessToken: string,
-  knowledgeBaseId: string,
-): Promise<KnowledgeSource[]> {
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      knowledge_base_id: string;
-      status: string;
-      uri: string;
-      metadata: Record<string, unknown>;
-      created_at: string;
-      updated_at: string;
-    }>
-  >(`/admin/knowledge/bases/${knowledgeBaseId}/sources`, { accessToken });
-  return rows.map(mapKnowledgeSource);
-}
-
-export async function reindexKnowledgeSource(
-  accessToken: string,
-  sourceId: string,
-): Promise<KnowledgeSource> {
-  const row = await apiFetch<{
-    id: string;
-    knowledge_base_id: string;
-    status: string;
-    uri: string;
-    metadata: Record<string, unknown>;
-    created_at: string;
-    updated_at: string;
-  }>(`/admin/knowledge/sources/${sourceId}/reindex`, {
-    accessToken,
-    method: "POST",
-  });
-  return {
-    id: row.id,
-    knowledgeBaseId: row.knowledge_base_id,
-    name: String(row.metadata.filename ?? row.uri),
-    mimeType: String(row.metadata.content_type ?? "application/octet-stream"),
-    byteSize: Number(row.metadata.bytes ?? 0),
-    status:
-      row.status === "indexing"
-        ? "processing"
-        : (row.status as KnowledgeSource["status"]),
-    errorMessage:
-      typeof row.metadata.error_message === "string"
-        ? row.metadata.error_message
-        : null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export async function deleteKnowledgeSource(
-  accessToken: string,
-  sourceId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/knowledge/sources/${sourceId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function testKnowledgeSearch(
-  accessToken: string,
-  knowledgeBaseId: string,
-  query: string,
-): Promise<KnowledgeSearchResult[]> {
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      content: string;
-      score: number;
-      source_id: string;
-      metadata: Record<string, unknown>;
-    }>
-  >(`/admin/knowledge/bases/${knowledgeBaseId}/search`, {
-    accessToken,
-    method: "POST",
-    body: { query, top_k: 6 },
-  });
-  return rows.map((row) => ({
-    id: row.id,
-    content: row.content,
-    score: row.score,
-    sourceId: row.source_id,
-    metadata: row.metadata,
-  }));
 }
 
 export async function listAdminSessions(
@@ -2308,138 +2586,6 @@ export async function deleteUserVaultEntry(
   });
 }
 
-export async function sendOrgNotification(
-  accessToken: string,
-  input: { title: string; body: string; userId?: string | null },
-): Promise<NotificationSendResult> {
-  const row = await apiFetch<{
-    batch_id: string;
-    audience: NotificationAudience;
-    recipient_count: number;
-    title: string;
-  }>("/admin/notifications", {
-    accessToken,
-    method: "POST",
-    body: {
-      title: input.title,
-      body: input.body,
-      user_id: input.userId ?? null,
-    },
-  });
-  return {
-    batchId: row.batch_id,
-    audience: row.audience,
-    recipientCount: row.recipient_count,
-    title: row.title,
-  };
-}
-
-export async function listSentNotifications(
-  accessToken: string,
-): Promise<NotificationBatch[]> {
-  const rows = await apiFetch<
-    Array<{
-      batch_id: string;
-      title: string;
-      body: string;
-      audience: NotificationAudience;
-      created_by: string;
-      recipient_count: number;
-      created_at: string;
-    }>
-  >("/admin/notifications", { accessToken });
-  return rows.map((row) => ({
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    recipientCount: row.recipient_count,
-    createdAt: row.created_at,
-  }));
-}
-
-export async function listMyNotifications(
-  accessToken: string,
-  opts?: { unreadOnly?: boolean; limit?: number },
-): Promise<UserNotification[]> {
-  const params = new URLSearchParams();
-  if (opts?.unreadOnly) params.set("unread_only", "true");
-  if (opts?.limit != null) params.set("limit", String(opts.limit));
-  const qs = params.toString();
-  const rows = await apiFetch<
-    Array<{
-      id: string;
-      batch_id: string;
-      title: string;
-      body: string;
-      audience: NotificationAudience;
-      created_by: string;
-      read_at: string | null;
-      created_at: string;
-    }>
-  >(`/api/me/notifications${qs ? `?${qs}` : ""}`, { accessToken });
-  return rows.map((row) => ({
-    id: row.id,
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  }));
-}
-
-export async function getMyUnreadNotificationCount(
-  accessToken: string,
-): Promise<number> {
-  const row = await apiFetch<{ count: number }>(
-    "/api/me/notifications/unread-count",
-    { accessToken },
-  );
-  return row.count;
-}
-
-export async function markNotificationRead(
-  accessToken: string,
-  notificationId: string,
-): Promise<UserNotification> {
-  const row = await apiFetch<{
-    id: string;
-    batch_id: string;
-    title: string;
-    body: string;
-    audience: NotificationAudience;
-    created_by: string;
-    read_at: string | null;
-    created_at: string;
-  }>(`/api/me/notifications/${notificationId}/read`, {
-    accessToken,
-    method: "POST",
-  });
-  return {
-    id: row.id,
-    batchId: row.batch_id,
-    title: row.title,
-    body: row.body,
-    audience: row.audience,
-    createdBy: row.created_by,
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  };
-}
-
-export async function markAllNotificationsRead(
-  accessToken: string,
-): Promise<number> {
-  const row = await apiFetch<{ updated: number }>(
-    "/api/me/notifications/read-all",
-    { accessToken, method: "POST" },
-  );
-  return row.updated;
-}
-
 export type AdminVaultTarget = {
   userId: string;
   displayName: string;
@@ -2541,6 +2687,8 @@ export type ChannelProvider = "slack" | "telegram" | "whatsapp";
 export interface ChannelBinding {
   id: string;
   provider: ChannelProvider;
+  /** Where the provider must send this binding's events. */
+  webhookUrl: string;
   credentialId: string;
   targetType: "team" | "workflow";
   targetConfigId: string;
@@ -2557,6 +2705,7 @@ export async function listChannelBindings(
     Array<{
       id: string;
       provider: ChannelProvider;
+      webhook_url: string;
       credential_id: string;
       target_type: "team" | "workflow";
       target_config_id: string;
@@ -2569,6 +2718,7 @@ export async function listChannelBindings(
   return rows.map((row) => ({
     id: row.id,
     provider: row.provider,
+    webhookUrl: row.webhook_url,
     credentialId: row.credential_id,
     targetType: row.target_type,
     targetConfigId: row.target_config_id,
@@ -2593,6 +2743,7 @@ export async function createChannelBinding(
   const row = await apiFetch<{
     id: string;
     provider: ChannelProvider;
+    webhook_url: string;
     credential_id: string;
     target_type: "team" | "workflow";
     target_config_id: string;
@@ -2615,6 +2766,7 @@ export async function createChannelBinding(
   return {
     id: row.id,
     provider: row.provider,
+    webhookUrl: row.webhook_url,
     credentialId: row.credential_id,
     targetType: row.target_type,
     targetConfigId: row.target_config_id,
@@ -2640,95 +2792,6 @@ export async function deleteCredential(
   credentialId: string,
 ): Promise<void> {
   await apiFetch<void>(`/admin/credentials/${credentialId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export interface ServiceAccountSummary {
-  id: string;
-  name: string;
-  tokenPrefix: string;
-  scopes: string[];
-  createdBy: string;
-  lastUsedAt: string | null;
-  expiresAt: string | null;
-  revokedAt: string | null;
-  createdAt: string;
-}
-
-interface BackendServiceAccount {
-  id: string;
-  name: string;
-  token_prefix: string;
-  scopes: string[];
-  created_by: string;
-  last_used_at: string | null;
-  expires_at: string | null;
-  revoked_at: string | null;
-  created_at: string;
-}
-
-function mapServiceAccount(row: BackendServiceAccount): ServiceAccountSummary {
-  return {
-    id: row.id,
-    name: row.name,
-    tokenPrefix: row.token_prefix,
-    scopes: row.scopes,
-    createdBy: row.created_by,
-    lastUsedAt: row.last_used_at,
-    expiresAt: row.expires_at,
-    revokedAt: row.revoked_at,
-    createdAt: row.created_at,
-  };
-}
-
-export async function listServiceAccounts(
-  accessToken: string,
-): Promise<ServiceAccountSummary[]> {
-  const rows = await apiFetch<BackendServiceAccount[]>(
-    "/admin/service-accounts",
-    { accessToken },
-  );
-  return rows.map(mapServiceAccount);
-}
-
-export async function getServiceAccount(
-  accessToken: string,
-  accountId: string,
-): Promise<ServiceAccountSummary> {
-  return mapServiceAccount(
-    await apiFetch<BackendServiceAccount>(
-      `/admin/service-accounts/${accountId}`,
-      { accessToken },
-    ),
-  );
-}
-
-export async function createServiceAccount(
-  accessToken: string,
-  input: { name: string; scopes: string[]; expiresAt: string | null },
-): Promise<ServiceAccountSummary & { token: string }> {
-  const row = await apiFetch<BackendServiceAccount & { token: string }>(
-    "/admin/service-accounts",
-    {
-      accessToken,
-      method: "POST",
-      body: {
-        name: input.name,
-        scopes: input.scopes,
-        expires_at: input.expiresAt,
-      },
-    },
-  );
-  return { ...mapServiceAccount(row), token: row.token };
-}
-
-export async function revokeServiceAccount(
-  accessToken: string,
-  accountId: string,
-): Promise<void> {
-  await apiFetch<void>(`/admin/service-accounts/${accountId}`, {
     accessToken,
     method: "DELETE",
   });
@@ -2872,18 +2935,21 @@ export async function getTrace(
 }
 
 export type UserTraceSummary = TraceSummary & {
+  activityId: string | null;
   sessionTitle: string | null;
   targetName: string | null;
   error: string | null;
 };
 
 export type UserTraceDetail = TraceDetail & {
+  activityId: string | null;
   sessionTitle: string | null;
   targetName: string | null;
   error: string | null;
 };
 
 interface BackendUserTraceSummary extends BackendTraceSummary {
+  activity_id?: string | null;
   session_title: string | null;
   target_name: string | null;
   error: string | null;
@@ -2892,6 +2958,7 @@ interface BackendUserTraceSummary extends BackendTraceSummary {
 function mapUserTrace(row: BackendUserTraceSummary): UserTraceSummary {
   return {
     ...mapTrace(row),
+    activityId: row.activity_id ?? null,
     sessionTitle: row.session_title,
     targetName: row.target_name,
     error: row.error,
@@ -2966,6 +3033,7 @@ interface BackendToolDefinition {
   name: string;
   slug: string;
   description: string | null;
+  category?: string | null;
   kind: ToolDefinition["kind"];
   http_method: ToolDefinition["httpMethod"];
   base_url: string | null;
@@ -2992,6 +3060,7 @@ function mapToolDefinition(row: BackendToolDefinition): ToolDefinition {
     name: row.name,
     slug: row.slug,
     description: row.description ?? "",
+    category: row.category ?? null,
     kind: row.kind,
     httpMethod: row.http_method ?? null,
     baseUrl: row.base_url ?? null,
@@ -3018,6 +3087,8 @@ function backendToolDefinition(input: Omit<ToolDefinition, "id" | "createdAt" | 
     name: input.name,
     slug: input.slug,
     description: input.description || null,
+    // "" clears the category on the server.
+    category: input.category?.trim() ?? "",
     kind: input.kind,
     http_method: input.httpMethod,
     base_url: input.baseUrl,
@@ -3390,13 +3461,11 @@ export async function getPublicTenantBranding(
   const result = await apiFetch<{
     slug: string;
     name: string;
-    domain?: string;
     branding: Record<string, unknown>;
   }>(`/public/tenants/${tenantSlug}`, { accessToken: "public" });
   return {
     name: result.name,
     slug: result.slug,
-    domain: result.domain || "generic",
     primaryColor:
       typeof result.branding.primaryColor === "string"
         ? result.branding.primaryColor
@@ -3440,12 +3509,14 @@ export interface WorkspaceInfo {
   id: string;
   name: string;
   slug: string;
-  domain?: string;
   branding: Record<string, unknown>;
   email_inbound_domain?: string | null;
   user_id?: string;
-  role?: "platform_admin" | "tenant_admin" | "end_user";
+  role?: "platform_admin" | "tenant_admin" | "end_user" | "support_l1" | "support_l2" | "builder";
   can_administer?: boolean;
+  /** Admins and support_l1 / support_l2 users: may open the Support Tickets desk. */
+  can_support?: boolean;
+  can_build?: boolean;
   timezone?: string;
   tenant_timezone?: string;
 }
@@ -3476,8 +3547,8 @@ export async function getOnboardingStatus(
 
 export async function createSelfServeWorkspace(
   accessToken: string,
-  input: { name: string; slug: string; domain?: WorkspaceDomain },
-): Promise<WorkspaceInfo & { auth_org_id: string; is_active: boolean; domain: string }> {
+  input: { name: string; slug: string },
+): Promise<WorkspaceInfo & { auth_org_id: string; is_active: boolean }> {
   return apiFetch("/admin/onboarding/workspace", {
     accessToken,
     method: "POST",
@@ -3485,70 +3556,31 @@ export async function createSelfServeWorkspace(
   });
 }
 
-export interface DomainDashboardWidget {
+export interface WorkspaceDashboardWidget {
   id: string;
   label: string;
   value: string;
   hint: string;
   group?: string;
-  kind?: string;
-  columns?: string[];
-  rows?: Array<Record<string, string | number | boolean | null>>;
 }
 
-export interface DomainDeskBook {
-  id: string;
-  label: string;
-  tab: string;
-  /** "books" for the top-level nav; "bids" for the Bids sub-nav. */
-  group?: string;
-  via: string | null;
-  team_slug: string | null;
-  source: string | null;
-  columns: string[];
-  rows: Array<Record<string, string | number | boolean | null>>;
-  error: string | null;
-  empty_hint: string;
-}
-
-export interface DomainChatTarget {
+export interface WorkspaceChatTarget {
   id: string;
   slug: string;
   name: string;
   published: boolean;
 }
 
-export interface DomainBrokerTool {
-  id: string;
-  slug: string;
-  name: string;
-  kind: string;
-  active: boolean;
-  published: boolean;
-  connection_status: string;
-  via_team?: string;
-  via_team_name?: string;
-  via_agent?: string | null;
-}
-
-export interface DomainDashboard {
-  domain: WorkspaceDomain;
-  domain_label: string;
+export interface WorkspaceDashboardData {
   range_days: number;
   fetched_at: string;
-  widgets: DomainDashboardWidget[];
+  widgets: WorkspaceDashboardWidget[];
   quick_links: Array<{ label: string; href: string }>;
-  chat_targets: DomainChatTarget[];
-  broker_tools: DomainBrokerTool[];
-  desk_snapshot?: {
-    team: { id: string; slug: string; name: string } | null;
-    tools: DomainBrokerTool[];
-    widgets: DomainDashboardWidget[];
-    books?: DomainDeskBook[];
-    error: string | null;
-  } | null;
+  chat_targets: WorkspaceChatTarget[];
   metrics: MetricsDashboard;
   catalog: {
+    wings?: number;
+    active_wings?: number;
     agents: number;
     teams: number;
     workflows: number;
@@ -3556,1408 +3588,16 @@ export interface DomainDashboard {
     published_teams: number;
     published_workflows: number;
     pending_approvals: number;
-    team_slugs: string[];
-    workflow_slugs: string[];
-    teams_detail?: DomainChatTarget[];
+    teams_detail?: WorkspaceChatTarget[];
   };
 }
 
-export async function listWorkspaceDomains(
-  accessToken: string,
-): Promise<WorkspaceDomainOption[]> {
-  return apiFetch<WorkspaceDomainOption[]>("/admin/onboarding/domains", {
-    accessToken,
-  });
-}
-
-export async function getDomainDashboard(
+export async function getWorkspaceDashboard(
   accessToken: string,
   days = 30,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    days: String(days),
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/admin/domains/dashboard?${params}`, {
-    accessToken,
-  });
-}
-
-export interface SignalMetricRow {
-  id: string;
-  check_no?: number;
-  category?: string;
-  label: string;
-  value: number | null;
-  target: string;
-  rule: string;
-  tier: string;
-  passed: boolean | null;
-  gates_entry?: boolean;
-  hint?: string;
-}
-
-export type SignalEntryStatus = "ready" | "blocked" | "waiting";
-
-export interface SignalEntry {
-  side: string;
-  atm: number | null;
-  ce: number;
-  pe: number;
-  exit_pct: number;
-  label: string;
-  status?: SignalEntryStatus;
-  status_note?: string;
-}
-
-export interface SignalUnderlyingPreset {
-  label: string;
-  symbol: string;
-  strike_step: number;
-  fut_symbol?: string;
-  universe?: string;
-  lot_size?: number;
-}
-
-export interface SignalEngineAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  ce_symbol: string;
-  pe_symbol: string;
-  crude_symbol: string;
-  india_vix_symbol: string;
-  strike_step: number;
-  pcr: number | null;
-  max_pain: number | null;
-  ivp: number | null;
-  dow_change_pct: number | null;
-  oi_pct_chg?: number | null;
-  iv_chg?: number | null;
-  india_vix?: number | null;
-  fii_net?: number | null;
-  mock?: boolean;
-  engine_enabled?: boolean;
-}
-
-export interface SignalEngineConfigResponse {
-  config: SignalEngineAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  pinned_instruments?: string[];
-  tool_bound: boolean;
-  tool_slug: string | null;
-}
-
-export interface SignalEngineState {
-  metrics: SignalMetricRow[];
-  entry_ready: boolean;
-  entry: SignalEntry | null;
-  passed: number;
-  evaluable: number;
-  feed_source: string;
-  evaluated_at: number;
-  poll_ms: number;
-  broker_poll_ms?: number;
-  stream?: boolean;
-  mock?: boolean;
-  live: boolean;
-  has_broker: boolean;
-  engine_enabled?: boolean;
-  engine_active?: boolean;
-  /** True while a provisional Start snapshot is warming (SSE paint). */
-  engine_computing?: boolean;
-  /** Wall-clock ms when the snapshot was computed (worker / stream). */
-  computed_at_ms?: number;
-  /** Age of the snapshot in ms; null when computed_at_ms is unknown. */
-  data_age_ms?: number | null;
-  /** Server freshness window (ms); echoed for clients that want to display it. */
-  snapshot_fresh_ms?: number;
-  /** true when data_age_ms > snapshot_fresh_ms; null when age unknown. */
-  snapshot_stale?: boolean | null;
-  live_warnings: string[];
-  /**
-   * True when the engine is live/mock-off but underlying LTP is missing
-   * (auth failure, empty underlying, broker miss). Prefer this over regex
-   * on live_warnings for the Running / No quote badge.
-   */
-  live_quote_missing?: boolean;
-  /** True when the painted LTP is last close / previous session, not a live print. */
-  quote_stale?: boolean;
-  /** previous_close | session_close when quote_stale. */
-  quote_reference?: string | null;
-  team_slug: string;
-  underlying?: { symbol: string; label: string };
-  /** Resolved ATM options from the live feed (may auto-persist into config). */
-  ce_symbol?: string;
-  pe_symbol?: string;
-  atm?: number;
-  /** Live ticker health from the shared Kite hub (ws | rest). */
-  ticker?: {
-    connected?: boolean;
-    subscribed?: number;
-    last_tick_age_s?: number | null;
-    book_alive?: boolean;
-    path?: "ws" | "rest" | string;
-  };
-}
-
-export interface SignalPublishResult {
-  ok: boolean;
-  error?: string;
-  deduped?: boolean;
-  entry?: SignalEntry;
-  notification?: {
-    batch_id: string;
-    recipient_count: number;
-    title: string;
-    body: string;
-  };
-}
-
-export async function getSignalConfig(
-  accessToken: string,
-): Promise<SignalEngineConfigResponse> {
-  return apiFetch<SignalEngineConfigResponse>("/admin/signals/config", {
-    accessToken,
-  });
-}
-
-export async function patchSignalConfig(
-  accessToken: string,
-  config: Partial<SignalEngineAdminConfig>,
-): Promise<SignalEngineConfigResponse & { ok: boolean }> {
-  return apiFetch("/admin/signals/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export async function getSignalState(
-  accessToken: string,
-  /** Matrix row to read. Omit for the desk primary. */
-  instrument?: string | null,
-): Promise<SignalEngineState> {
-  const qs = instrument?.trim()
-    ? `?instrument=${encodeURIComponent(instrument.trim())}`
-    : "";
-  return apiFetch<SignalEngineState>(`/admin/signals/state${qs}`, {
-    accessToken,
-  });
-}
-
-export async function publishSignalEntry(
-  accessToken: string,
-  payload?: { title?: string; body?: string },
-): Promise<SignalPublishResult> {
-  return apiFetch<SignalPublishResult>("/admin/signals/publish", {
-    accessToken,
-    method: "POST",
-    body: payload && (payload.title || payload.body) ? payload : {},
-  });
-}
-
-export interface ParamChartAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  strike: number | null;
-  entry_ce_premium: number;
-  entry_pe_premium: number;
-  ce_symbol: string;
-  pe_symbol: string;
-  live_expiry_code?: string;
-  year: number;
-  month: number;
-  interval?: "1m" | "5m" | "15m" | "1H" | "1D" | "1W" | "1M" | string;
-}
-
-export interface ParamChartSharedMetric {
-  id: string;
-  check_no: number;
-  category: string;
-  label: string;
-  rule?: string | null;
-  hint?: string | null;
-}
-
-export interface ParamChartMetricValue {
-  id: string;
-  value?: unknown;
-  passed?: boolean | null;
-  label?: string | null;
-  category?: string | null;
-  check_no?: number | null;
-  hint?: string | null;
-}
-
-export interface ParamChartDay {
-  date: string;
-  day_index: number;
-  weekday: string;
-  open: number | null;
-  high: number | null;
-  low: number | null;
-  close: number | null;
-  volume?: number | null;
-  /** Day-over-day close change (for bottom Δ histogram). */
-  chg?: number | null;
-  ce: number | null;
-  pe: number | null;
-  total: number | null;
-  pct_vs_entry: number | null;
-  metrics: Record<string, ParamChartMetricValue>;
-  is_today?: boolean;
-}
-
-export interface ParamChartConfigResponse {
-  ok: boolean;
-  error?: string;
-  config: ParamChartAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  shared_metrics: ParamChartSharedMetric[];
-  live_strip_metrics?: ParamChartSharedMetric[];
-  shared_categories: string[];
-  intervals?: Array<{ id: string; label: string; kite?: string }>;
-  tool_bound: boolean;
-  has_broker: boolean;
-  team_ready: boolean;
-}
-
-export interface ParamChartMonthSnapshot {
-  ok: boolean;
-  error?: string;
-  building?: boolean;
-  /** SSE tick with today bars only — merge into the REST hist pack client-side. */
-  stream_patch?: boolean;
-  year: number;
-  month: number;
-  interval?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  strike?: number | null;
-  entry_ce_premium?: number;
-  entry_pe_premium?: number;
-  entry_total?: number;
-  ce_symbol?: string;
-  pe_symbol?: string;
-  fut_symbol?: string;
-  days: ParamChartDay[];
-  today?: string;
-  /** Calendar-day → shared checklist metrics (prefer over per-bar ``metrics``). */
-  metrics_by_day?: Record<string, Record<string, ParamChartMetricValue>>;
-  live_metrics?: Record<string, ParamChartMetricValue>;
-  config?: ParamChartAdminConfig;
-  shared_metrics?: ParamChartSharedMetric[];
-  live_strip_metrics?: ParamChartSharedMetric[];
-  shared_categories?: string[];
-  poll_ms?: number;
-  fetched_at?: number;
-  stream_interval_ms?: number;
-  data_source?: string;
-  kite?: {
-    source?: string;
-    spot_token?: number | null;
-    ce_token?: number | null;
-    pe_token?: number | null;
-    ohlc_days?: number;
-    premium_days?: number;
-    errors?: string[];
-  };
-  kite_live?: {
-    source?: string;
-    spot?: number | null;
-    ce?: number | null;
-    pe?: number | null;
-    error?: string | null;
-  };
-  stale?: boolean;
-}
-
-export async function getParamChartConfig(
-  accessToken: string,
-): Promise<ParamChartConfigResponse> {
-  return apiFetch<ParamChartConfigResponse>("/admin/param-chart/config", {
-    accessToken,
-  });
-}
-
-export async function patchParamChartConfig(
-  accessToken: string,
-  config: Partial<ParamChartAdminConfig>,
-): Promise<ParamChartConfigResponse> {
-  return apiFetch("/admin/param-chart/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export interface ParamChartExpiryChoice {
-  code: string;
-  expiry_date: string;
-  label: string;
-  fut_symbol?: string;
-  weekly?: boolean;
-}
-
-export interface ParamChartExpiriesResponse {
-  ok: boolean;
-  error?: string;
-  underlying_symbol?: string;
-  expiries: ParamChartExpiryChoice[];
-  default_code?: string | null;
-}
-
-export async function getParamChartExpiries(
-  accessToken: string,
-  underlying?: string | null,
-): Promise<ParamChartExpiriesResponse> {
-  const params = new URLSearchParams();
-  if (underlying?.trim()) params.set("underlying", underlying.trim());
-  const qs = params.toString();
-  return apiFetch<ParamChartExpiriesResponse>(
-    `/admin/param-chart/expiries${qs ? `?${qs}` : ""}`,
-    { accessToken },
-  );
-}
-
-export async function getParamChartMonth(
-  accessToken: string,
-  opts?: {
-    year?: number;
-    month?: number;
-    interval?: string;
-    /** Instrument to read. Omit for the tenant desk instrument. */
-    underlying?: string | null;
-    refresh?: boolean;
-    buildMissing?: boolean;
-  },
-): Promise<ParamChartMonthSnapshot> {
-  const params = new URLSearchParams();
-  if (opts?.year != null) params.set("year", String(opts.year));
-  if (opts?.month != null) params.set("month", String(opts.month));
-  if (opts?.interval) params.set("interval", opts.interval);
-  if (opts?.underlying?.trim()) params.set("underlying", opts.underlying.trim());
-  if (opts?.refresh) params.set("refresh", "true");
-  if (opts?.buildMissing === false) params.set("build_missing", "false");
-  const qs = params.toString();
-  return apiFetch<ParamChartMonthSnapshot>(
-    `/admin/param-chart/month${qs ? `?${qs}` : ""}`,
-    { accessToken },
-  );
-}
-
-export async function persistParamChartMetrics(
-  accessToken: string,
-): Promise<{
-  ok: boolean;
-  persisted?: boolean;
-  eod_at?: number;
-  metrics_persisted_at?: number;
-  day?: string | null;
-}> {
-  return apiFetch("/admin/param-chart/persist-metrics", {
-    accessToken,
-    method: "POST",
-    body: {},
-  });
-}
-
-export interface OptionsLabAdminConfig {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  mock: boolean;
-}
-
-export interface OptionsLabConfigResponse {
-  ok: boolean;
-  error?: string;
-  config: OptionsLabAdminConfig;
-  presets: SignalUnderlyingPreset[];
-  tool_bound: boolean;
-  has_broker: boolean;
-  team_ready: boolean;
-}
-
-export async function getOptionsLabConfig(
-  accessToken: string,
-): Promise<OptionsLabConfigResponse> {
-  return apiFetch<OptionsLabConfigResponse>("/admin/options-lab/config", {
-    accessToken,
-  });
-}
-
-export async function patchOptionsLabConfig(
-  accessToken: string,
-  config: Partial<OptionsLabAdminConfig>,
-): Promise<OptionsLabConfigResponse> {
-  return apiFetch("/admin/options-lab/config", {
-    accessToken,
-    method: "PATCH",
-    body: config,
-  });
-}
-
-export interface OptionsChainLeg {
-  symbol: string;
-  ltp: number | null;
-  oi: number | null;
-  volume: number | null;
-  iv: number | null;
-  delta: number | null;
-}
-
-export interface OptionsChainRow {
-  strike: number;
-  is_atm: boolean;
-  ce: OptionsChainLeg;
-  pe: OptionsChainLeg;
-}
-
-export interface OptionsOiChartRow {
-  strike: number;
-  is_atm: boolean;
-  ce_oi: number | null;
-  pe_oi: number | null;
-  ce_oi_chg: number | null;
-  pe_oi_chg: number | null;
-}
-
-export interface OptionsStraddlePoint {
-  t: number;
-  ce: number;
-  pe: number;
-  combined: number;
-  atm?: number | null;
-  strike?: number;
-}
-
-export interface OptionsIvPoint {
-  day: string;
-  iv: number;
-  t?: number;
-}
-
-export interface OptionsIvChart {
-  points: OptionsIvPoint[];
-  atm_iv: number | null;
-  ivp: number | null;
-  sample_days?: number;
-}
-
-export interface OptionsLabCharts {
-  oi: OptionsOiChartRow[];
-  oi_baseline_at?: number;
-  straddle: {
-    points: OptionsStraddlePoint[];
-    atm: number | null;
-    series?: Record<string, OptionsStraddlePoint[]>;
-    strikes?: number[];
-  };
-  iv?: OptionsIvChart;
-}
-
-export interface OptionsChainSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  spot: number | null;
-  atm: number | null;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  wings?: number;
-  fetched_at?: number;
-  poll_ms?: number;
-  stream?: boolean;
-  quote_source?: "ticker" | "rest" | string;
-  warnings?: string[];
-  summary?: {
-    pcr: number | null;
-    max_pain: number | null;
-    chain_ce_oi: number | null;
-    chain_pe_oi: number | null;
-    writer_grip_score: number | null;
-    atm_iv?: number | null;
-    ivp?: number | null;
-  };
-  rows?: OptionsChainRow[];
-  charts?: OptionsLabCharts;
-}
-
-export async function resetOptionsLabOiBaseline(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-oi-baseline", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export async function getOptionsChain(
-  accessToken: string,
-  wings = 15,
-  /** Pin one window to an instrument; omit to use the tenant desk config. */
-  underlying?: string | null,
-): Promise<OptionsChainSnapshot> {
-  const params = new URLSearchParams({ wings: String(wings) });
-  if (underlying?.trim()) params.set("underlying", underlying.trim());
-  return apiFetch<OptionsChainSnapshot>(`/admin/options-lab/chain?${params}`, {
-    accessToken,
-  });
-}
-
-export interface OptionsScreenerRow {
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step?: number | null;
-  universe?: string | null;
-  spot: number | null;
-  /** Day change vs previous close; null when the quote carried no close. */
-  change?: number | null;
-  change_pct?: number | null;
-  atm: number | null;
-  atm_iv: number | null;
-  straddle: number | null;
-  pcr: number | null;
-  max_pain: number | null;
-  chain_ce_oi: number | null;
-  chain_pe_oi: number | null;
-  oi_pct_chg: number | null;
-  iv_chg: number | null;
-  ivp: number | null;
-  /** Free-float market cap in ₹ crore (NSE). Null until the slow tier fills it. */
-  market_cap?: number | null;
-  /** Trailing P/E — per symbol for equities, index P/E for indices. */
-  pe_ratio?: number | null;
-  error: string | null;
-}
-
-export interface OptionsScreenerSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  universe?: string;
-  mode?: "fast" | "full" | string;
-  /** True when spot/ATM only — PCR/IV/OI still enriching. */
-  partial?: boolean;
-  fetched_at?: number;
-  warnings?: string[];
-  rows?: OptionsScreenerRow[];
-}
-
-export async function getOptionsScreener(
-  accessToken: string,
-  universe = "indices",
-  mode: "fast" | "full" = "full",
-  signal?: AbortSignal,
-): Promise<OptionsScreenerSnapshot> {
-  const params = new URLSearchParams({ universe, mode });
-  return apiFetch<OptionsScreenerSnapshot>(`/admin/options-lab/screener?${params}`, {
-    accessToken,
-    signal,
-  });
-}
-
-export interface OptionsLabFlowsPoint {
-  label: string;
-  day?: string | null;
-  fii_net: number | null;
-  dii_net: number | null;
-  mock?: boolean;
-}
-
-export interface OptionsLabFlowsSnapshot {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  fetched_at?: number;
-  fii_net?: number | null;
-  dii_net?: number | null;
-  advance_decline_ratio?: number | null;
-  series?: OptionsLabFlowsPoint[];
-  warnings?: string[];
-}
-
-export async function getOptionsLabFlows(
-  accessToken: string,
-): Promise<OptionsLabFlowsSnapshot> {
-  return apiFetch<OptionsLabFlowsSnapshot>(`/admin/options-lab/flows`, {
-    accessToken,
-  });
-}
-
-export interface OptionsLabGttRow {
-  trigger_id?: string | number | null;
-  status?: string | null;
-  type?: string | null;
-  trigger_values?: number[] | null;
-  tradingsymbol?: string | null;
-  symbols?: string[];
-  created_at?: string | null;
-}
-
-export interface OptionsLabGttsResponse {
-  ok: boolean;
-  error?: string;
-  mock?: boolean;
-  tool?: string;
-  team_slug?: string;
-  gtts?: OptionsLabGttRow[];
-  warnings?: string[];
-}
-
-export async function listOptionsLabGtts(
-  accessToken: string,
-): Promise<OptionsLabGttsResponse> {
-  return apiFetch<OptionsLabGttsResponse>(`/admin/options-lab/gtts`, {
-    accessToken,
-  });
-}
-
-export async function deleteOptionsLabGtt(
-  accessToken: string,
-  triggerId: string | number,
-): Promise<{ ok: boolean; error?: string; trigger_id?: string | number; warnings?: string[] }> {
-  return apiFetch(`/admin/options-lab/gtts/${encodeURIComponent(String(triggerId))}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function resetOptionsLabScreenerBaseline(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-screener-baseline", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export async function resetOptionsLabIvHistory(
-  accessToken: string,
-): Promise<{ ok: boolean }> {
-  return apiFetch("/admin/options-lab/reset-iv-history", {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export interface OptionsIvHistoryResponse {
-  ok: boolean;
-  error?: string;
-  symbol?: string;
-  mock?: boolean;
-  points?: OptionsIvPoint[];
-  atm_iv?: number | null;
-  ivp?: number | null;
-  sample_days?: number;
-}
-
-export async function getOptionsIvHistory(
-  accessToken: string,
-  symbol: string,
-): Promise<OptionsIvHistoryResponse> {
-  const params = new URLSearchParams({ symbol });
-  return apiFetch<OptionsIvHistoryResponse>(`/admin/options-lab/iv-history?${params}`, {
-    accessToken,
-  });
-}
-
-export interface OptionsPortfolioLeg {
-  id: string;
-  side: "buy" | "sell";
-  type: "CE" | "PE";
-  strike: number;
-  qty: number;
-  entry_premium: number;
-  symbol?: string;
-  unit?: "lots" | "shares";
-  current_premium?: number | null;
-  mtm?: number | null;
-  entry_cash?: number;
-}
-
-export interface OptionsPortfolio {
-  id: string;
-  name: string;
-  underlying_symbol: string;
-  underlying_label: string;
-  fut_symbol: string;
-  strike_step: number;
-  source: "manual" | "builder" | "kite_import";
-  created_at: number;
-  updated_at: number;
-  legs: OptionsPortfolioLeg[];
-}
-
-export interface OptionsPortfolioListResponse {
-  ok: boolean;
-  error?: string;
-  portfolios: OptionsPortfolio[];
-  count: number;
-}
-
-export interface OptionsPortfolioMarkSummary {
-  net_entry_cash: number;
-  net_current_value: number | null;
-  total_mtm: number;
-  missing_quotes: number;
-}
-
-export interface OptionsPortfolioMarkResponse {
-  ok: boolean;
-  error?: string;
-  portfolio_id?: string;
-  name?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  mock?: boolean;
-  marked_at?: number;
-  legs?: OptionsPortfolioLeg[];
-  summary?: OptionsPortfolioMarkSummary;
-}
-
-export interface OptionsPortfolioCreateInput {
-  name: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  source?: "manual" | "builder" | "kite_import";
-  legs: Array<{
-    id?: string;
-    side: "buy" | "sell";
-    type: "CE" | "PE";
-    strike: number;
-    qty?: number;
-    entry_premium: number;
-    symbol?: string;
-  }>;
-}
-
-export async function listOptionsPortfolios(
-  accessToken: string,
-): Promise<OptionsPortfolioListResponse> {
-  return apiFetch<OptionsPortfolioListResponse>("/admin/options-lab/portfolios", {
-    accessToken,
-  });
-}
-
-export async function createOptionsPortfolio(
-  accessToken: string,
-  payload: OptionsPortfolioCreateInput,
-): Promise<{ ok: boolean; error?: string; portfolio?: OptionsPortfolio }> {
-  return apiFetch("/admin/options-lab/portfolios", {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export interface OptionsPortfolioPatchInput {
-  name?: string;
-  underlying_symbol?: string;
-  underlying_label?: string;
-  fut_symbol?: string;
-  strike_step?: number;
-  legs?: OptionsPortfolioCreateInput["legs"];
-}
-
-export async function updateOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-  payload: OptionsPortfolioPatchInput,
-): Promise<{ ok: boolean; error?: string; portfolio?: OptionsPortfolio }> {
-  return apiFetch(`/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}`, {
-    accessToken,
-    method: "PATCH",
-    body: payload,
-  });
-}
-
-export async function deleteOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function markOptionsPortfolio(
-  accessToken: string,
-  portfolioId: string,
-): Promise<OptionsPortfolioMarkResponse> {
-  return apiFetch<OptionsPortfolioMarkResponse>(
-    `/admin/options-lab/portfolios/${encodeURIComponent(portfolioId)}/mark`,
-    { accessToken },
-  );
-}
-
-export async function importOptionsPortfolioFromKite(
-  accessToken: string,
-  name?: string,
-): Promise<{
-  ok: boolean;
-  error?: string;
-  portfolio?: OptionsPortfolio;
-  mark?: OptionsPortfolioMarkResponse;
-  warnings?: string[];
-}> {
-  return apiFetch("/admin/options-lab/portfolios/import-kite", {
-    accessToken,
-    method: "POST",
-    body: name ? { name } : {},
-  });
-}
-
-export type OptionsLabBrokerReconcileResponse = {
-  ok: boolean;
-  error?: string;
-  broker_ready?: boolean;
-  mock?: boolean;
-  margin?: {
-    available_cash?: number | null;
-    used_margin?: number | null;
-    net?: number | null;
-    span?: number | null;
-    exposure?: number | null;
-    option_premium?: number | null;
-    utilization_pct?: number | null;
-    source?: string | null;
-    ok?: boolean;
-  };
-  diff?: {
-    qty_unit?: string;
-    matched?: Array<{
-      symbol: string;
-      qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    broker_only?: Array<{
-      symbol: string;
-      broker_qty: number;
-      lab_qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    lab_only?: Array<{
-      symbol: string;
-      lab_qty: number;
-      broker_qty: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-    }>;
-    qty_mismatch?: Array<{
-      symbol: string;
-      broker_qty: number;
-      lab_qty: number;
-      delta: number;
-      broker_lots?: number;
-      lab_lots?: number;
-      broker_shares?: number;
-      lab_shares?: number;
-      lot_size?: number;
-      qty_unit?: string;
-      lab_unit?: string;
-      lab_unit_guess?: string;
-    }>;
-    summary?: {
-      broker_symbols: number;
-      lab_symbols: number;
-      matched: number;
-      broker_only: number;
-      lab_only: number;
-      qty_mismatch: number;
-      in_sync: boolean;
-      qty_unit?: string;
-    };
-    books?: Array<{
-      id?: string;
-      name?: string;
-      source?: string;
-      leg_count?: number;
-      symbols?: string[];
-    }>;
-    bots_open?: Array<{
-      id?: string;
-      name?: string;
-      mode?: string;
-      leg_count?: number;
-      symbols?: string[];
-    }>;
-    broker_legs?: Array<{
-      symbol?: string;
-      side?: string;
-      qty?: number;
-      type?: string;
-      strike?: number;
-    }>;
-  };
-  warnings?: string[];
-};
-
-export async function getOptionsLabBrokerReconcile(
-  accessToken: string,
-): Promise<OptionsLabBrokerReconcileResponse> {
-  return apiFetch("/admin/options-lab/broker-reconcile", { accessToken });
-}
-
-export type OptionsLabMarginResponse = {
-  ok: boolean;
-  error?: string;
-  source?: string;
-  funds_needed?: number | null;
-  margin_needed?: number | null;
-  margin_final?: number | null;
-  margin_available?: number | null;
-  lot_size?: number;
-  product?: string;
-  basket?: boolean;
-  estimated?: boolean;
-  warnings?: string[];
-};
-
-export async function postOptionsLabMargins(
-  accessToken: string,
-  body: {
-    legs: Array<{
-      id?: string;
-      side: string;
-      type?: string;
-      strike?: number;
-      qty: number;
-      entry_premium?: number;
-      premium?: number;
-      symbol?: string;
-    }>;
-    lot_size?: number;
-    product?: string;
-    underlying_symbol?: string;
-    heuristic?: { marginNeeded?: number; fundsNeeded?: number };
-    mock?: boolean;
-    basket?: boolean;
-  },
-): Promise<OptionsLabMarginResponse> {
-  return apiFetch<OptionsLabMarginResponse>("/admin/options-lab/margins", {
-    accessToken,
-    method: "POST",
-    body,
-  });
-}
-
-export type OptionsLabOrderResponse = {
-  ok: boolean;
-  partial?: boolean;
-  error?: string;
-  mock?: boolean;
-  tool?: string;
-  team_slug?: string;
-  basket?: boolean;
-  submitted_count?: number;
-  failed_count?: number;
-  orders?: Array<{
-    leg_index?: number;
-    symbol?: string;
-    side?: string;
-    quantity?: number;
-    status?: string;
-    order_id?: string | null;
-    error?: string;
-  }>;
-  gtts?: Array<{
-    leg_index?: number;
-    symbol?: string;
-    status?: string;
-    trigger_id?: string | number | null;
-    trigger_type?: string;
-    trigger_values?: number[];
-    error?: string;
-  }>;
-  errors?: string[];
-  warnings?: string[];
-  draft?: { ok?: boolean; portfolio?: OptionsPortfolio; error?: string };
-};
-
-export async function postOptionsLabOrders(
-  accessToken: string,
-  body: {
-    legs: Array<{
-      id?: string;
-      side: string;
-      type?: string;
-      strike?: number;
-      qty: number;
-      entry_premium?: number;
-      premium?: number;
-      symbol?: string;
-    }>;
-    confirm: boolean;
-    live?: boolean;
-    lot_size?: number;
-    product?: string;
-    order_type?: string;
-    name?: string;
-    underlying_symbol?: string;
-    save_draft?: boolean;
-    mock?: boolean;
-    stop_loss_pct?: number;
-    target_pct?: number;
-    basket?: boolean;
-  },
-): Promise<OptionsLabOrderResponse> {
-  return apiFetch<OptionsLabOrderResponse>("/admin/options-lab/orders", {
-    accessToken,
-    method: "POST",
-    body,
-  });
-}
-
-export interface OptionsLabBacktestLegInput {
-  id?: string;
-  side: "buy" | "sell";
-  type: "CE" | "PE";
-  strike: number;
-  qty?: number;
-  premium?: number;
-  entry_premium?: number;
-  symbol?: string;
-}
-
-export interface OptionsLabBacktestStats {
-  hit_rate: number;
-  avg_pnl: number;
-  path_trough: number;
-  path_peak: number;
-}
-
-export interface OptionsLabBacktestResult {
-  fidelity: string;
-  days: number;
-  shock_pct: number;
-  path_bias: string;
-  spot: number;
-  shocks: Array<{
-    day: number;
-    up: number;
-    down: number;
-    path_spot: number;
-    pnl_up: number;
-    pnl_down: number;
-    pnl_path: number;
-  }>;
-  equity: Array<{ day: number; equity: number }>;
-  stats: OptionsLabBacktestStats;
-}
-
-export interface OptionsLabBacktestSummaryRow {
-  id?: string;
-  name?: string;
-  created_at?: number;
-  updated_at?: number;
-  fidelity?: string;
-  underlying_symbol?: string | null;
-  params?: {
-    days?: number;
-    shock_pct?: number;
-    path_bias?: string;
-    strike_step?: number | null;
-  };
-  stats?: OptionsLabBacktestStats;
-  leg_count?: number;
-}
-
-export interface OptionsLabBacktestRecord extends OptionsLabBacktestSummaryRow {
-  spot?: number;
-  legs?: OptionsLabBacktestLegInput[];
-  result?: OptionsLabBacktestResult;
-  underlying_label?: string | null;
-  source?: string;
-}
-
-export async function listOptionsLabBacktests(
-  accessToken: string,
-): Promise<{
-  ok: boolean;
-  backtests?: OptionsLabBacktestSummaryRow[];
-  count?: number;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/backtests`, { accessToken });
-}
-
-export async function createOptionsLabBacktest(
-  accessToken: string,
-  payload: {
-    name?: string;
-    legs: OptionsLabBacktestLegInput[];
-    spot: number;
-    days?: number;
-    shock_pct?: number;
-    path_bias?: string;
-    strike_step?: number;
-    underlying_symbol?: string;
-    underlying_label?: string;
-    use_historical?: boolean;
-    use_marks?: boolean;
-    iv_pct?: number;
-    entry_dte?: number;
-    closes?: number[];
-  },
-): Promise<{
-  ok: boolean;
-  backtest?: OptionsLabBacktestRecord;
-  error?: string;
-  warnings?: string[];
-}> {
-  return apiFetch(`/admin/options-lab/backtests`, {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export async function getOptionsLabBacktest(
-  accessToken: string,
-  backtestId: string,
-): Promise<{ ok: boolean; backtest?: OptionsLabBacktestRecord; error?: string }> {
-  return apiFetch(`/admin/options-lab/backtests/${encodeURIComponent(backtestId)}`, {
-    accessToken,
-  });
-}
-
-export async function deleteOptionsLabBacktest(
-  accessToken: string,
-  backtestId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/backtests/${encodeURIComponent(backtestId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function summarizeOptionsLabBacktests(
-  accessToken: string,
-  payload?: { ids?: string[]; limit?: number },
-): Promise<{
-  ok: boolean;
-  count?: number;
-  runs?: Array<{
-    id?: string;
-    name?: string;
-    hit_rate?: number;
-    avg_pnl?: number;
-    path_trough?: number;
-    path_peak?: number;
-    days?: number;
-    fidelity?: string;
-  }>;
-  stats?: {
-    avg_hit_rate: number;
-    avg_pnl: number;
-    avg_path_trough: number;
-    avg_path_peak: number;
-  } | null;
-  correlations?: Array<{
-    a?: string;
-    b?: string;
-    a_name?: string;
-    b_name?: string;
-    corr?: number;
-  }>;
-  note?: string;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/backtests/summary`, {
-    accessToken,
-    method: "POST",
-    body: payload ?? {},
-  });
-}
-
-export interface OptionsLabBotEntry {
-  min_ivp?: number | null;
-  max_ivp?: number | null;
-  min_pcr?: number | null;
-  max_pcr?: number | null;
-  max_dte?: number | null;
-}
-
-export interface OptionsLabBotSchedule {
-  days?: number[];
-  window_start?: string;
-  window_end?: string;
-}
-
-export interface OptionsLabBot {
-  id: string;
-  name: string;
-  enabled: boolean;
-  kill?: boolean;
-  mode: "paper" | "live";
-  template?: string | null;
-  backtest_id?: string | null;
-  underlying_symbol?: string | null;
-  profit_pct?: number;
-  stop_pct?: number;
-  avoid_events?: boolean;
-  max_dte_hold?: number | null;
-  schedule?: OptionsLabBotSchedule;
-  entry?: OptionsLabBotEntry;
-  cooldown_sec?: number;
-  max_runs_per_day?: number;
-  runs_today?: number;
-  runs_today_date?: string | null;
-  last_run_at?: number | null;
-  last_run_message?: string | null;
-  open_position?: boolean;
-  log?: Array<{ ts: number; ok: boolean; auto?: boolean; message: string }>;
-  created_at?: number;
-  updated_at?: number;
-  source?: string;
-  leg_count?: number;
-}
-
-export type OptionsLabBotInput = {
-  name?: string;
-  enabled?: boolean;
-  kill?: boolean;
-  mode?: "paper" | "live";
-  template?: string | null;
-  backtest_id?: string | null;
-  underlying_symbol?: string | null;
-  width_steps?: number;
-  profit_pct?: number;
-  stop_pct?: number;
-  avoid_events?: boolean;
-  max_dte_hold?: number | null;
-  clear_open_position?: boolean;
-  schedule?: OptionsLabBotSchedule;
-  entry?: OptionsLabBotEntry;
-  cooldown_sec?: number;
-  max_runs_per_day?: number;
-  source?: string;
-};
-
-export async function listOptionsLabBots(accessToken: string): Promise<{
-  ok: boolean;
-  bots?: OptionsLabBot[];
-  count?: number;
-  armed_paper?: number;
-  worker_enabled?: boolean;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/bots`, { accessToken });
-}
-
-export async function createOptionsLabBot(
-  accessToken: string,
-  payload: OptionsLabBotInput,
-): Promise<{ ok: boolean; bot?: OptionsLabBot; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots`, {
-    accessToken,
-    method: "POST",
-    body: payload,
-  });
-}
-
-export async function updateOptionsLabBot(
-  accessToken: string,
-  botId: string,
-  payload: OptionsLabBotInput,
-): Promise<{ ok: boolean; bot?: OptionsLabBot; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}`, {
-    accessToken,
-    method: "PATCH",
-    body: payload,
-  });
-}
-
-export async function deleteOptionsLabBot(
-  accessToken: string,
-  botId: string,
-): Promise<{ ok: boolean; error?: string }> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
-export async function runOptionsLabBot(
-  accessToken: string,
-  botId: string,
-  payload?: { confirm?: boolean; auto?: boolean },
-): Promise<{
-  ok: boolean;
-  skipped?: boolean;
-  message?: string;
-  error?: string;
-  bot?: OptionsLabBot;
-  mock?: boolean;
-  tool?: string;
-  submitted_count?: number;
-}> {
-  return apiFetch(`/admin/options-lab/bots/${encodeURIComponent(botId)}/run`, {
-    accessToken,
-    method: "POST",
-    body: payload ?? { confirm: true },
-  });
-}
-
-export async function evaluateOptionsLabBots(accessToken: string): Promise<{
-  ok: boolean;
-  results?: Array<Record<string, unknown>>;
-  count?: number;
-  error?: string;
-}> {
-  return apiFetch(`/admin/options-lab/bots/evaluate`, {
-    accessToken,
-    method: "POST",
-    body: {},
-  });
-}
-
-export async function getCustomerDesk(
-  accessToken: string,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/api/desk?${params}`, { accessToken });
-}
-
-export async function getAdminDesk(
-  accessToken: string,
-  deskSnapshot = false,
-): Promise<DomainDashboard> {
-  const params = new URLSearchParams({
-    desk_snapshot: deskSnapshot ? "true" : "false",
-  });
-  return apiFetch<DomainDashboard>(`/admin/domains/desk?${params}`, {
+): Promise<WorkspaceDashboardData> {
+  const params = new URLSearchParams({ days: String(days) });
+  return apiFetch<WorkspaceDashboardData>(`/admin/dashboard?${params}`, {
     accessToken,
   });
 }
@@ -5137,120 +3777,6 @@ export function getMetrics(
   });
 }
 
-export interface ScheduleTarget {
-  target_type: "team" | "workflow";
-  target_id: string;
-  version_id: string;
-  name: string;
-  slug: string;
-}
-
-export interface ScheduleRun {
-  id: string;
-  trigger: "manual" | "cron";
-  status: "running" | "completed" | "error";
-  session_id: string;
-  run_id: string | null;
-  error: string | null;
-  started_at: string;
-  completed_at: string | null;
-}
-
-export interface AgentSchedule {
-  id: string;
-  name: string;
-  cron_expression: string;
-  timezone: string;
-  enabled: boolean;
-  target_type: ScheduleTarget["target_type"];
-  target_id: string;
-  version_id: string;
-  message: string;
-  input_payload: Record<string, unknown>;
-  last_run_at: string | null;
-  next_run_at: string | null;
-  last_status: "running" | "queued" | "completed" | "error" | null;
-  last_error: string | null;
-  created_at: string;
-  updated_at: string;
-  runs: ScheduleRun[];
-}
-
-export function listSchedules(accessToken: string): Promise<AgentSchedule[]> {
-  return apiFetch<AgentSchedule[]>("/api/admin/schedules", { accessToken });
-}
-
-export function listScheduleTargets(accessToken: string): Promise<ScheduleTarget[]> {
-  return apiFetch<ScheduleTarget[]>("/api/admin/schedules/targets/catalog", {
-    accessToken,
-  });
-}
-
-export function createSchedule(
-  accessToken: string,
-  input: Omit<
-    AgentSchedule,
-    | "id"
-    | "last_run_at"
-    | "next_run_at"
-    | "last_status"
-    | "last_error"
-    | "created_at"
-    | "updated_at"
-    | "runs"
-  >,
-): Promise<AgentSchedule> {
-  return apiFetch<AgentSchedule>("/api/admin/schedules", {
-    accessToken,
-    method: "POST",
-    body: input,
-  });
-}
-
-export function updateSchedule(
-  accessToken: string,
-  scheduleId: string,
-  input: Partial<Parameters<typeof createSchedule>[1]>,
-): Promise<AgentSchedule> {
-  return apiFetch<AgentSchedule>(`/api/admin/schedules/${scheduleId}`, {
-    accessToken,
-    method: "PATCH",
-    body: input,
-  });
-}
-
-export function setScheduleEnabled(
-  accessToken: string,
-  scheduleId: string,
-  enabled: boolean,
-): Promise<AgentSchedule> {
-  return apiFetch<AgentSchedule>(`/api/admin/schedules/${scheduleId}/state`, {
-    accessToken,
-    method: "POST",
-    body: { enabled },
-  });
-}
-
-export function runScheduleNow(
-  accessToken: string,
-  scheduleId: string,
-): Promise<ScheduleRun> {
-  return apiFetch<ScheduleRun>(`/api/admin/schedules/${scheduleId}/run`, {
-    accessToken,
-    method: "POST",
-  });
-}
-
-export async function deleteSchedule(
-  accessToken: string,
-  scheduleId: string,
-): Promise<void> {
-  await apiFetch<void>(`/api/admin/schedules/${scheduleId}`, {
-    accessToken,
-    method: "DELETE",
-  });
-}
-
 export interface McpServerSettings {
   enabled: boolean;
   status: "ready" | "disabled";
@@ -5284,7 +3810,6 @@ interface BackendPlatformTenant {
   name: string;
   slug: string;
   auth_org_id: string;
-  domain?: string;
   branding: Record<string, unknown>;
   timezone?: string;
   is_active: boolean;
@@ -5310,7 +3835,6 @@ function mapPlatformTenant(row: BackendPlatformTenant): PlatformTenant {
     name: row.name,
     slug: row.slug,
     authOrgId: row.auth_org_id,
-    domain: row.domain || "generic",
     branding: row.branding,
     timezone: row.timezone || "UTC",
     isActive: row.is_active,
@@ -5337,7 +3861,6 @@ export async function createPlatformTenant(
     slug: string;
     authOrgId: string;
     timezone?: string;
-    domain?: WorkspaceDomain;
     ownerEmail: string;
     ownerDisplayName?: string;
     ownerPassword: string;
@@ -5354,7 +3877,6 @@ export async function createPlatformTenant(
         slug: input.slug,
         auth_org_id: input.authOrgId,
         timezone: input.timezone || "UTC",
-        domain: input.domain || "generic",
         owner_email: input.ownerEmail,
         owner_display_name: input.ownerDisplayName || undefined,
         owner_password: input.ownerPassword,
@@ -5428,7 +3950,6 @@ export interface PlatformCatalogItem {
   slug: string;
   kind: "team" | "workflow";
   status: "draft" | "published";
-  domain: string;
 }
 
 export async function listPlatformTenantCatalog(
@@ -5442,7 +3963,6 @@ export async function listPlatformTenantCatalog(
       slug: string;
       kind: "team" | "workflow";
       status: "draft" | "published";
-      domain?: string;
     }>
   >(`/admin/platform/tenants/${tenantId}/catalog`, { accessToken });
   return rows.map((row) => ({
@@ -5451,7 +3971,6 @@ export async function listPlatformTenantCatalog(
     slug: row.slug,
     kind: row.kind,
     status: row.status,
-    domain: row.domain || "generic",
   }));
 }
 
@@ -5790,4 +4309,21 @@ export async function grantPlatformTenantCredits(
     subscriptionStatus: row.subscription_status,
     planId: row.plan_id,
   };
+}
+
+/**
+ * Open a team or flow to anyone with the link (public chat page, website
+ * embed, inbound email), or close it. Workspace admins only.
+ */
+export async function setPublicAccess(
+  accessToken: string,
+  kind: "teams" | "workflows",
+  id: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const row = await apiFetch<{ public_access?: boolean }>(
+    `/admin/${kind}/${encodeURIComponent(id)}`,
+    { accessToken, method: "PATCH", body: { public_access: enabled } },
+  );
+  return Boolean(row.public_access);
 }

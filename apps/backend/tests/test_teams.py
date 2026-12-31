@@ -212,6 +212,48 @@ async def test_team_tool_bindings_persist_and_factory_attaches(session, tenant_a
     assert team.kwargs["tools"] == [{"name": "web_search", "config": {"max_results": 3}}]
 
 
+
+@pytest.mark.asyncio
+async def test_team_tools_needing_approval_stay_gated(session, tenant_a, monkeypatch):
+    """Agno teams ignore the approval marker on plain functions; the factory converts them."""
+    from agno.tools.function import Function
+
+    from app.tools.registry import approval
+
+    repo = TeamRepository(session, tenant_a)
+    config = await repo.create_config(slug="gated", name="Gated")
+    version = await repo.create_draft(
+        config_id=config.id,
+        instructions="Refund when asked",
+        mode="coordinate",
+        model_id="openai:gpt-4.1-mini",
+        temperature=0.2,
+        member_config_ids=[],
+        tools=[{"tool_key": "web_search", "config": {}}],
+    )
+    await repo.publish(version.id)
+
+    async def refund(order_id: str) -> str:
+        """Refund an order."""
+        return order_id
+
+    class FakeTeam:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.id = kwargs["id"]
+
+    async def fake_build_tool(self, binding, **_kwargs):
+        return approval(refund)
+
+    monkeypatch.setattr("app.agent_runtime.factory.Team", FakeTeam)
+    monkeypatch.setattr("app.agent_runtime.factory.OpenAIChat", lambda **kw: kw)
+    monkeypatch.setattr(AgentFactoryService, "_build_tool", fake_build_tool)
+    factory = TeamFactoryService(AgentFactoryService(session, tenant_a, allowed_hosts=set()))
+    team = await factory.create(TeamRuntimeRequest(version_id=version.id, session_id="gated"))
+    (tool,) = team.kwargs["tools"]
+    assert isinstance(tool, Function)
+    assert tool.name == "refund" and tool.requires_confirmation is True
+
 @pytest.mark.asyncio
 async def test_leader_only_team_publish_and_factory(session, tenant_a, monkeypatch):
     repo = TeamRepository(session, tenant_a)
@@ -321,7 +363,7 @@ async def test_team_factory_skips_unusable_mcp_and_keeps_other_tools(
     assert "web_search" in names
     assert len(team.kwargs["tools"]) == 1
     assert "Skipped MCP tool 'GrowMCP'" in team.kwargs["instructions"]
-    assert "groww_toolkit" in team.kwargs["instructions"]
+    assert "reconnect its credential" in team.kwargs["instructions"]
     assert team._saas_metadata["skipped_tools"]
 
 

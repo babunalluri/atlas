@@ -1,13 +1,15 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClassName } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Field";
+import { AgentGenerateDialog } from "@/components/agent-builder/AgentGenerateDialog";
+import { AgentTestDialog } from "@/components/agent-builder/AgentSettingsSection";
 import {
   CatalogControls,
   DEFAULT_CATALOG_QUERY,
+  withoutRemoved,
   type CatalogQuery,
 } from "@/components/ui/CatalogControls";
 import {
@@ -16,6 +18,7 @@ import {
   PlusIcon,
   HistoryIcon,
   PencilIcon,
+  PlayIcon,
   TrashIcon,
 } from "@/components/ui/icons";
 import {
@@ -27,6 +30,7 @@ import {
   deleteAgent,
   getAgentVersion,
   listAgentCatalog,
+  listAgentCategories,
   listAgentVersions,
   restoreAgentVersion,
 } from "@/lib/api/admin";
@@ -40,16 +44,30 @@ function statusTone(status: AgentSummary["status"]) {
   return "warning" as const;
 }
 
-function toSummary(agent: AgentConfig): AgentSummary {
+/** "1 python · 2 http", or "" when the agent has no tools. */
+export function toolKindsSummary(kinds: Record<string, number> | undefined): string {
+  return Object.entries(kinds ?? {})
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([kind, count]) => `${count} ${kind}`)
+    .join(" · ");
+}
+
+/** The category filter: every agent, agents with no category, or one category. */
+const ALL_CATEGORIES = "__all__";
+
+function toSummary(agent: AgentConfig, previous?: AgentSummary): AgentSummary {
   return {
+    ...previous,
     id: agent.id,
     name: agent.name,
     slug: agent.slug,
     status: agent.status,
     model: agent.model,
-    domain: agent.domain,
     updatedAt: agent.updatedAt,
     publishedVersion: agent.publishedVersion,
+    description: agent.description,
+    category: agent.category,
   };
 }
 
@@ -65,8 +83,14 @@ export function AgentList({
   const [pageData, setPageData] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  // Deleted here: kept out of any list that was already loading.
+  const removedIds = useRef<Set<string>>(new Set());
   const [cloningIds, setCloningIds] = useState<Set<string>>(() => new Set());
   const skipInitialFetch = useRef(true);
+  const [category, setCategory] = useState<string>(ALL_CATEGORIES);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [testingAgent, setTestingAgent] = useState<AgentSummary | null>(null);
+  const [generating, setGenerating] = useState(false);
 
   const [versionsAgent, setVersionsAgent] = useState<AgentSummary | null>(null);
   const [versions, setVersions] = useState<VersionHistoryItem[]>([]);
@@ -93,11 +117,12 @@ export function AgentList({
           const next = await listAgentCatalog(await getAccessToken(), {
             q: query.q,
             status: query.status,
+            ...(category === ALL_CATEGORIES ? {} : { category }),
             page: query.page,
             pageSize: query.pageSize,
           });
           if (cancelled) return;
-          setPageData(next);
+          setPageData(withoutRemoved(next, removedIds.current));
           setError(null);
         } catch (reason) {
           if (!cancelled) {
@@ -114,7 +139,22 @@ export function AgentList({
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [getAccessToken, query]);
+  }, [getAccessToken, query, category]);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listAgentCategories(await getAccessToken());
+        if (live) setCategories(found);
+      } catch {
+        // The filter just lists fewer choices.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
 
   function closeVersions() {
     setVersionsAgent(null);
@@ -199,7 +239,7 @@ export function AgentList({
         versionsAgent.id,
         version.id,
       );
-      const summary = toSummary(restored);
+      const summary = toSummary(restored, versionsAgent);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.map((item) =>
@@ -235,7 +275,7 @@ export function AgentList({
         version.id,
         { asDraft: true },
       );
-      const summary = toSummary(restored);
+      const summary = toSummary(restored, versionsAgent);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.map((item) =>
@@ -282,6 +322,7 @@ export function AgentList({
     setError(null);
     try {
       await deleteAgent(await getAccessToken(), agent.id);
+      removedIds.current.add(agent.id);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.id !== agent.id),
@@ -314,13 +355,18 @@ export function AgentList({
             Build one specialist, add tools, then publish.
           </p>
         </div>
-        <Link
-          href="/admin/agents/new"
-          className={buttonClassName({ variant: "accent" })}
-        >
-          <PlusIcon />
-          Create
-        </Link>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => setGenerating(true)}>
+            Generate with AI
+          </Button>
+          <Link
+            href="/admin/agents/new"
+            className={buttonClassName({ variant: "accent" })}
+          >
+            <PlusIcon />
+            Create
+          </Link>
+        </div>
       </header>
       {error ? <p className="text-sm text-rose">{error}</p> : null}
 
@@ -332,9 +378,32 @@ export function AgentList({
           loading={loading}
           onChange={setQuery}
         />
+        <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+          <span className="text-xs text-slate-muted">Category</span>
+          <div className="w-48">
+            <Select
+              aria-label="Filter by category"
+              value={category}
+              onChange={(event) => {
+                setCategory(event.target.value);
+                setQuery((current) => ({ ...current, page: 1 }));
+              }}
+            >
+              <option value={ALL_CATEGORIES}>All categories</option>
+              <option value="">No category</option>
+              {categories.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
         <div className="hidden items-center gap-3 border-b border-line px-4 py-2 md:flex">
-          <div className="grid min-w-0 flex-1 grid-cols-[1.4fr_0.7fr_0.7fr_0.6fr] gap-3">
+          <div className="grid min-w-0 flex-1 grid-cols-[1.4fr_0.6fr_0.7fr_0.7fr_0.7fr_0.6fr] gap-3">
             <span className="th-label">Name</span>
+            <span className="th-label">Category</span>
+            <span className="th-label">Tools</span>
             <span className="th-label">Model</span>
             <span className="th-label">Status</span>
             <span className="th-label text-right">Updated</span>
@@ -347,14 +416,23 @@ export function AgentList({
               <div className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-mist/70">
                 <Link
                   href={`/admin/agents/${agent.id}`}
-                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.4fr_0.7fr_0.7fr_0.6fr]"
+                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.4fr_0.6fr_0.7fr_0.7fr_0.7fr_0.6fr]"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{agent.name}</p>
-                    <p className="mono-cell truncate text-slate-muted">
-                      /{agent.slug}
+                    <p
+                      className="truncate text-xs text-slate-muted"
+                      title={agent.description || undefined}
+                    >
+                      {agent.description ? agent.description : <span className="mono-cell">/{agent.slug}</span>}
                     </p>
                   </div>
+                  <p className="truncate text-sm text-ink-soft">
+                    {agent.category ?? <span className="text-slate-muted">—</span>}
+                  </p>
+                  <p className="mono-cell truncate text-ink-soft" title={toolKindsSummary(agent.toolKinds) || undefined}>
+                    {toolKindsSummary(agent.toolKinds) || <span className="text-slate-muted">none</span>}
+                  </p>
                   <p className="mono-cell text-ink-soft">{agent.model}</p>
                   <div className="flex items-center gap-2">
                     <Badge dot tone={statusTone(agent.status)}>
@@ -382,6 +460,15 @@ export function AgentList({
                   >
                     <PencilIcon />
                   </Link>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Test ${agent.name}`}
+                    title="Test"
+                    onClick={() => setTestingAgent(agent)}
+                  >
+                    <PlayIcon />
+                  </Button>
                   <Button
                     size="icon"
                     variant="ghost"
@@ -417,13 +504,30 @@ export function AgentList({
           ))}
           {pageData.items.length === 0 ? (
             <li className="px-4 py-10 text-center text-sm text-slate-muted">
-              {query.q || query.status !== "all"
+              {query.q || query.status !== "all" || category !== ALL_CATEGORIES
                 ? "No agents match this search."
                 : "No agents yet — create one above."}
             </li>
           ) : null}
         </ul>
       </section>
+
+      {testingAgent ? (
+        <AgentTestDialog
+          agentId={testingAgent.id}
+          agentName={testingAgent.name}
+          hasPublished={Boolean(testingAgent.publishedVersion)}
+          unsaved={false}
+          onClose={() => setTestingAgent(null)}
+        />
+      ) : null}
+
+      {generating ? (
+        <AgentGenerateDialog
+          onClose={() => setGenerating(false)}
+          onCreated={(agent) => router.push(`/admin/agents/${agent.id}`)}
+        />
+      ) : null}
 
       {versionsAgent ? (
         <div

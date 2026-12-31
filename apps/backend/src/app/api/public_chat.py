@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Form, Header, HTTPException, Request
@@ -37,6 +38,7 @@ from app.db.repositories import (
     WorkflowRepository,
 )
 from app.db.session import SessionFactory
+from app.public_access import is_public
 from app.tenancy.context import TenantContext, set_tenant_context
 
 logger = get_logger(__name__)
@@ -46,8 +48,15 @@ router = APIRouter(prefix="/public", tags=["public-chat"])
 _GUEST_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 
 
+# Guests the server names for its own channels (email and chat apps): "<channel>_<hash>".
+# A browser may not pick one of these, or it would run as that channel's sender.
+SERVER_GUEST_PREFIXES = ("mail_", "slack_", "telegram_", "whatsapp_")
+
+
 def _guest_user_id(raw: str | None, *, fallback_host: str) -> str:
     candidate = (raw or "").strip()
+    if candidate.lower().startswith(SERVER_GUEST_PREFIXES):
+        raise HTTPException(status_code=400, detail="Invalid guest id")
     if candidate and _GUEST_ID_RE.match(candidate):
         return f"guest:{candidate}"
     host = re.sub(r"[^a-zA-Z0-9_.-]", "_", fallback_host)[:48] or "anon"
@@ -89,21 +98,56 @@ def _attach_identity(runtime: Any, session: Any, context: TenantContext) -> None
     attach_identity_tools(runtime, session, context)
 
 
+@dataclass(frozen=True)
+class PublicSlots:
+    """The concurrency slots one public run holds; give them back when it ends."""
+
+    keys: tuple[str, ...]
+
+    async def release(self) -> None:
+        for key in self.keys:
+            await limiter.async_release(key)
+
+
 async def _rate_limit_public_chat(
     *,
     tenant_id: uuid.UUID,
     guest_user_id: str,
-    client_host: str,
-) -> None:
+    client_host: str | None = None,
+    channel: str | None = None,
+) -> PublicSlots:
+    """Count a public run against its guest and its source, and hold its slots.
+
+    A browser's source is its IP (``client_host``). A channel's (email, AgentMail, Slack,
+    Telegram, WhatsApp) is the org's own bucket for that channel: every delivery comes
+    from the provider's few addresses, so their IP would put all senders of every org in
+    one bucket. One source may hold only part of the org's slots, so a flood from one
+    address, or one channel, can't take every run the org has.
+    """
+    if (client_host is None) == (channel is None):
+        raise ValueError("Give exactly one of client_host or channel")
     settings = get_settings()
     per_guest = max(1, settings.public_chat_rate_limit_per_minute)
-    per_ip = max(per_guest, settings.public_chat_rate_limit_per_minute * 3)
+    total = max(1, settings.tenant_concurrency_limit)
+    if channel is not None:
+        source = f"channel:{tenant_id}:{channel}"
+        per_source = max(per_guest, settings.public_channel_rate_limit_per_minute)
+        source_slots = max(1, total // 2)
+    else:
+        source = f"ip:{client_host}"
+        per_source = max(per_guest, settings.public_chat_rate_limit_per_minute * 3)
+        source_slots = max(1, min(total, settings.public_chat_ip_concurrency))
     await limiter.async_hit(f"public-chat:guest:{tenant_id}:{guest_user_id}", limit=per_guest)
-    await limiter.async_hit(f"public-chat:ip:{client_host}", limit=per_ip)
-    await limiter.async_acquire(
-        f"public-chat:concurrency:{tenant_id}",
-        limit=settings.tenant_concurrency_limit,
-    )
+    await limiter.async_hit(f"public-chat:{source}", limit=per_source)
+    source_key = f"public-chat:concurrency:{tenant_id}:{source}"
+    tenant_key = f"public-chat:concurrency:{tenant_id}"
+    await limiter.async_acquire(source_key, limit=source_slots)
+    try:
+        await limiter.async_acquire(tenant_key, limit=total)
+    except BaseException:
+        await limiter.async_release(source_key)
+        raise
+    return PublicSlots((tenant_key, source_key))
 
 
 @asynccontextmanager
@@ -111,7 +155,9 @@ async def _public_run_context(
     tenant_slug: str,
     *,
     guest_user_id: str,
+    as_member: Callable[[Tenant], TenantContext] | None = None,
 ) -> AsyncIterator[tuple[Any, Tenant, TenantContext]]:
+    """A run as a guest, or (``as_member``) as a member a channel has already checked."""
     async with SessionFactory() as session:
         tenant = await TenantAdminRepository(session).get_by_slug(tenant_slug)
         if tenant is None or not tenant.is_active:
@@ -124,29 +170,47 @@ async def _public_run_context(
                 {"tenant_id": str(tenant.id)},
             )
         session.info["tenant_id"] = tenant.id
-        context = TenantContext(
-            tenant_id=tenant.id,
-            user_id=guest_user_id,
-            role=Role.end_user,
-            auth_org_id=tenant.auth_org_id,
-            principal_type="guest",
+        context = (
+            as_member(tenant)
+            if as_member is not None
+            else TenantContext(
+                tenant_id=tenant.id,
+                user_id=guest_user_id,
+                role=Role.end_user,
+                auth_org_id=tenant.auth_org_id,
+                principal_type="guest",
+            )
         )
         set_tenant_context(context)
         yield session, tenant, context
+
+
+def _public_failure(exc: Exception) -> HTTPException:
+    """What an anonymous caller is told when a published team or flow can't start.
+
+    The reason (a missing credential, a model not allowed, a tool's setup) is for the
+    organization's admins, in the log; the caller gets only the kind of failure.
+    """
+    logger.info("public_run_refused", kind=type(exc).__name__, reason=str(exc)[:300])
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail="Not found")
+    if isinstance(exc, PermissionError):
+        return HTTPException(status_code=403, detail="Not allowed")
+    return HTTPException(status_code=400, detail="This assistant is not available right now")
 
 
 def _streaming_response(
     event_stream: AsyncIterator[bytes],
     *,
     session_id: str,
-    tenant_id: uuid.UUID,
+    slots: PublicSlots,
 ) -> StreamingResponse:
     async def guarded() -> AsyncIterator[bytes]:
         try:
             async for item in event_stream:
                 yield item
         finally:
-            await limiter.async_release(f"public-chat:concurrency:{tenant_id}")
+            await slots.release()
 
     return StreamingResponse(
         guarded(),
@@ -203,7 +267,7 @@ async def run_public_team(
         raise HTTPException(status_code=400, detail="message must not be empty")
     host = request.client.host if request.client else "anon"
     guest_user_id = _guest_user_id(x_guest_id, fallback_host=host)
-    acquired = False
+    slots: PublicSlots | None = None
 
     async with _public_run_context(tenant_slug, guest_user_id=guest_user_id) as (
         session,
@@ -211,17 +275,16 @@ async def run_public_team(
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=guest_user_id,
                 client_host=host,
             )
-            acquired = True
             repo = TeamRepository(session, context)
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(team_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published team not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is not None:
@@ -245,12 +308,8 @@ async def run_public_team(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -276,6 +335,7 @@ async def run_public_team(
                 name="Public team chat",
                 message=message,
                 metadata=metadata,
+                channel="widget",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -306,11 +366,11 @@ async def run_public_team(
                     yield b'data: {"event":"RunError","error":"Team run failed"}\n\n'
 
             return _streaming_response(
-                event_stream(), session_id=session_id, tenant_id=tenant.id
+                event_stream(), session_id=session_id, slots=slots
             )
         except Exception:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
             raise
 
 
@@ -340,7 +400,7 @@ async def run_public_workflow(
         raise HTTPException(status_code=400, detail="message must not be empty")
     host = request.client.host if request.client else "anon"
     guest_user_id = _guest_user_id(x_guest_id, fallback_host=host)
-    acquired = False
+    slots: PublicSlots | None = None
 
     async with _public_run_context(tenant_slug, guest_user_id=guest_user_id) as (
         session,
@@ -348,17 +408,16 @@ async def run_public_workflow(
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=guest_user_id,
                 client_host=host,
             )
-            acquired = True
             repo = WorkflowRepository(session, context)
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(workflow_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published workflow not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is not None:
@@ -382,12 +441,8 @@ async def run_public_workflow(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -413,6 +468,7 @@ async def run_public_workflow(
                 name="Public workflow chat",
                 message=message,
                 metadata=metadata,
+                channel="widget",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -443,11 +499,11 @@ async def run_public_workflow(
                     yield b'data: {"event":"RunError","error":"Workflow run failed"}\n\n'
 
             return _streaming_response(
-                event_stream(), session_id=session_id, tenant_id=tenant.id
+                event_stream(), session_id=session_id, slots=slots
             )
         except Exception:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
             raise
 
 
@@ -481,7 +537,7 @@ async def resume_public_team(
 
     host = request.client.host if request.client else "anon"
     guest_user_id = _guest_user_id(x_guest_id, fallback_host=host)
-    acquired = False
+    slots: PublicSlots | None = None
     resolved_index = _parse_last_event_index(last_event_index, last_event_id)
 
     async with _public_run_context(tenant_slug, guest_user_id=guest_user_id) as (
@@ -490,17 +546,16 @@ async def resume_public_team(
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=guest_user_id,
                 client_host=host,
             )
-            acquired = True
             repo = TeamRepository(session, context)
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(team_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published team not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is None:
@@ -519,12 +574,8 @@ async def resume_public_team(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -544,11 +595,11 @@ async def resume_public_team(
                     yield item
 
             return _streaming_response(
-                event_stream(), session_id=session_id, tenant_id=tenant.id
+                event_stream(), session_id=session_id, slots=slots
             )
         except Exception:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
             raise
 
 
@@ -568,7 +619,7 @@ async def resume_public_workflow(
 
     host = request.client.host if request.client else "anon"
     guest_user_id = _guest_user_id(x_guest_id, fallback_host=host)
-    acquired = False
+    slots: PublicSlots | None = None
     resolved_index = _parse_last_event_index(last_event_index, last_event_id)
 
     async with _public_run_context(tenant_slug, guest_user_id=guest_user_id) as (
@@ -577,17 +628,16 @@ async def resume_public_workflow(
         context,
     ):
         try:
-            await _rate_limit_public_chat(
+            slots = await _rate_limit_public_chat(
                 tenant_id=tenant.id,
                 guest_user_id=guest_user_id,
                 client_host=host,
             )
-            acquired = True
             repo = WorkflowRepository(session, context)
             session_repo = SessionRepository(session, context)
             try:
                 config = await repo.get_config_by_slug(workflow_slug)
-                if config is None or config.published_version_id is None:
+                if not is_public(config):
                     raise LookupError("Published workflow not found")
                 existing = await session_repo.get_by_external(session_id)
                 if existing is None:
@@ -603,8 +653,7 @@ async def resume_public_workflow(
                     existing.workflow_version_id or config.published_version_id
                 )
                 workflow = await WorkflowFactoryService(
-                    AgentFactoryService(session, context),
-                    TeamFactoryService(AgentFactoryService(session, context)),
+                    AgentFactoryService(session, context)
                 ).create(
                     WorkflowRuntimeRequest(
                         version_id=resolved_version_id,
@@ -612,12 +661,8 @@ async def resume_public_workflow(
                         preview=False,
                     )
                 )
-            except LookupError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from exc
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except (LookupError, PermissionError, ValueError) as exc:
+                raise _public_failure(exc) from exc
 
             context = await _with_verified_identity(
                 session, context, session_id=session_id
@@ -637,11 +682,11 @@ async def resume_public_workflow(
                     yield item
 
             return _streaming_response(
-                event_stream(), session_id=session_id, tenant_id=tenant.id
+                event_stream(), session_id=session_id, slots=slots
             )
         except Exception:
-            if acquired:
-                await limiter.async_release(f"public-chat:concurrency:{tenant.id}")
+            if slots is not None:
+                await slots.release()
             raise
 
 
@@ -669,7 +714,7 @@ async def cancel_public_team(
         session_repo = SessionRepository(session, context)
         try:
             config = await repo.get_config_by_slug(team_slug)
-            if config is None or config.published_version_id is None:
+            if not is_public(config):
                 raise LookupError("Published team not found")
             existing = await session_repo.get_by_external(session_id)
             if existing is None:
@@ -688,14 +733,12 @@ async def cancel_public_team(
                     preview=False,
                 )
             )
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (LookupError, PermissionError, ValueError) as exc:
+            raise _public_failure(exc) from exc
 
-        cancelled = await cancel_component_run(team, run_id)
+        cancelled = await cancel_component_run(
+            team, run_id, session_id=runtime_session_id(context, session_id)
+        )
         await session_repo.touch_run(session_id, run_id=run_id, status="cancelled")
         await session.commit()
         if not cancelled:
@@ -729,7 +772,7 @@ async def cancel_public_workflow(
         session_repo = SessionRepository(session, context)
         try:
             config = await repo.get_config_by_slug(workflow_slug)
-            if config is None or config.published_version_id is None:
+            if not is_public(config):
                 raise LookupError("Published workflow not found")
             existing = await session_repo.get_by_external(session_id)
             if existing is None:
@@ -745,8 +788,7 @@ async def cancel_public_workflow(
                 existing.workflow_version_id or config.published_version_id
             )
             workflow = await WorkflowFactoryService(
-                AgentFactoryService(session, context),
-                TeamFactoryService(AgentFactoryService(session, context)),
+                AgentFactoryService(session, context)
             ).create(
                 WorkflowRuntimeRequest(
                     version_id=resolved_version_id,
@@ -754,14 +796,12 @@ async def cancel_public_workflow(
                     preview=False,
                 )
             )
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (LookupError, PermissionError, ValueError) as exc:
+            raise _public_failure(exc) from exc
 
-        cancelled = await cancel_component_run(workflow, run_id)
+        cancelled = await cancel_component_run(
+            workflow, run_id, session_id=runtime_session_id(context, session_id)
+        )
         await session_repo.touch_run(session_id, run_id=run_id, status="cancelled")
         await session.commit()
         if not cancelled:

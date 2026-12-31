@@ -16,15 +16,17 @@ down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# In the order they are created: the downgrade drops them in reverse, so a table goes
+# before the ones it points at (agent_tool_bindings.credential_id -> tenant_credentials).
 TENANT_TABLES = [
     "memberships",
+    "tenant_credentials",
     "agent_configs",
     "agent_versions",
     "agent_tool_bindings",
     "knowledge_bases",
     "knowledge_sources",
     "knowledge_chunks",
-    "tenant_credentials",
     "conversation_sessions",
     "approval_bindings",
     "audit_events",

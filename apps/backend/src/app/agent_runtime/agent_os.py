@@ -14,7 +14,6 @@ AgentOS can boot and share PostgresDb persistence.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -36,50 +35,67 @@ from app.agent_runtime.factory import (
     build_tenant_agent_from_request,
 )
 from app.agent_runtime.persistence import get_agno_db, runtime_session_id, runtime_user_id
-from app.agent_runtime.run_control import new_run_id
+from app.agent_runtime.run_access import require_run_access
+from app.agent_runtime.run_control import cancel_component_run, iter_resume_sse, new_run_id
+from app.api import activities as activities_api
+from app.api import admin_vault as admin_vault_api
+from app.api import agent_mail as agent_mail_api
 from app.api import agents as agents_api
+from app.api import alerts as alerts_api
+from app.api import api_keys as api_keys_api
 from app.api import approvals as approvals_api
+from app.api import billing as billing_api
+from app.api import billing_webhooks as billing_webhooks_api
 from app.api import channels as channels_api
 from app.api import credentials as credentials_api
-from app.api import admin_vault as admin_vault_api
-from app.api import user_vault as user_vault_api
+from app.api import customers as customers_api
+from app.api import dashboard as dashboard_api
 from app.api import evals as evals_api
 from app.api import health as health_api
+from app.api import impressions as impressions_api
+from app.api import integrations as integrations_api
 from app.api import interfaces as interfaces_api
 from app.api import knowledge as knowledge_api
 from app.api import learnings as learnings_api
+from app.api import llms as llms_api
 from app.api import mcp as mcp_api
+from app.api import memory as memory_api
 from app.api import metrics as metrics_api
-from app.api import billing as billing_api
-from app.api import billing_webhooks as billing_webhooks_api
 from app.api import notifications as notifications_api
-from app.api import platform as platform_api
 from app.api import onboarding as onboarding_api
+from app.api import organizations as organizations_api
+from app.api import platform as platform_api
+from app.api import platform_secrets as platform_secrets_api
 from app.api import public as public_api
+from app.api import public_agentmail as public_agentmail_api
 from app.api import public_channels as public_channels_api
 from app.api import public_chat as public_chat_api
 from app.api import public_email as public_email_api
 from app.api import public_identity as public_identity_api
 from app.api import sandbox_internal as sandbox_internal_api
-from app.api import workspace as workspace_api
 from app.api import schedules as schedules_api
+from app.api import secrets_variables as secrets_variables_api
 from app.api import service_accounts as service_accounts_api
 from app.api import sessions as sessions_api
-from app.api import teams as teams_api
+from app.api import setup_guide as setup_guide_api
+from app.api import storages as storages_api
+from app.api import support_mode as support_mode_api
+from app.api import support_tickets as support_tickets_api
 from app.api import team_access as team_access_api
+from app.api import team_tasks as team_tasks_api
+from app.api import teams as teams_api
 from app.api import tools as tools_api
 from app.api import traces as traces_api
+from app.api import training as training_api
 from app.api import user_traces as user_traces_api
-from app.api import workflows as workflows_api
-from app.api import workflow_access as workflow_access_api
-from app.api import customers as customers_api
-from app.api import domains as domains_api
-from app.api import desk as desk_api
-from app.api import options_lab as options_lab_api
-from app.api import param_chart as param_chart_api
-from app.api import nifty_sheet as nifty_sheet_api
-from app.api import signals as signals_api
+from app.api import user_vault as user_vault_api
 from app.api import users as users_api
+from app.api import wing_api
+from app.api import wings as wings_api
+from app.api import workflow_access as workflow_access_api
+from app.api import workflows as workflows_api
+from app.api import workspace as workspace_api
+from app.auth import org_sso_api, session_api
 from app.auth.dependencies import require_tenant
 from app.auth.middleware import TenantAuthMiddleware
 from app.core.errors import register_exception_handlers
@@ -98,7 +114,7 @@ from app.db.session import SessionFactory
 from app.observability.repository import TraceRepository
 from app.observability.tracing import redact
 from app.scheduler.service import SchedulerWorker
-from app.tenancy.context import current_tenant, set_tenant_context
+from app.tenancy.context import TenantContext, current_tenant, set_tenant_context
 
 logger = get_logger(__name__)
 
@@ -113,11 +129,11 @@ async def _configure_redis_run_cancellation() -> None:
     if async_client is None:
         return
     try:
-        from redis import Redis as SyncRedis
         from agno.run.cancel import set_cancellation_manager
         from agno.run.cancellation_management.redis_cancellation_manager import (
             RedisRunCancellationManager,
         )
+        from redis import Redis as SyncRedis
 
         settings = get_settings()
         sync_client = SyncRedis.from_url(
@@ -339,6 +355,32 @@ def _try_build_agent_os(base_app: FastAPI) -> Any | None:
     return agent_os
 
 
+def _is_agno_route(route: Any) -> bool:
+    endpoint = getattr(route, "endpoint", None)
+    return getattr(endpoint, "__module__", "").startswith("agno.")
+
+
+def drop_agno_routes(app: FastAPI) -> None:
+    """Serve only Atlas's own routes.
+
+    AgentOS adds its own HTTP and WebSocket routes (/sessions, /memories,
+    /user_memory_stats, /components, /workflows/ws, ...). They read and write
+    Agno's tables, which hold every organization's rows with no tenant column,
+    and they trust the caller's user_id. Atlas never calls them: every product
+    route lives under /admin, /api, /auth, /public, /v1, /interfaces, /mcp and
+    /internal, scoped to the caller's organization.
+    """
+    app.router.routes[:] = [r for r in app.router.routes if not _is_agno_route(r)]
+    app.openapi_schema = None
+
+
+async def _require_own_session(session: Any, context: TenantContext, session_id: str) -> None:
+    """Resume and cancel act only on the caller's own conversation."""
+    row = await SessionRepository(session, context).get_by_external(session_id)
+    if row is None or row.user_id != context.user_id:
+        raise LookupError("Run not found")
+
+
 async def _sse_from_agent(
     agent: Any,
     message: str,
@@ -449,6 +491,7 @@ async def _persist_runtime_event(
     from sqlalchemy import text
 
     from app.billing.enforcement import record_run_billing
+    from app.core.after_commit import run_after_commit
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -490,6 +533,9 @@ async def _persist_runtime_event(
                         for item in payload["tools"]
                         if isinstance(item, dict)
                     ]
+                # A step of a flow pauses with its own run id; the approval must
+                # continue the flow's run, which holds the step's requirement.
+                approval_run_id = str(payload.get("workflow_run_id") or run_id)
                 approval_ids: list[str] = []
                 for requirement in raw_requirements:
                     if not isinstance(requirement, dict):
@@ -497,7 +543,7 @@ async def _persist_runtime_event(
                     safe_requirement = redact(requirement)
                     approval = await ApprovalRepository(session, context).create_from_requirement(
                         conversation=conversation,
-                        run_id=run_id,
+                        run_id=approval_run_id,
                         requirement=safe_requirement,
                     )
                     approval_ids.append(str(approval.id))
@@ -510,6 +556,26 @@ async def _persist_runtime_event(
                 preview=preview,
                 scheduler=scheduler,
             )
+            if not preview and not scheduler:
+                # Impressions: learn about this person once the run is saved.
+                from app.impressions.service import learn_after_run
+
+                team_event = payload.get("original_event") == "TeamRunCompleted"
+                run_after_commit(
+                    session,
+                    lambda: learn_after_run(
+                        context, external_session_id, team_event=team_event
+                    ),
+                    name="impressions.learn",
+                )
+                # Memory: learn facts into the memory group when the switch is on.
+                from app.memory.learning import learn_after_run as learn_memory
+
+                run_after_commit(
+                    session,
+                    lambda: learn_memory(context, external_session_id, team_event=team_event),
+                    name="memory.learn",
+                )
         await session.commit()
     return payload
 
@@ -523,8 +589,16 @@ async def _start_runtime_trace(
     name: str,
     message: str,
     metadata: dict[str, Any],
+    channel: str | None = None,
 ) -> uuid.UUID:
+    """Start a trace for one run. ``channel`` says where it came from (Activities)."""
     from sqlalchemy import text
+
+    if channel is None:
+        by_key = getattr(context, "api_key_id", None) is not None or (
+            getattr(context, "principal_type", "user") == "service_account"
+        )
+        channel = "api" if by_key else "chat"
 
     async with SessionFactory() as session:
         if session.bind and session.bind.dialect.name == "postgresql":
@@ -545,6 +619,7 @@ async def _start_runtime_trace(
             name=name,
             message=message,
             metadata=metadata,
+            channel=channel,
         )
         await session.commit()
         return trace.id
@@ -567,6 +642,11 @@ async def _fail_runtime_trace(context: Any, trace_id: uuid.UUID, message: str) -
 def create_app() -> FastAPI:
     configure_logging()
     settings = get_settings()
+    if settings.e2e_standins:
+        # Before any client is built: nothing may reach a real provider.
+        from app.e2e import network
+
+        network.install()
     # OCI Object Storage S3-compat + newer botocore: avoid mandatory checksum headers.
     import os
 
@@ -583,15 +663,11 @@ def create_app() -> FastAPI:
         await get_redis()
         await _configure_redis_run_cancellation()
         worker = SchedulerWorker()
-        from app.domains.runtime import start_domain_services, stop_domain_services
-
         if settings.scheduler_enabled and settings.environment.lower() != "test":
             worker.start()
-        start_domain_services(settings)
         try:
             yield
         finally:
-            await stop_domain_services()
             await worker.stop()
             await close_redis()
 
@@ -609,6 +685,7 @@ def create_app() -> FastAPI:
 
     base_app.include_router(health_api.router)
     base_app.include_router(agents_api.router)
+    base_app.include_router(agents_api.assist_router)
     base_app.include_router(knowledge_api.router)
     base_app.include_router(approvals_api.router)
     base_app.include_router(credentials_api.router)
@@ -619,7 +696,14 @@ def create_app() -> FastAPI:
     base_app.include_router(evals_api.router)
     base_app.include_router(learnings_api.router)
     base_app.include_router(teams_api.router)
+    base_app.include_router(team_tasks_api.router)
+    base_app.include_router(team_tasks_api.templates_router)
+    base_app.include_router(team_tasks_api.assist_router)
     base_app.include_router(tools_api.router)
+    base_app.include_router(tools_api.assist_router)
+    base_app.include_router(llms_api.router)
+    base_app.include_router(activities_api.router)
+    base_app.include_router(support_tickets_api.router)
     base_app.include_router(sandbox_internal_api.router)
     base_app.include_router(public_api.router)
     base_app.include_router(public_chat_api.router)
@@ -628,16 +712,26 @@ def create_app() -> FastAPI:
     base_app.include_router(public_identity_api.router)
     base_app.include_router(interfaces_api.router)
     base_app.include_router(onboarding_api.router)
-    base_app.include_router(domains_api.router)
-    base_app.include_router(signals_api.router)
-    base_app.include_router(options_lab_api.router)
-    base_app.include_router(param_chart_api.router)
-    base_app.include_router(nifty_sheet_api.router)
-    base_app.include_router(desk_api.router)
+    base_app.include_router(dashboard_api.router)
+    base_app.include_router(wings_api.router)
+    base_app.include_router(wings_api.departments_router)
+    base_app.include_router(wings_api.access_router)
+    base_app.include_router(wing_api.router)
+    base_app.include_router(session_api.router)
+    base_app.include_router(org_sso_api.router)
     base_app.include_router(workspace_api.router)
     base_app.include_router(schedules_api.router)
+    base_app.include_router(schedules_api.me_router)
     base_app.include_router(sessions_api.router)
     base_app.include_router(service_accounts_api.router)
+    base_app.include_router(api_keys_api.router)
+    base_app.include_router(secrets_variables_api.router)
+    base_app.include_router(organizations_api.router)
+    base_app.include_router(platform_secrets_api.router)
+    base_app.include_router(agent_mail_api.router)
+    base_app.include_router(public_agentmail_api.router)
+    base_app.include_router(support_mode_api.router)
+    base_app.include_router(setup_guide_api.router)
     base_app.include_router(mcp_api.router)
     base_app.include_router(metrics_api.router)
     base_app.include_router(platform_api.router)
@@ -647,6 +741,16 @@ def create_app() -> FastAPI:
     base_app.include_router(team_access_api.router)
     base_app.include_router(users_api.router)
     base_app.include_router(notifications_api.admin_router)
+    base_app.include_router(alerts_api.router)
+    base_app.include_router(integrations_api.admin_router)
+    base_app.include_router(integrations_api.me_router)
+    base_app.include_router(integrations_api.flow_router)
+    base_app.include_router(training_api.router)
+    base_app.include_router(impressions_api.router)
+    base_app.include_router(impressions_api.me_router)
+    base_app.include_router(storages_api.router)
+    base_app.include_router(memory_api.router)
+    base_app.include_router(memory_api.me_router)
     base_app.include_router(notifications_api.me_router)
     base_app.include_router(billing_api.admin_router)
     base_app.include_router(billing_api.me_router)
@@ -663,9 +767,14 @@ def create_app() -> FastAPI:
         preview: bool = Form(False),
         stream: bool = Form(True),
         background: bool = Form(False),
+        wing_id: str | None = Form(None),
+        dashboard_id: str | None = Form(None),
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         """Tenant-scoped streaming run endpoint.
+
+        Non-admins may run an agent only from a wing dashboard that allows it:
+        they send ``wing_id`` and ``dashboard_id`` and both are checked here.
 
         Product traffic uses this `/v1/...` path (and public chat), not native
         AgentOS `/agents/tenant-agent/runs`, which middleware returns 404 for
@@ -681,8 +790,8 @@ def create_app() -> FastAPI:
             )
             set_tenant_context(context)
 
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
         durable_user_id = runtime_user_id(context)
         durable_session_id = runtime_session_id(context, session_id)
 
@@ -728,6 +837,20 @@ def create_app() -> FastAPI:
                         )
                 if resolved_version_id is None:
                     raise ValueError("version_id or agent_config_id is required")
+                version_row = await AgentRepository(session, context).get_version(
+                    uuid.UUID(resolved_version_id),
+                    allow_draft=preview and context.can_build(),
+                )
+                if version_row is None:
+                    raise LookupError("Agent version not found for tenant")
+                await require_run_access(
+                    session,
+                    context,
+                    "agent",
+                    version_row.agent_config_id,
+                    wing_id=wing_id,
+                    dashboard_id=dashboard_id,
+                )
                 agent = await factory.create(
                     RuntimeRequest(
                         version_id=uuid.UUID(resolved_version_id),
@@ -837,8 +960,8 @@ def create_app() -> FastAPI:
                 settings=settings,
             )
             set_tenant_context(context)
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
 
         async with SessionFactory() as session:
             if session.bind and session.bind.dialect.name == "postgresql":
@@ -885,7 +1008,7 @@ def create_app() -> FastAPI:
                 version = await repo.get_version(version_uuid, allow_draft=preview)
                 if version is None:
                     raise LookupError("Team version not found")
-                if not context.can_administer():
+                if not context.can_build():
                     membership = await MembershipRepository(
                         session, context
                     ).get_by_user_id(context.user_id)
@@ -971,8 +1094,8 @@ def create_app() -> FastAPI:
                 settings=settings,
             )
             set_tenant_context(context)
-        if preview and not context.can_administer():
-            raise HTTPException(status_code=403, detail="Preview runs require admin role")
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
 
         async with SessionFactory() as session:
             if session.bind and session.bind.dialect.name == "postgresql":
@@ -1024,7 +1147,7 @@ def create_app() -> FastAPI:
                 version = await repo.get_version(version_uuid, allow_draft=preview)
                 if version is None:
                     raise LookupError("Workflow version not found")
-                if not context.can_administer():
+                if not context.can_build():
                     membership = await MembershipRepository(
                         session, context
                     ).get_by_user_id(context.user_id)
@@ -1158,6 +1281,11 @@ def create_app() -> FastAPI:
                 team_config = await teams.get_config(team_uuid)
                 if team_config is None or team_config.published_version_id is None:
                     raise LookupError("Published team not found")
+                # A step runs for people who may run its flow, or the team itself.
+                try:
+                    await require_run_access(session, context, "workflow", workflow_uuid)
+                except PermissionError:
+                    await require_run_access(session, context, "team", team_uuid)
 
                 existing = await session_repo.get_by_external(external_session_id)
                 if new_session and existing is not None:
@@ -1211,6 +1339,7 @@ def create_app() -> FastAPI:
                 name="Public API team run",
                 message=message,
                 metadata=team_metadata,
+                channel="api",
             )
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -1291,9 +1420,13 @@ def create_app() -> FastAPI:
         workflow_config_id: str | None = Form(None),
         version_id: str | None = Form(None),
         preview: bool = Form(False),
+        wing_id: str | None = Form(None),
+        dashboard_id: str | None = Form(None),
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         context = await _resolve_tenant_for_run(request, authorization)
+        if preview and not context.can_build():
+            raise HTTPException(status_code=403, detail="Preview runs need build access")
         path = request.url.path
         durable_user_id = runtime_user_id(context)
         durable_session_id = runtime_session_id(context, session_id)
@@ -1317,6 +1450,19 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Agent configuration not found")
                         resolved = str(config.published_version_id)
+                    agent_version = await repo.get_version(
+                        uuid.UUID(resolved), allow_draft=preview
+                    )
+                    if agent_version is None:
+                        raise LookupError("Agent version not found")
+                    await require_run_access(
+                        session,
+                        context,
+                        "agent",
+                        agent_version.agent_config_id,
+                        wing_id=wing_id,
+                        dashboard_id=dashboard_id,
+                    )
                     component = await AgentFactoryService(session, context).create(
                         RuntimeRequest(
                             version_id=uuid.UUID(resolved),
@@ -1334,6 +1480,12 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Team configuration not found")
                         resolved = str(config.published_version_id)
+                    team_version = await repo.get_version(uuid.UUID(resolved), allow_draft=preview)
+                    if team_version is None:
+                        raise LookupError("Team version not found")
+                    await require_run_access(
+                        session, context, "team", team_version.team_config_id
+                    )
                     component = await TeamFactoryService(
                         AgentFactoryService(session, context)
                     ).create(
@@ -1353,9 +1505,14 @@ def create_app() -> FastAPI:
                         if config is None or config.published_version_id is None:
                             raise LookupError("Workflow configuration not found")
                         resolved = str(config.published_version_id)
+                    flow_version = await repo.get_version(uuid.UUID(resolved), allow_draft=preview)
+                    if flow_version is None:
+                        raise LookupError("Workflow version not found")
+                    await require_run_access(
+                        session, context, "workflow", flow_version.workflow_config_id
+                    )
                     component = await WorkflowFactoryService(
-                        AgentFactoryService(session, context),
-                        TeamFactoryService(AgentFactoryService(session, context)),
+                        AgentFactoryService(session, context)
                     ).create(
                         WorkflowRuntimeRequest(
                             version_id=uuid.UUID(resolved),
@@ -1365,8 +1522,14 @@ def create_app() -> FastAPI:
                     )
             except LookupError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            try:
+                await _require_own_session(session, context, session_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
             await session.commit()
 
             async def event_stream() -> AsyncIterator[bytes]:
@@ -1406,6 +1569,7 @@ def create_app() -> FastAPI:
                 )
             session.info["tenant_id"] = context.tenant_id
             try:
+                await _require_own_session(session, context, session_id)
                 if "/agents/" in path:
                     resolved = version_id
                     if resolved is None and agent_config_id:
@@ -1456,8 +1620,7 @@ def create_app() -> FastAPI:
                     if resolved is None:
                         raise ValueError("version_id or workflow_config_id is required")
                     component = await WorkflowFactoryService(
-                        AgentFactoryService(session, context),
-                        TeamFactoryService(AgentFactoryService(session, context)),
+                        AgentFactoryService(session, context)
                     ).create(
                         WorkflowRuntimeRequest(
                             version_id=uuid.UUID(resolved),
@@ -1469,7 +1632,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
-            cancelled = await cancel_component_run(component, run_id)
+            cancelled = await cancel_component_run(
+                component, run_id, session_id=runtime_session_id(context, session_id)
+            )
             await SessionRepository(session, context).touch_run(
                 session_id, run_id=run_id, status="cancelled"
             )
@@ -1480,10 +1645,24 @@ def create_app() -> FastAPI:
                 )
             return {"ok": True, "run_id": run_id, "status": "cancelled"}
 
+    if settings.e2e_standins:
+        from app.e2e import api as e2e_api
+
+        base_app.include_router(e2e_api.router)
+
     agent_os = _try_build_agent_os(base_app)
+    app = base_app
     if agent_os is not None:
         app = agent_os.get_app()
+        drop_agno_routes(app)
         # Keep a handle for tests / operational tooling.
         app.state.agent_os = agent_os
-        return app
-    return base_app
+    if settings.e2e_standins:
+        from app.e2e.client import E2EClientAddressMiddleware
+        from app.e2e.coverage import RouteCoverageMiddleware
+
+        app.add_middleware(
+            RouteCoverageMiddleware, routes_app=app, path=settings.e2e_coverage_file
+        )
+        app.add_middleware(E2EClientAddressMiddleware)
+    return app

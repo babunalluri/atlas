@@ -9,17 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent_runtime.persistence import runtime_session_id, runtime_user_id
 from app.api.approvals import resolve_approval
 from app.api.schemas import ApprovalResolveIn
-from app.auth.service_accounts import (
-    authenticate_service_account,
-    hash_service_account_token,
-    mint_service_account_token,
-)
-from app.db.models import KnowledgeChunk
+from app.api_keys.service import ApiKeys, ServiceAccounts, Subject
+from app.auth.api_keys import authenticate_api_key, hash_api_key
+from app.db.models import KnowledgeChunk, Role
 from app.db.repositories import (
     AgentRepository,
     ApprovalRepository,
     KnowledgeRepository,
-    ServiceAccountRepository,
     SessionRepository,
 )
 from app.knowledge.embeddings import EmbeddingService
@@ -131,8 +127,9 @@ async def test_approval_resolution_continues_exact_mocked_run(session, tenant_a,
     continued = False
 
     class FakeComponent:
-        async def aget_run_output(self, **kwargs):
-            assert kwargs["run_id"] == "run-continue"
+        # Agno's own signature (Agent, Team and Workflow alike): no user_id.
+        async def aget_run_output(self, run_id: str, session_id: str | None = None):
+            assert run_id == "run-continue"
             return RunOutput(
                 run_id="run-continue",
                 session_id=conversation.runtime_session_id,
@@ -259,35 +256,45 @@ async def test_knowledge_base_delete_cascades_sources_and_chunks(session, tenant
 
 
 @pytest.mark.asyncio
-async def test_service_account_token_is_hashed_scoped_and_revocable(
+async def test_service_account_key_is_hashed_tenant_bound_and_revocable(
     session, tenant_a, tenant_b, monkeypatch
 ):
     session.info["tenant_id"] = tenant_a.tenant_id
-    minted = mint_service_account_token(tenant_a.tenant_id)
-    repo = ServiceAccountRepository(session, tenant_a)
-    account = await repo.create(
-        name="CI runner",
-        token_prefix=minted.token_prefix,
-        token_hash=minted.token_hash,
-        scopes=["teams:run", "sessions:read"],
-        expires_at=None,
+    account = await ServiceAccounts(session, tenant_a).create(
+        name="CI runner", role=Role.end_user, department_id=None, purpose=""
     )
-    assert account.token_hash == hash_service_account_token(minted.token)
-    assert minted.token not in account.token_hash
+    repo = ApiKeys(session, tenant_a)
+    key, token = await repo.create(
+        subject=Subject(
+            kind="service_account",
+            id=str(account.id),
+            name=account.name,
+            detail="",
+            role=account.role,
+            is_active=True,
+        ),
+        description="CI",
+        role=Role.end_user,
+        read_only=False,
+        mcp=False,
+        expires_in_days=None,
+    )
+    assert key.key_hash == hash_api_key(token)
+    assert token not in key.key_hash and token not in key.key_prefix
     await session.commit()
 
     factory = async_sessionmaker(session.bind, expire_on_commit=False, class_=AsyncSession)
-    monkeypatch.setattr("app.auth.service_accounts.SessionFactory", factory)
-    context = await authenticate_service_account(minted.token)
+    monkeypatch.setattr("app.auth.api_keys.SessionFactory", factory)
+    context = await authenticate_api_key(token)
     assert context is not None
     assert context.tenant_id == tenant_a.tenant_id
     assert context.user_id == f"sa:{account.id}"
-    assert context.has_scope("teams:run")
-    assert not context.has_scope("workflows:run")
+    assert context.principal_type == "service_account"
+    assert context.api_key_id == key.id
 
     session.info["tenant_id"] = tenant_b.tenant_id
-    assert await ServiceAccountRepository(session, tenant_b).list_accounts() == []
+    assert list(await ApiKeys(session, tenant_b).list()) == []
     session.info["tenant_id"] = tenant_a.tenant_id
-    assert await repo.revoke(account.id) is not None
+    await repo.update(key, changes={"is_active": False})
     await session.commit()
-    assert await authenticate_service_account(minted.token) is None
+    assert await authenticate_api_key(token) is None

@@ -1,7 +1,5 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useEffect, useState } from "react";
 
 import { useSignInModal } from "@/components/auth/SignInModalProvider";
@@ -36,6 +34,9 @@ export function HomeHero() {
       return;
     }
     let cancelled = false;
+    // The sign-in dialog picks its own destination (admin app, build pages, support
+    // desk); only send people to their workspace if nothing has moved them yet.
+    const startedAt = window.location.pathname;
     void (async () => {
       try {
         const token = await getAccessToken();
@@ -50,11 +51,8 @@ export function HomeHero() {
         const workspace = await getWorkspaceInfo(token);
         if (cancelled) return;
         const slug = workspace.slug || status.tenant_slug || "";
-        // Trading desks are instrument-first: land on the instrument list, not
-        // a desk already pinned to one instrument. Other domains keep chat.
-        const home =
-          workspace.domain === "stock_broker" ? "workspace" : "chat";
-        const portalHref = slug ? `/t/${slug}/${home}` : "/chat";
+        const portalHref = slug ? `/t/${slug}/chat` : "/chat";
+        if (window.location.pathname !== startedAt) return;
         setMode("redirecting");
         router.replace(portalHref);
       } catch {
@@ -192,12 +190,12 @@ function SignedOutLanding({
           <div className="mt-8 grid gap-4 sm:grid-cols-3">
             {[
               {
-                name: tHome("tenantStockbroker"),
-                hint: tHome("tenantStockbrokerHint"),
+                name: tHome("tenantCollections"),
+                hint: tHome("tenantCollectionsHint"),
               },
               {
-                name: tHome("tenantDental"),
-                hint: tHome("tenantDentalHint"),
+                name: tHome("tenantSupport"),
+                hint: tHome("tenantSupportHint"),
               },
               {
                 name: tHome("tenantMore"),

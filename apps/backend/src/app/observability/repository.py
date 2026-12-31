@@ -20,6 +20,49 @@ TERMINAL_EVENTS = {
 }
 
 
+# Trace status -> the activity status shown on the Activities page.
+ACTIVITY_STATUS = {
+    "running": "running",
+    "paused": "needs_input",
+    "completed": "completed",
+    "error": "failed",
+    "cancelled": "stopped",
+}
+TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+)
+CHANNELS = (
+    "chat",
+    "widget",
+    "api",
+    "wing",
+    "email",
+    "slack",
+    "whatsapp",
+    "telegram",
+    "scheduled",
+)
+
+
+def token_counts(metrics: Any) -> dict[str, int]:
+    """Token counts from an Agno run's metrics; missing or odd values count as 0."""
+    counts = dict.fromkeys(TOKEN_FIELDS, 0)
+    if not isinstance(metrics, dict):
+        return counts
+    for key in TOKEN_FIELDS:
+        value = metrics.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            counts[key] = int(value)
+    if not counts["total_tokens"]:
+        counts["total_tokens"] = counts["input_tokens"] + counts["output_tokens"]
+    return counts
+
+
 def _elapsed_ms(started_at: datetime, ended_at: datetime) -> int:
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=UTC)
@@ -43,8 +86,16 @@ class TraceRepository:
         name: str,
         message: str,
         metadata: dict[str, Any] | None = None,
+        channel: str | None = None,
     ) -> TraceRecord:
         now = datetime.now(UTC)
+        if channel in CHANNELS:
+            conversation.channel = channel
+        conversation.activity_status = "running"
+        conversation.last_activity_at = now
+        conversation.run_count = (conversation.run_count or 0) + 1
+        if not conversation.first_message and message.strip():
+            conversation.first_message = " ".join(message.split())[:500]
         trace = TraceRecord(
             id=uuid.uuid4(),
             tenant_id=self.context.tenant_id,
@@ -215,6 +266,7 @@ class TraceRepository:
                     duration_ms=0,
                 )
             )
+        await self._update_activity(trace, event_name, safe_payload, now)
         if event_name in TERMINAL_EVENTS:
             trace.ended_at = now
             trace.duration_ms = _elapsed_ms(trace.started_at, now)
@@ -249,6 +301,27 @@ class TraceRepository:
                 root.error = error
         await self.session.flush()
         return trace
+
+    async def _update_activity(
+        self, trace: TraceRecord, event_name: str, payload: Any, now: datetime
+    ) -> None:
+        """Keep the conversation's activity summary in step with its latest run."""
+        status = ACTIVITY_STATUS.get(trace.status, "running")
+        terminal = event_name in TERMINAL_EVENTS
+        conversation = await self.session.get(ConversationSession, trace.session_id)
+        if conversation is None or conversation.tenant_id != self.context.tenant_id:
+            return
+        if conversation.activity_status == status and not terminal:
+            return
+        conversation.activity_status = status
+        conversation.last_activity_at = now
+        if event_name == "RunCompleted" and isinstance(payload, dict):
+            for key, value in token_counts(payload.get("metrics")).items():
+                setattr(conversation, key, (getattr(conversation, key) or 0) + value)
+        if terminal and event_name != "RunPaused":
+            conversation.duration_ms = (conversation.duration_ms or 0) + _elapsed_ms(
+                trace.started_at, now
+            )
 
     async def fail(self, trace_id: uuid.UUID, message: str) -> None:
         await self.record_event(

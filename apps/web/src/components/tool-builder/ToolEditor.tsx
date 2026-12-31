@@ -1,9 +1,10 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { ToolStorageAccessField } from "@/components/storages/StoragePicker";
 import { PythonCodeEditor } from "@/components/tool-builder/PythonCodeEditor";
+import { PythonToolGenerateDialog } from "@/components/tool-builder/PythonToolGenerateDialog";
+import { ToolTestDialog } from "@/components/tool-builder/ToolTestDialog";
 import { BackLink } from "@/components/ui/BackLink";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -13,6 +14,7 @@ import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   CheckIcon,
   PencilIcon,
+  PlayIcon,
   PublishIcon,
   SaveIcon,
   SearchIcon,
@@ -22,13 +24,16 @@ import {
   createToolDefinition,
   deleteToolDefinition,
   enumerateToolCapabilities,
+  listToolCategories,
   type CredentialSummary,
+  type GeneratedPythonTool,
   publishTenantPythonTool,
   testToolDefinition,
   updateToolDefinition,
   validateTenantPythonSource,
   validateToolDefinition,
 } from "@/lib/api/admin";
+import { toolStorageSettings, withToolStorageSettings } from "@/lib/api/storages";
 import type { ToolCapability, ToolDefinition } from "@/lib/api/types";
 import { formatApiError } from "@/lib/agentos/client";
 import { useAgentOsToken } from "@/lib/auth/token";
@@ -146,6 +151,7 @@ function applySavedForm(saved: ToolDefinition): EditableTool {
     name: saved.name,
     slug: saved.slug,
     description: saved.description,
+    category: saved.category ?? null,
     kind: saved.kind,
     httpMethod: saved.httpMethod,
     baseUrl: saved.baseUrl,
@@ -240,6 +246,7 @@ export function ToolEditor({
       name: "",
       slug: "",
       description: "",
+      category: null,
       kind: createKind,
       httpMethod: "GET",
       baseUrl: "",
@@ -272,9 +279,45 @@ export function ToolEditor({
   const [savedSource, setSavedSource] = useState(() =>
     String(initial?.config.source_code ?? ""),
   );
+  const [dirty, setDirty] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listToolCategories(await getAccessToken());
+        if (live) setCategories(found);
+      } catch {
+        // Suggestions only.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
+
   const isDeprecatedKind = DEPRECATED_KINDS.has(form.kind);
   const tenantCapabilities =
     (form.config.capabilities as TenantCapability[] | undefined) ?? [];
+  const approvalFunctions: string[] = Array.isArray(form.config.approval_functions)
+    ? (form.config.approval_functions as string[])
+    : tenantCapabilities.filter((item) => item.mutating).map((item) => item.name);
+
+  function setFunctionApproval(name: string, needed: boolean) {
+    const next = new Set(approvalFunctions);
+    if (needed) next.add(name);
+    else next.delete(name);
+    updateConfig("approval_functions", [...next].sort());
+    updateConfig(
+      "capabilities",
+      tenantCapabilities.map((item) =>
+        item.name === name ? { ...item, mutating: needed } : item,
+      ),
+    );
+  }
   const versionStatus = String(form.config.version_status ?? "draft");
   const kindLocked = Boolean(initial) || isDeprecatedKind;
   const showKindTabs =
@@ -284,10 +327,12 @@ export function ToolEditor({
     !String(form.config.source_code ?? "").trim();
 
   function update<K extends keyof EditableTool>(key: K, value: EditableTool[K]) {
+    setDirty(true);
     setForm((previous) => ({ ...previous, [key]: value }));
   }
 
   function updateConfig(key: string, value: unknown) {
+    setDirty(true);
     setForm((previous) => ({
       ...previous,
       config: { ...previous.config, [key]: value },
@@ -326,6 +371,8 @@ export function ToolEditor({
       source_code: String(form.config.source_code ?? ""),
       // Backend AST-discovers async defs when capabilities is empty.
       capabilities: [] as TenantCapability[],
+      // Which functions need approval; survives the rediscovery above.
+      approval_functions: approvalFunctions,
       dependencies:
         (form.config.dependencies as Array<{ name: string; version: string }> | undefined) ??
         [],
@@ -333,6 +380,34 @@ export function ToolEditor({
       template: form.config.template ?? null,
       version_status: form.config.version_status ?? "draft",
     };
+  }
+
+  /** Put a generated draft into the form; fields the admin already filled stay. */
+  function applyGenerated(draft: GeneratedPythonTool) {
+    setDirty(true);
+    setForm((previous) => ({
+      ...previous,
+      name: previous.name.trim() ? previous.name : draft.name,
+      slug: initial || previous.slug.trim() ? previous.slug : draft.slug,
+      description: previous.description?.trim() ? previous.description : draft.description,
+      category: previous.category?.trim() ? previous.category : draft.category,
+      config: {
+        ...previous.config,
+        source_code: draft.sourceCode,
+        capabilities: [],
+        settings: {
+          ...draft.settings,
+          ...((previous.config.settings as Record<string, unknown> | undefined) ?? {}),
+        },
+        version_status: "draft",
+      },
+    }));
+    setGenerating(false);
+    setBanner(
+      draft.problem
+        ? `Generated code added — fix it before saving: ${draft.problem}`
+        : `Generated code added (${draft.functions.join(", ")}). Review it, then save.`,
+    );
   }
 
   function unlockSource() {
@@ -380,7 +455,8 @@ export function ToolEditor({
       setBanner("Complete the required provider fields");
       return;
     }
-    if (form.kind === "tenant_python") {
+    // Only a saved tool has a version that a big change replaces.
+    if (form.kind === "tenant_python" && initial) {
       const nextSource = String(form.config.source_code ?? "");
       if (
         Math.abs(nextSource.length - savedSource.length) > SUBSTANTIAL_SOURCE_DELTA &&
@@ -429,6 +505,7 @@ export function ToolEditor({
         ? await updateToolDefinition(token, initial.id, input)
         : await createToolDefinition(token, input);
       setForm(applySavedForm(saved));
+      setDirty(false);
       if (saved.kind === "tenant_python") {
         const derived =
           (saved.config.capabilities as TenantCapability[] | undefined) ?? [];
@@ -481,9 +558,6 @@ export function ToolEditor({
         setCapabilities(result.capabilities);
         setForm({
           ...applySavedForm(saved),
-          approvalRequired:
-            saved.approvalRequired ||
-            result.capabilities.some((item) => item.approvalRequired),
           config: {
             ...saved.config,
             capabilities: mapped,
@@ -570,11 +644,6 @@ export function ToolEditor({
     }
   }
 
-  const discoveredNames =
-    form.kind === "tenant_python"
-      ? tenantCapabilities.map((item) => item.name).filter(Boolean)
-      : capabilities.map((item) => item.name);
-
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -609,6 +678,17 @@ export function ToolEditor({
           </div>
         </div>
         <EditorActions>
+          {initial && !isDeprecatedKind ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<PlayIcon />}
+              onClick={() => setTesting(true)}
+              disabled={busy !== null}
+            >
+              Test
+            </Button>
+          ) : null}
           {initial ? (
             <Button
               variant="secondary"
@@ -765,14 +845,35 @@ export function ToolEditor({
                 </div>
               </div>
 
-              <div>
-                <Label htmlFor="tool-description">Description</Label>
-                <Input
-                  id="tool-description"
-                  value={form.description ?? ""}
-                  onChange={(event) => update("description", event.target.value)}
-                  placeholder="Optional — shown to the model"
-                />
+              <div className="grid gap-4 md:grid-cols-[1fr_0.5fr]">
+                <div>
+                  <Label htmlFor="tool-description">Description</Label>
+                  <Input
+                    id="tool-description"
+                    value={form.description ?? ""}
+                    maxLength={4000}
+                    onChange={(event) => update("description", event.target.value)}
+                    placeholder="Optional — shown to the model"
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="tool-category" hint="Groups tools in the list">
+                    Category
+                  </Label>
+                  <Input
+                    id="tool-category"
+                    list="tool-categories"
+                    maxLength={100}
+                    value={form.category ?? ""}
+                    placeholder="e.g. CRM"
+                    onChange={(event) => update("category", event.target.value || null)}
+                  />
+                  <datalist id="tool-categories">
+                    {categories.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
 
               {form.kind === "http" ? (
@@ -916,6 +1017,16 @@ export function ToolEditor({
                       <Label htmlFor="tenant-python-source">
                         Editable Python Source
                       </Label>
+                      {!sourceLocked ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setGenerating(true)}
+                          disabled={busy !== null}
+                        >
+                          Generate with AI
+                        </Button>
+                      ) : null}
                       {sourceLocked ? (
                         <Button
                           size="sm"
@@ -952,14 +1063,64 @@ export function ToolEditor({
                       (same as{" "}
                       <code className="font-mono">ctx.http</code>).
                     </p>
-                    {discoveredNames.length > 0 ? (
-                      <p className="mt-2 text-xs text-slate-muted">
-                        Discovered:{" "}
-                        <span className="font-mono text-ink">
-                          {discoveredNames.join(", ")}
-                        </span>
-                      </p>
+                    {tenantCapabilities.length > 0 ? (
+                      <fieldset className="mt-3 rounded-lg border border-line p-3">
+                        <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-muted">
+                          Functions
+                        </legend>
+                        <ul className="space-y-1.5">
+                          {tenantCapabilities.map((item) => (
+                            <li key={item.name} className="flex items-center justify-between gap-3">
+                              <span className="min-w-0">
+                                <span className="font-mono text-sm">{item.name}</span>
+                                {item.description && item.description !== item.name ? (
+                                  <span className="ml-2 text-xs text-slate-muted">
+                                    {item.description}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <label className="flex shrink-0 items-center gap-1.5 text-xs">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`${item.name} needs approval`}
+                                  className="size-4 accent-teal"
+                                  checked={approvalFunctions.includes(item.name)}
+                                  disabled={sourceLocked || busy !== null}
+                                  onChange={(event) =>
+                                    setFunctionApproval(item.name, event.target.checked)
+                                  }
+                                />
+                                Needs approval
+                              </label>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-2 text-xs text-slate-muted">
+                          A function that needs approval waits for a person to confirm each
+                          call, and is the only kind allowed to send write requests (POST,
+                          PUT, PATCH, DELETE). Others can only read. New functions appear
+                          here after Save.
+                          {sourceLocked ? " Click Edit source to change these." : ""}
+                        </p>
+                      </fieldset>
                     ) : null}
+                    <div className="mt-3">
+                      <ToolStorageAccessField
+                        id="tenant-python-storage"
+                        value={toolStorageSettings(
+                          form.config.settings as Record<string, unknown> | undefined,
+                        )}
+                        onChange={(storage) =>
+                          updateConfig(
+                            "settings",
+                            withToolStorageSettings(
+                              (form.config.settings as Record<string, unknown> | undefined) ?? {},
+                              storage,
+                            ),
+                          )
+                        }
+                      />
+                    </div>
                   </div>
                 </>
               ) : null}
@@ -1138,22 +1299,22 @@ export function ToolEditor({
                   form.kind !== "tenant_python" && "pt-6",
                 )}
               >
-                {form.kind !== "tenant_python" ? (
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={
-                        form.approvalRequired ||
-                        (form.kind === "http" && form.httpMethod !== "GET")
-                      }
-                      disabled={form.kind === "http" && form.httpMethod !== "GET"}
-                      onChange={(event) =>
-                        update("approvalRequired", event.target.checked)
-                      }
-                    />
-                    Require approval
-                  </label>
-                ) : null}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={
+                      form.approvalRequired ||
+                      (form.kind === "http" && form.httpMethod !== "GET")
+                    }
+                    disabled={form.kind === "http" && form.httpMethod !== "GET"}
+                    onChange={(event) =>
+                      update("approvalRequired", event.target.checked)
+                    }
+                  />
+                  {form.kind === "tenant_python"
+                    ? "Require approval for every function"
+                    : "Require approval"}
+                </label>
                 <label className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -1166,6 +1327,23 @@ export function ToolEditor({
             </div>
           </section>
         </>
+      ) : null}
+      {testing && initial ? (
+        <ToolTestDialog
+          toolId={initial.id}
+          toolName={form.name}
+          hasDraft={form.kind === "tenant_python"}
+          hasPublished={form.kind !== "tenant_python" || Boolean(form.publishedVersionId)}
+          unsaved={dirty}
+          onClose={() => setTesting(false)}
+        />
+      ) : null}
+      {generating ? (
+        <PythonToolGenerateDialog
+          replacing={Boolean(String(form.config.source_code ?? "").trim())}
+          onClose={() => setGenerating(false)}
+          onUse={applyGenerated}
+        />
       ) : null}
     </div>
   );

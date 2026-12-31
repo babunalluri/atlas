@@ -77,7 +77,6 @@ describe("describeAuditTenant", () => {
           name: "Acme Corp",
           slug: "acme",
           authOrgId: "org_acme",
-          domain: "generic",
           branding: {},
           timezone: "UTC",
           isActive: true,

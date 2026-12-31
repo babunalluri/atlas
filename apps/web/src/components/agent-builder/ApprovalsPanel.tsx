@@ -1,5 +1,3 @@
-"use client";
-
 import { Link } from "@/i18n/navigation";
 import { useState, type CSSProperties } from "react";
 
@@ -86,11 +84,11 @@ export function ApprovalsPanel({
             here.
           </p>
           <p className="mt-2 text-sm text-slate-muted">
-            Paused sessions also appear under{" "}
-            <Link href="/admin/traces" className="font-medium text-teal hover:underline">
-              Traces
+            Paused runs also appear under{" "}
+            <Link href="/admin/activities" className="font-medium text-teal hover:underline">
+              Activities
             </Link>{" "}
-            (filter status: Paused).
+            (status: Needs input).
           </p>
         </div>
       ) : (

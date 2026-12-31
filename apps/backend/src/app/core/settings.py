@@ -1,17 +1,14 @@
+import re
 from functools import lru_cache
 from typing import Annotated
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-# Exact hostnames only (no wildcards). Groww hosts are included so local Stock
-# Broker orgs can save Groww MCP and the Python groww_toolkit without a
-# separate ops change.
+# Exact hostnames only (no wildcards). Ops extend this with REST_TOOL_ALLOWED_HOSTS.
 DEFAULT_ALLOWED_OUTBOUND_HOSTS: frozenset[str] = frozenset(
-    {"api.example.com", "httpbin.org", "mcp.groww.in", "api.groww.in"}
+    {"api.example.com"}
 )
-GROWW_MCP_HOST = "mcp.groww.in"
-GROWW_API_HOST = "api.groww.in"
 
 
 class Settings(BaseSettings):
@@ -55,83 +52,67 @@ class Settings(BaseSettings):
         default=["http://localhost:3000"],
         validation_alias=AliasChoices("CORS_ORIGINS", "BACKEND_CORS_ORIGINS"),
     )
+    # ---- Atlas's own sign-in (no external identity server) ----------------------
     auth_issuer: str = Field(
         default="",
-        validation_alias=AliasChoices(
-            "AUTH_ISSUER",
-            "BACKEND_AUTH_ISSUER",
-        ),
-        description="OIDC issuer (Keycloak realm URL).",
+        validation_alias=AliasChoices("AUTH_ISSUER", "BACKEND_AUTH_ISSUER"),
+        description="`iss` of Atlas access tokens. Empty: API_PUBLIC_URL.",
     )
-    auth_audience: str | None = Field(
-        default="atlas-web",
-        validation_alias=AliasChoices(
-            "AUTH_AUDIENCE",
-            "BACKEND_AUTH_AUDIENCE",
-        ),
+    auth_audience: str = Field(
+        default="atlas",
+        validation_alias=AliasChoices("AUTH_AUDIENCE", "BACKEND_AUTH_AUDIENCE"),
+        description="`aud` of Atlas access tokens.",
     )
-    auth_jwks_url: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices(
-            "AUTH_JWKS_URL",
-            "BACKEND_AUTH_JWKS_URL",
-        ),
+    auth_access_token_minutes: int = Field(
+        default=10,
+        ge=1,
+        le=60,
+        validation_alias=AliasChoices("AUTH_ACCESS_TOKEN_MINUTES"),
+        description="Access token lifetime. Revocation is checked on every request anyway.",
     )
-    auth_admin_secret: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "AUTH_ADMIN_SECRET",
-            "BACKEND_AUTH_ADMIN_SECRET",
-        ),
-        description="Optional legacy IdP secret. Prefer KEYCLOAK_ADMIN_* settings.",
+    auth_session_idle_days: int = Field(
+        default=14,
+        ge=1,
+        le=90,
+        validation_alias=AliasChoices("AUTH_SESSION_IDLE_DAYS"),
+        description="A session ends when not used for this long.",
     )
-    keycloak_admin_url: str = Field(
-        default="",
-        validation_alias=AliasChoices("KEYCLOAK_ADMIN_URL", "BACKEND_KEYCLOAK_ADMIN_URL"),
-        description="Keycloak origin for Admin API (e.g. http://keycloak:8080).",
+    auth_session_max_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        validation_alias=AliasChoices("AUTH_SESSION_MAX_DAYS"),
+        description="A session ends this long after sign-in, however active.",
     )
-    keycloak_admin_username: str = Field(
-        default="admin",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_USERNAME",
-            "KEYCLOAK_ADMIN",
-            "BACKEND_KEYCLOAK_ADMIN",
-        ),
+    auth_max_failed_logins: int = Field(
+        default=5,
+        ge=3,
+        le=50,
+        validation_alias=AliasChoices("AUTH_MAX_FAILED_LOGINS"),
+        description="Wrong passwords in a row before the account locks for a while.",
     )
-    keycloak_admin_password: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_PASSWORD",
-            "BACKEND_KEYCLOAK_ADMIN_PASSWORD",
-        ),
+    auth_lockout_minutes: int = Field(
+        default=15,
+        ge=1,
+        le=1440,
+        validation_alias=AliasChoices("AUTH_LOCKOUT_MINUTES"),
     )
-    keycloak_admin_realm: str = Field(
-        default="master",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_ADMIN_REALM",
-            "BACKEND_KEYCLOAK_ADMIN_REALM",
-        ),
+    auth_google_client_id: str = Field(
+        default="", validation_alias=AliasChoices("AUTH_GOOGLE_CLIENT_ID")
     )
-    keycloak_realm: str = Field(
-        default="",
-        validation_alias=AliasChoices("KEYCLOAK_REALM", "BACKEND_KEYCLOAK_REALM"),
-        description="Staff realm name. Empty derives from AUTH_ISSUER (atlas).",
+    auth_google_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias=AliasChoices("AUTH_GOOGLE_CLIENT_SECRET")
     )
-    keycloak_client_id: str = Field(
-        default="atlas-web",
-        validation_alias=AliasChoices(
-            "KEYCLOAK_CLIENT_ID",
-            "BACKEND_KEYCLOAK_CLIENT_ID",
-        ),
-        description="Confidential client used to verify the current password.",
+    auth_microsoft_client_id: str = Field(
+        default="", validation_alias=AliasChoices("AUTH_MICROSOFT_CLIENT_ID")
     )
-    keycloak_client_secret: SecretStr = Field(
-        default=SecretStr(""),
-        validation_alias=AliasChoices(
-            "KEYCLOAK_CLIENT_SECRET",
-            "AUTH_KEYCLOAK_SECRET",
-            "BACKEND_KEYCLOAK_CLIENT_SECRET",
-        ),
+    auth_microsoft_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias=AliasChoices("AUTH_MICROSOFT_CLIENT_SECRET")
+    )
+    auth_microsoft_tenant: str = Field(
+        default="organizations",
+        validation_alias=AliasChoices("AUTH_MICROSOFT_TENANT"),
+        description="Entra tenant id, or organizations / common.",
     )
     identity_invite_enabled: bool = Field(
         default=False,
@@ -140,11 +121,6 @@ class Settings(BaseSettings):
             "BACKEND_IDENTITY_INVITE_ENABLED",
         ),
         description="If true, Users create may fall back to pending-invite memberships.",
-    )
-    auth_provider: str = Field(
-        default="oidc",
-        validation_alias=AliasChoices("AUTH_PROVIDER", "BACKEND_AUTH_PROVIDER"),
-        description="oidc (Keycloak/Zitadel/…). JWT verification uses JWKS.",
     )
     encryption_key: SecretStr = Field(
         default=SecretStr(""),
@@ -225,10 +201,34 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("AUTH_DISABLED", "BACKEND_AUTH_DISABLED"),
         description="Local-only auth bypass. Rejected when ENVIRONMENT is production.",
     )
+    e2e_standins: bool = Field(
+        default=False,
+        validation_alias="E2E_STANDINS",
+        description=(
+            "End-to-end test mode: outside services are answered by stand-ins and the "
+            "network is closed. Development and test only."
+        ),
+    )
+    e2e_coverage_file: str = Field(default="", validation_alias="E2E_COVERAGE_FILE")
     rate_limit_per_minute: int = Field(default=60, validation_alias="RATE_LIMIT_PER_MINUTE")
     public_chat_rate_limit_per_minute: int = Field(
         default=20,
         validation_alias="PUBLIC_CHAT_RATE_LIMIT_PER_MINUTE",
+    )
+    public_chat_ip_concurrency: int = Field(
+        default=4,
+        ge=1,
+        validation_alias="PUBLIC_CHAT_IP_CONCURRENCY",
+        description="Public runs one address may have in flight in one org.",
+    )
+    public_channel_rate_limit_per_minute: int = Field(
+        default=120,
+        ge=1,
+        validation_alias="PUBLIC_CHANNEL_RATE_LIMIT_PER_MINUTE",
+        description=(
+            "Public runs per minute one org takes from one channel (email, AgentMail, "
+            "Slack, Telegram, WhatsApp), all senders together."
+        ),
     )
     rate_limits_enabled: bool = Field(
         default=True,
@@ -240,10 +240,7 @@ class Settings(BaseSettings):
         validation_alias="TENANT_CONCURRENCY_LIMIT",
         description=(
             "In-flight admin requests per tenant. An SSE stream holds a slot "
-            "for its whole life, so the desk's long-lived streams — Signal, "
-            "Options Lab, Param Chart, one per open window — consume this "
-            "budget directly. The old default of 10 let a handful of open "
-            "windows lock every other request out of the tenant."
+            "for its whole life, so long-lived streams consume this budget directly."
         ),
     )
     max_upload_bytes: int = Field(default=10_485_760, validation_alias="MAX_UPLOAD_BYTES")
@@ -300,50 +297,57 @@ class Settings(BaseSettings):
     scheduler_poll_seconds: int = Field(
         default=15, ge=1, validation_alias="SCHEDULER_POLL_SECONDS"
     )
-    signal_engine_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="SIGNAL_ENGINE_TICKER_ENABLED",
-        description="Pre-compute signal snapshots for watched admin desks (~8 Hz when active).",
-    )
-    options_lab_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="OPTIONS_LAB_TICKER_ENABLED",
-        description=(
-            "Pre-compute Options Lab chain snapshots for watched desks (~8 Hz when active). "
-            "Default off; enable in desk Compose / env."
-        ),
-    )
-    param_chart_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="PARAM_CHART_TICKER_ENABLED",
-        description=(
-            "Paint Param Chart today-overlay from the ticker book and subscribe "
-            "under/FUT/CE/PE as source=param_chart. Default off; enable in desk Compose."
-        ),
-    )
-    options_lab_bots_enabled: bool = Field(
-        default=False,
-        validation_alias="OPTIONS_LAB_BOTS_ENABLED",
-        description=(
-            "Evaluate armed Options Lab paper bots ~once/minute. "
-            "Live never auto-fires. Default off; enable in desk Compose / env."
-        ),
-    )
-    kite_ticker_enabled: bool = Field(
-        default=False,
-        validation_alias="KITE_TICKER_ENABLED",
-        description=(
-            "Shared asyncio Kite WebSocket quote hub for Options Lab + Signal Engine. "
-            "Default off; enable in desk Compose / env. One hub process per API key "
-            "(Kite allows ~3 WS connections per key)."
-        ),
-    )
     scheduler_run_timeout_seconds: int = Field(
         default=900,
         ge=30,
         le=7200,
         validation_alias="SCHEDULER_RUN_TIMEOUT_SECONDS",
         description="Wall-clock cap per scheduled run so one hung target cannot stall the worker.",
+    )
+    web_push_enabled: bool = Field(
+        default=True,
+        validation_alias="WEB_PUSH_ENABLED",
+        description="Send notifications to browsers that turned on push (Web Push / VAPID).",
+    )
+    integrations_linkedin_client_id: str = Field(
+        default="",
+        validation_alias="INTEGRATIONS_LINKEDIN_CLIENT_ID",
+        description=(
+            "Shared LinkedIn app for the LinkedIn integration (workspaces may bring their own)."
+        ),
+    )
+    integrations_linkedin_client_secret: SecretStr = Field(
+        default=SecretStr(""), validation_alias="INTEGRATIONS_LINKEDIN_CLIENT_SECRET"
+    )
+    integrations_microsoft_tenant: str = Field(
+        default="common",
+        validation_alias="INTEGRATIONS_MICROSOFT_TENANT",
+        description=(
+            "Entra tenant for the Outlook integration: common (work and personal accounts), "
+            "organizations, consumers or a tenant id. Uses the AUTH_MICROSOFT_* app."
+        ),
+    )
+    alert_emails: Annotated[list[str], NoDecode] = Field(
+        default_factory=list,
+        validation_alias="ALERT_EMAILS",
+        description=(
+            "Platform team addresses that get every workspace's low-credit alerts, comma "
+            "separated (workspace admins always get their own)."
+        ),
+    )
+    scheduler_max_concurrency: int = Field(
+        default=4,
+        ge=1,
+        le=64,
+        validation_alias="SCHEDULER_MAX_CONCURRENCY",
+        description="Scheduled runs one worker runs at the same time.",
+    )
+    scheduler_max_audience: int = Field(
+        default=500,
+        ge=1,
+        le=10_000,
+        validation_alias="SCHEDULER_MAX_AUDIENCE",
+        description="Most runs one firing of a whole-org schedule queues.",
     )
     sandbox_manager_url: str = Field(
         default="",
@@ -395,6 +399,17 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("EMAIL_INBOUND_DOMAIN", "BACKEND_EMAIL_INBOUND_DOMAIN"),
         description="Resend receiving domain for team/workflow addresses.",
     )
+    email_trusted_authserv_ids: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "EMAIL_TRUSTED_AUTHSERV_IDS", "BACKEND_EMAIL_TRUSTED_AUTHSERV_IDS"
+        ),
+        description=(
+            "Comma-separated authserv-ids of the receiving mail servers whose "
+            "Authentication-Results headers are trusted. An inbound sender counts as "
+            "verified only on DMARC pass from one of these; empty: never."
+        ),
+    )
     resend_webhook_secret: SecretStr = Field(
         default=SecretStr(""),
         validation_alias=AliasChoices(
@@ -409,8 +424,18 @@ class Settings(BaseSettings):
     )
     app_public_url: str = Field(
         default="http://localhost:3000",
-        validation_alias=AliasChoices("APP_PUBLIC_URL", "NEXT_PUBLIC_APP_URL"),
+        validation_alias=AliasChoices("APP_PUBLIC_URL", "BACKEND_APP_PUBLIC_URL"),
         description="Public web origin for approval links in email auto-replies.",
+    )
+    api_public_url: str = Field(
+        default="http://localhost:7777",
+        validation_alias=AliasChoices("API_PUBLIC_URL", "BACKEND_API_PUBLIC_URL"),
+        description="Origin browsers use to reach this API (OIDC redirect URI).",
+    )
+    auth_cookie_secure: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AUTH_COOKIE_SECURE", "BACKEND_AUTH_COOKIE_SECURE"),
+        description="Secure flag for session cookies. Empty: on outside development.",
     )
     dev_user_password: SecretStr = Field(
         default=SecretStr("atlas-dev-password"),
@@ -485,6 +510,26 @@ class Settings(BaseSettings):
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
 
+    @field_validator("cors_origins")
+    @classmethod
+    def exact_origins(cls, value: list[str]) -> list[str]:
+        # The API sends cookies cross-origin (allow_credentials), and with "*" Starlette
+        # answers every site with its own origin: any page could then call it as the user.
+        for origin in value:
+            if "*" in origin or not re.fullmatch(r"https?://[^/\s]+", origin):
+                raise ValueError(
+                    "CORS_ORIGINS takes exact origins such as https://app.example.com, "
+                    f"not {origin!r}"
+                )
+        return value
+
+    @field_validator("alert_emails", mode="before")
+    @classmethod
+    def split_alert_emails(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip().lower() for item in value.split(",") if "@" in item]
+        return value
+
     @field_validator("allowed_outbound_hosts", mode="before")
     @classmethod
     def split_hosts(cls, value: object) -> object:
@@ -509,17 +554,18 @@ class Settings(BaseSettings):
         return out
 
     @property
-    def effective_jwks_url(self) -> str:
-        if self.auth_jwks_url:
-            return self.auth_jwks_url
-        if not self.auth_issuer:
-            return ""
-        issuer = self.auth_issuer.rstrip("/")
-        # Keycloak (and compatible realm IdPs) serve JWKS at the OIDC certs path.
-        if "/realms/" in issuer:
-            return f"{issuer}/protocol/openid-connect/certs"
-        # Non-Keycloak OIDC: set AUTH_JWKS_URL explicitly (from discovery jwks_uri).
-        return ""
+    def effective_auth_issuer(self) -> str:
+        return (self.auth_issuer or self.api_public_url).strip().rstrip("/")
+
+    @property
+    def auth_providers(self) -> list[str]:
+        """Social sign-in providers with credentials configured."""
+        providers = []
+        if self.auth_google_client_id and self.auth_google_client_secret.get_secret_value():
+            providers.append("google")
+        if self.auth_microsoft_client_id and self.auth_microsoft_client_secret.get_secret_value():
+            providers.append("microsoft")
+        return providers
 
     @property
     def is_development(self) -> bool:
@@ -534,15 +580,10 @@ class Settings(BaseSettings):
         return self.migration_database_url or self.database_url
 
     @model_validator(mode="after")
-    def include_local_groww_mcp_host(self) -> "Settings":
-        hosts = {host.lower().rstrip(".") for host in self.allowed_outbound_hosts}
-        # Env replaces the Python default; keep Groww hosts on local stacks so
-        # Stock Broker orgs can save MCP / groww_toolkit without editing
-        # REST_TOOL_ALLOWED_HOSTS.
-        if self.is_development:
-            hosts.add(GROWW_MCP_HOST)
-            hosts.add(GROWW_API_HOST)
-        self.allowed_outbound_hosts = hosts
+    def normalize_outbound_hosts(self) -> "Settings":
+        self.allowed_outbound_hosts = {
+            host.lower().rstrip(".") for host in self.allowed_outbound_hosts
+        }
         return self
 
     @model_validator(mode="after")
@@ -556,12 +597,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH_DISABLED=true is only allowed for development/dev/test/local"
             )
-        if self.is_production:
+        if self.e2e_standins and not self.is_development:
+            raise ValueError("E2E_STANDINS=true is only allowed for development/dev/test/local")
+        # Anywhere but a developer's machine (an unknown ENVIRONMENT included), the
+        # published default would let anyone who can reach the sandbox run code with it.
+        if not self.is_development:
             token = self.sandbox_internal_token.get_secret_value()
             if not token or token == "dev-sandbox-internal-token-change-me":
                 raise ValueError(
                     "SANDBOX_INTERNAL_TOKEN must be set to a non-default secret "
-                    "when ENVIRONMENT is production/staging"
+                    "outside development"
                 )
         return self
 

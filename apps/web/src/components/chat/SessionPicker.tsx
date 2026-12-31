@@ -1,5 +1,3 @@
-"use client";
-
 import type { ConversationSession } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 

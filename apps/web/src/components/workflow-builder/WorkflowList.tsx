@@ -1,5 +1,3 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,6 +6,7 @@ import { Button, buttonClassName } from "@/components/ui/Button";
 import {
   CatalogControls,
   DEFAULT_CATALOG_QUERY,
+  withoutRemoved,
   type CatalogQuery,
 } from "@/components/ui/CatalogControls";
 import {
@@ -49,7 +48,6 @@ function toSummary(workflow: WorkflowConfig): WorkflowSummary {
     status: workflow.status,
     stepCount: workflow.steps.length,
     publishedVersion: workflow.publishedVersion,
-    domain: workflow.domain,
     updatedAt: workflow.updatedAt,
   };
 }
@@ -66,6 +64,8 @@ export function WorkflowList({
   const [pageData, setPageData] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  // Deleted here: kept out of any list that was already loading.
+  const removedIds = useRef<Set<string>>(new Set());
   const [cloningIds, setCloningIds] = useState<Set<string>>(() => new Set());
   const skipInitialFetch = useRef(true);
 
@@ -97,14 +97,14 @@ export function WorkflowList({
             pageSize: query.pageSize,
           });
           if (cancelled) return;
-          setPageData(next);
+          setPageData(withoutRemoved(next, removedIds.current));
           setError(null);
         } catch (reason) {
           if (!cancelled) {
             setError(
               reason instanceof Error
                 ? reason.message
-                : "Failed to load workflows",
+                : "Failed to load flows",
             );
           }
         } finally {
@@ -263,7 +263,7 @@ export function WorkflowList({
       router.push(`/admin/workflows/${cloned.id}`);
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Failed to clone workflow",
+        reason instanceof Error ? reason.message : "Failed to clone flow",
       );
       setCloningIds((current) => {
         const next = new Set(current);
@@ -285,6 +285,7 @@ export function WorkflowList({
     setError(null);
     try {
       await deleteWorkflow(await getAccessToken(), workflow.id);
+      removedIds.current.add(workflow.id);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.id !== workflow.id),
@@ -295,7 +296,7 @@ export function WorkflowList({
       }
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Failed to delete workflow",
+        reason instanceof Error ? reason.message : "Failed to delete flow",
       );
     } finally {
       setDeletingIds((current) => {
@@ -311,10 +312,10 @@ export function WorkflowList({
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Workflows
+            Flows
           </h1>
           <p className="mt-0.5 text-sm text-slate-muted">
-            Connect teams and agents into a step-by-step flow users can run.
+            Connect agents, teams and tools into a step-by-step flow users can run.
           </p>
         </div>
         <Link
@@ -331,7 +332,7 @@ export function WorkflowList({
         <CatalogControls
           query={query}
           total={pageData.total}
-          noun="workflows"
+          noun="flows"
           loading={loading}
           onChange={setQuery}
         />
@@ -427,8 +428,8 @@ export function WorkflowList({
           {pageData.items.length === 0 ? (
             <li className="px-4 py-10 text-center text-sm text-slate-muted">
               {query.q || query.status !== "all"
-                ? "No workflows match this search."
-                : "No workflows yet — create one above."}
+                ? "No flows match this search."
+                : "No flows yet — create one above."}
             </li>
           ) : null}
         </ul>

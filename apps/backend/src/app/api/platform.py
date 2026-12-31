@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -27,13 +28,12 @@ from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE, email_taken_across_ten
 from app.db.models import Membership, PlatformAuditEvent, Role, Tenant
 from app.db.repositories import MembershipRepository, PlatformPythonPackageRepository
 from app.db.session import SessionFactory, apply_tenant_guc
-from app.domains.setup import apply_tenant_domain
-from app.domains.types import normalize_domain
 from app.platform.tenant_import import (
     collect_import_bundle,
     list_tenant_catalog,
     materialize_import_bundle,
 )
+from app.tenancy.branding import default_branding
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id, validate_slug
 
@@ -50,7 +50,7 @@ async def platform_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
-PlatformSession = Annotated[AsyncSession, Depends(platform_session)]
+PlatformSession = Annotated[AsyncSession, Depends(platform_session, scope="function")]
 
 
 class TenantCreate(BaseModel):
@@ -59,7 +59,6 @@ class TenantCreate(BaseModel):
     auth_org_id: str = Field(min_length=1, max_length=255)
     branding: dict[str, Any] = Field(default_factory=dict)
     timezone: str = Field(default="UTC", max_length=100)
-    domain: str = Field(default="generic", max_length=50)
     owner_email: str = Field(min_length=3, max_length=320)
     owner_display_name: str | None = Field(default=None, max_length=255)
     owner_password: SecretStr = Field(min_length=1, max_length=256)
@@ -71,11 +70,6 @@ class TenantCreate(BaseModel):
         from app.core.timezones import normalize_timezone
 
         return normalize_timezone(value)
-
-    @field_validator("domain")
-    @classmethod
-    def validate_domain(cls, value: str) -> str:
-        return normalize_domain(value)
 
     @field_validator("owner_email")
     @classmethod
@@ -161,7 +155,6 @@ class TenantOut(BaseModel):
     name: str
     slug: str
     auth_org_id: str
-    domain: str
     branding: dict[str, Any]
     timezone: str = "UTC"
     is_active: bool
@@ -187,7 +180,6 @@ class TenantCatalogItemOut(BaseModel):
     slug: str
     kind: str
     status: str
-    domain: str = "generic"
 
 
 class TenantImportIn(BaseModel):
@@ -195,17 +187,19 @@ class TenantImportIn(BaseModel):
     destination_tenant_id: uuid.UUID
     team_ids: list[uuid.UUID] = Field(default_factory=list)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def require_selection(self) -> "TenantImportIn":
-        if not self.team_ids and not self.workflow_ids:
-            raise ValueError("Select at least one team or workflow to import")
+        if not self.team_ids and not self.workflow_ids and not self.wing_ids:
+            raise ValueError("Select at least one wing, team or workflow to import")
         if self.source_tenant_id == self.destination_tenant_id:
             raise ValueError("Source and destination tenants must differ")
         return self
 
 
 class TenantImportOut(BaseModel):
+    wings: dict[str, str] = Field(default_factory=dict)
     agents: dict[str, str]
     teams: dict[str, str]
     workflows: dict[str, str]
@@ -274,7 +268,7 @@ async def _provision_owner_identity(
         return f"local:{email}", None
     raise HTTPException(
         status_code=503,
-        detail="Keycloak admin is not configured",
+        detail="Sign-in accounts are unavailable while AUTH_DISABLED is on",
     )
 
 
@@ -288,8 +282,6 @@ async def _attach_owner(
     password: str,
     timezone: str,
 ) -> str:
-    from app.domains.access import assign_domain_default_teams
-
     owner_name = display_name or email.split("@", 1)[0]
     scoped = _scoped_context(actor, tenant)
     await apply_tenant_guc(session, tenant.id)
@@ -311,7 +303,6 @@ async def _attach_owner(
             role=Role.tenant_admin,
             timezone=timezone,
         )
-        await assign_domain_default_teams(session, scoped, owner_user_id)
     except HTTPException:
         if client is not None:
             await client.delete_user(owner_user_id)
@@ -337,7 +328,7 @@ async def _set_owner_password(
             return
         raise HTTPException(
             status_code=503,
-            detail="Keycloak admin is not configured",
+            detail="Sign-in accounts are unavailable while AUTH_DISABLED is on",
         )
     try:
         profile = await client.get_user(user_id)
@@ -359,7 +350,10 @@ def _scoped_context(actor: TenantContext, tenant: Tenant) -> TenantContext:
     )
 
 
+@asynccontextmanager
 async def _tenant_rls_session(tenant_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
+    """A session that sees only ``tenant_id``'s rows; it commits when the block ends
+    normally, so a ``return`` inside the block keeps what was written."""
     async with SessionFactory() as session, session.begin():
         if session.bind and session.bind.dialect.name == "postgresql":
             await session.execute(
@@ -434,8 +428,7 @@ async def create_tenant(
         name=payload.name.strip(),
         slug=slug,
         auth_org_id=org_id,
-        domain=payload.domain,
-        branding={},
+        branding=default_branding(payload.branding),
         timezone=payload.timezone,
         is_active=True,
     )
@@ -451,13 +444,6 @@ async def create_tenant(
         ) from exc
 
     try:
-        provision = await apply_tenant_domain(
-            session,
-            tenant=tenant,
-            actor_user_id=owner_user_id,
-            domain=payload.domain,
-            branding=payload.branding,
-        )
         if session.bind and session.bind.dialect.name == "postgresql":
             await session.execute(
                 text("SELECT set_config('app.tenant_id', :tenant_id, true)"),
@@ -493,10 +479,8 @@ async def create_tenant(
         {
             "slug": tenant.slug,
             "auth_org_id": tenant.auth_org_id,
-            "domain": payload.domain,
             "owner_email": payload.owner_email,
             "owner_user_id": owner_user_id,
-            "provision": provision,
         },
     )
     await session.refresh(tenant)
@@ -522,14 +506,15 @@ async def import_tenant_resources(
     dest_context = _scoped_context(context, destination)
 
     try:
-        async for source_session in _tenant_rls_session(source.id):
+        async with _tenant_rls_session(source.id) as source_session:
             bundle = await collect_import_bundle(
                 source_session,
                 source_context,
                 team_ids=payload.team_ids,
                 workflow_ids=payload.workflow_ids,
+                wing_ids=payload.wing_ids,
             )
-        async for dest_session in _tenant_rls_session(destination.id):
+        async with _tenant_rls_session(destination.id) as dest_session:
             result = await materialize_import_bundle(
                 dest_session, dest_context, bundle
             )
@@ -543,6 +528,7 @@ async def import_tenant_resources(
         "destination_tenant_id": str(destination.id),
         "team_ids": [str(item) for item in payload.team_ids],
         "workflow_ids": [str(item) for item in payload.workflow_ids],
+        "wing_ids": [str(item) for item in payload.wing_ids],
         "counts": result.as_dict()["counts"],
         "warnings": result.warnings,
     }
@@ -668,7 +654,7 @@ async def get_tenant_catalog(
     if tenant is None or not tenant.is_active:
         raise HTTPException(status_code=404, detail="Active tenant not found")
     scoped = _scoped_context(context, tenant)
-    async for tenant_session in _tenant_rls_session(tenant.id):
+    async with _tenant_rls_session(tenant.id) as tenant_session:
         items = await list_tenant_catalog(tenant_session, scoped)
         return [
             TenantCatalogItemOut(
@@ -677,11 +663,9 @@ async def get_tenant_catalog(
                 slug=item.slug,
                 kind=item.kind,
                 status=item.status,
-                domain=item.domain,
             )
             for item in items
         ]
-    return []
 
 
 @router.get("/audit", response_model=list[PlatformAuditOut])
@@ -876,7 +860,7 @@ async def get_tenant_platform_wallet(
     del context, session
     from app.billing.service import BillingService, wallet_available
 
-    async for tenant_session in _tenant_rls_session(tenant_id):
+    async with _tenant_rls_session(tenant_id) as tenant_session:
         billing = BillingService(tenant_session)
         wallet = await billing.provision_tenant_wallets(tenant_id)
         return PlatformWalletOut(
@@ -887,7 +871,6 @@ async def get_tenant_platform_wallet(
             subscription_status=wallet.subscription_status,
             plan_id=wallet.plan_id,
         )
-    raise HTTPException(status_code=404, detail="Tenant not found")
 
 
 @router.post("/billing/tenants/{tenant_id}/grant", response_model=PlatformWalletOut)
@@ -899,7 +882,7 @@ async def grant_tenant_platform_credits(
 ) -> PlatformWalletOut:
     from app.billing.service import BillingService, wallet_available
 
-    async for tenant_session in _tenant_rls_session(tenant_id):
+    async with _tenant_rls_session(tenant_id) as tenant_session:
         billing = BillingService(tenant_session)
         wallet = await billing.grant_credits(
             tenant_id=tenant_id,
@@ -924,4 +907,3 @@ async def grant_tenant_platform_credits(
             subscription_status=wallet.subscription_status,
             plan_id=wallet.plan_id,
         )
-    raise HTTPException(status_code=404, detail="Tenant not found")

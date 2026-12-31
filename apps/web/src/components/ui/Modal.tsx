@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useRef } from "react";
 
 import { CloseIcon } from "@/components/ui/icons";
@@ -13,9 +11,8 @@ import { cn } from "@/lib/utils";
  * backdrop (never on a drag that merely ends there). The page behind cannot
  * scroll while the dialog is up.
  *
- * Tool windows (Options Lab / Signal / Chart) pass ``dismissOnBackdrop={false}``
- * so traders must use Close / Escape to return to the desk — an accidental
- * click on the dimmed rail must not wipe a live chain.
+ * Long-running tool windows pass ``dismissOnBackdrop={false}`` so a stray
+ * click on the dimmed backdrop cannot discard in-progress work.
  */
 export function Modal({
   title,
@@ -35,7 +32,7 @@ export function Modal({
   actions?: React.ReactNode;
   /** Override the default full-height tool size (e.g. a short settings body). */
   className?: string;
-  /** Click the dimmed overlay to close. Off for trading tool windows. */
+  /** Click the dimmed overlay to close. Off for long-running tool windows. */
   dismissOnBackdrop?: boolean;
   /** Escape key closes. Keep on unless a nested editor owns Escape. */
   dismissOnEscape?: boolean;
@@ -110,7 +107,8 @@ export function Modal({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          "flex w-full flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl outline-none",
+          // Never taller than the screen: the body scrolls, so the actions stay in reach.
+          "flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl outline-none",
           className ?? "h-[92vh] max-w-[92rem]",
         )}
       >

@@ -197,3 +197,21 @@ def reset_document_store_for_tests() -> None:
     global _cached_store, _cached_store_key
     _cached_store = None
     _cached_store_key = None
+
+
+def tenant_owns_uri(store: object, uri: str, tenant_id: str) -> bool:
+    """True when ``uri`` is one of this tenant's own files in ``store``.
+
+    Stored names start with the tenant id (``<root>/<tenant>/...`` on disk,
+    ``<tenant>/...`` as an S3 key), so another tenant's file never matches.
+    """
+    try:
+        if isinstance(store, LocalDocumentStore):
+            path = _uri_to_path(uri, root=store.root)
+            return path.is_relative_to((store.root / tenant_id).resolve())
+        if isinstance(store, S3DocumentStore):
+            bucket, key = _parse_s3_uri(uri)
+            return bucket == store.bucket and key.startswith(f"{tenant_id}/")
+    except (FileNotFoundError, ValueError):
+        return False
+    return False

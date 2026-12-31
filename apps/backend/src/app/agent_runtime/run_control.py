@@ -6,12 +6,20 @@ Keeps native AgentOS /agents/.../resume routes blocked; product traffic uses
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from app.core.logging import get_logger
+
 EventHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+logger = get_logger(__name__)
+# Keeps background-run watchdogs alive until they finish.
+_WATCHDOGS: set[asyncio.Future[None]] = set()
 
 
 def _event_tools():
@@ -49,6 +57,52 @@ def _format_atlas_sse(payload: dict[str, Any]) -> bytes:
     return f"data: {body}\n\n".encode()
 
 
+# Which conversation each run started here belongs to (run_id -> the run's
+# tenant-prefixed session id). Agno's event buffer and cancellation work by
+# run_id alone, across organizations: resume and cancel check this first.
+_RUN_OWNERS: OrderedDict[str, str] = OrderedDict()
+MAX_TRACKED_RUNS = 50_000
+
+
+def remember_run(run_id: str, session_id: str) -> None:
+    _RUN_OWNERS[run_id] = session_id
+    _RUN_OWNERS.move_to_end(run_id)
+    while len(_RUN_OWNERS) > MAX_TRACKED_RUNS:
+        _RUN_OWNERS.popitem(last=False)
+
+
+async def run_in_session(component: Any, run_id: str, session_id: str) -> bool:
+    """Whether ``run_id`` is a run of the conversation ``session_id``."""
+    owner = _RUN_OWNERS.get(run_id)
+    if owner is not None:
+        return owner == session_id
+    # Started elsewhere (another worker, before a restart): only a run stored
+    # in this conversation counts.
+    if hasattr(component, "aget_run_output"):
+        try:
+            found = await component.aget_run_output(run_id=run_id, session_id=session_id)
+        except Exception:  # noqa: BLE001
+            return False
+        return found is not None
+    return False
+
+
+async def _stop_after(component: Any, run_id: str, seconds: int) -> None:
+    """Background runs outlive their request; they get the same time limit."""
+    await asyncio.sleep(seconds)
+    try:
+        from agno.os.managers import event_buffer
+        from agno.run.base import RunStatus
+
+        status = event_buffer.get_run_status(run_id)
+        if status in (RunStatus.completed, RunStatus.error, RunStatus.cancelled):
+            return
+    except Exception:  # noqa: BLE001
+        logger.debug("run.watchdog_status_unknown", run_id=run_id)
+    with contextlib.suppress(Exception):
+        await _cancel(component, run_id)
+
+
 async def iter_component_sse(
     component: Any,
     message: str,
@@ -62,21 +116,21 @@ async def iter_component_sse(
     session_state: dict[str, Any] | None = None,
 ) -> AsyncIterator[bytes]:
     """Stream a component run as Atlas SSE frames (optional Agno background)."""
-    import asyncio
     import inspect
 
     from app.core.settings import get_settings
 
     event_payload, _ = _event_tools()
+    run_id = run_id or new_run_id()
+    remember_run(run_id, session_id)
     run_kwargs: dict[str, Any] = {
         "stream": True,
         "stream_events": True,
         "user_id": user_id,
         "session_id": session_id,
         "background": background,
+        "run_id": run_id,
     }
-    if run_id:
-        run_kwargs["run_id"] = run_id
     if session_state is not None:
         run_kwargs["session_state"] = session_state
 
@@ -105,47 +159,42 @@ async def iter_component_sse(
             return
         raise RuntimeError("arun did not return an async iterator")
 
+    def to_payload(event: Any) -> dict[str, Any] | None:
+        if isinstance(event, (bytes, bytearray)):
+            event = event.decode()
+        if isinstance(event, str):
+            return _parse_agno_sse_chunk(event)
+        return event_payload(event)
+
+    if background:
+        watchdog = asyncio.ensure_future(_stop_after(component, run_id, limit))
+        _WATCHDOGS.add(watchdog)
+        watchdog.add_done_callback(_WATCHDOGS.discard)
+        # A background run goes on when the caller goes away (a closed tab, a
+        # dropped connection), so its events are read and recorded here, not by
+        # the caller: its usage is charged, and its conversation and trace see
+        # its end, whoever is still listening.
+        frames: asyncio.Queue[bytes | None] = asyncio.Queue()
+        pump = asyncio.ensure_future(
+            _record_background_run(result, to_payload, event_handler, frames)
+        )
+        _PUMPS.add(pump)
+        pump.add_done_callback(_PUMPS.discard)
+        while (frame := await frames.get()) is not None:
+            yield frame
+        return
+
     terminal = False
     try:
-        if background:
+        async with asyncio.timeout(limit):
             async for event in result:
-                if isinstance(event, (bytes, bytearray)):
-                    event = event.decode()
-                if isinstance(event, str):
-                    payload = _parse_agno_sse_chunk(event)
-                    if payload is None:
-                        continue
-                else:
-                    payload = event_payload(event)
-                terminal = terminal or payload.get("event") in {
-                    "RunCompleted",
-                    "RunError",
-                    "RunCancelled",
-                    "RunPaused",
-                }
+                payload = to_payload(event)
+                if payload is None:
+                    continue
+                terminal = terminal or payload.get("event") in _TERMINAL_EVENTS
                 if event_handler:
                     payload = await event_handler(payload)
                 yield _format_atlas_sse(payload)
-        else:
-            async with asyncio.timeout(limit):
-                async for event in result:
-                    if isinstance(event, (bytes, bytearray)):
-                        event = event.decode()
-                    if isinstance(event, str):
-                        payload = _parse_agno_sse_chunk(event)
-                        if payload is None:
-                            continue
-                    else:
-                        payload = event_payload(event)
-                    terminal = terminal or payload.get("event") in {
-                        "RunCompleted",
-                        "RunError",
-                        "RunCancelled",
-                        "RunPaused",
-                    }
-                    if event_handler:
-                        payload = await event_handler(payload)
-                    yield _format_atlas_sse(payload)
     except TimeoutError:
         payload = {
             "event": "RunError",
@@ -161,6 +210,42 @@ async def iter_component_sse(
         if event_handler:
             payload = await event_handler(payload)
         yield _format_atlas_sse(payload)
+
+
+_TERMINAL_EVENTS = {"RunCompleted", "RunError", "RunCancelled", "RunPaused"}
+_PUMPS: set[asyncio.Future[None]] = set()
+
+
+async def _record_background_run(
+    result: Any,
+    to_payload: Callable[[Any], dict[str, Any] | None],
+    event_handler: EventHandler | None,
+    frames: asyncio.Queue[bytes | None],
+) -> None:
+    """Read a background run to its end, recording each event and handing its
+    frame to the caller's queue (which nobody may be reading any more)."""
+    terminal = False
+    try:
+        async for event in result:
+            payload = to_payload(event)
+            if payload is None:
+                continue
+            terminal = terminal or payload.get("event") in _TERMINAL_EVENTS
+            if event_handler:
+                payload = await event_handler(payload)
+            frames.put_nowait(_format_atlas_sse(payload))
+        if not terminal:
+            payload = {"event": "RunCompleted"}
+            if event_handler:
+                payload = await event_handler(payload)
+            frames.put_nowait(_format_atlas_sse(payload))
+    except Exception:  # noqa: BLE001
+        logger.exception("run.background_record_failed")
+        frames.put_nowait(
+            _format_atlas_sse({"event": "RunError", "error": "The run failed"})
+        )
+    finally:
+        frames.put_nowait(None)
 
 
 async def iter_resume_sse(
@@ -184,17 +269,23 @@ async def iter_resume_sse(
             payload = await event_handler(payload)
         yield _format_atlas_sse(payload)
 
+    # The buffer is shared by every organization's runs: only this
+    # conversation's own run may be followed.
+    if buffer_status is not None and _RUN_OWNERS.get(run_id) != session_id:
+        async for frame in _emit({"event": "RunError", "error": "Run not found"}):
+            yield frame
+        return
+
     if buffer_status is None:
         run_output = None
         if hasattr(component, "aget_run_output"):
             try:
                 run_output = await component.aget_run_output(
-                    run_id=run_id, session_id=session_id, user_id=user_id
+                    run_id=run_id, session_id=session_id
                 )
-            except Exception as exc:  # noqa: BLE001
-                async for frame in _emit(
-                    {"event": "RunError", "error": f"Failed to fetch run: {exc}"}
-                ):
+            except Exception:  # noqa: BLE001
+                logger.exception("run.resume_fetch_failed")
+                async for frame in _emit({"event": "RunError", "error": "Run not found"}):
                     yield frame
                 return
         if run_output and getattr(run_output, "events", None):
@@ -216,12 +307,7 @@ async def iter_resume_sse(
                 async for frame in _emit(payload):
                     yield frame
             return
-        async for frame in _emit(
-            {
-                "event": "RunError",
-                "error": f"Run {run_id} not found in buffer or database",
-            }
-        ):
+        async for frame in _emit({"event": "RunError", "error": "Run not found"}):
             yield frame
         return
 
@@ -278,25 +364,28 @@ async def iter_resume_sse(
             item = await queue.get()
             if item is None:
                 break
+            ev_index: int | None = None
             if isinstance(item, tuple) and len(item) == 2:
-                ev_index, buffered = item
+                # Agno publishes each live event as (index, its SSE text).
+                ev_index, item = item
                 if ev_index is not None and ev_index <= last_replayed:
                     continue
-                payload = event_payload(buffered)
-                if ev_index is not None:
-                    payload["event_index"] = ev_index
-                    last_replayed = max(last_replayed, ev_index)
-            elif isinstance(item, str):
-                payload = _parse_agno_sse_chunk(item) or {
-                    "event": "RunContent",
-                    "content": item,
-                }
+            if isinstance(item, str):
+                parsed = _parse_agno_sse_chunk(item)
+                if parsed is None:
+                    continue
+                payload = parsed
             else:
                 payload = event_payload(item)
+            if ev_index is not None:
+                payload["event_index"] = ev_index
+                last_replayed = max(last_replayed, ev_index)
             payload.setdefault("run_id", run_id)
             async for frame in _emit(payload):
                 yield frame
-            if payload.get("event") in {
+            # A flow's steps and a team's members end their own runs on the way:
+            # only the followed run's end is the end.
+            if payload.get("run_id") == run_id and payload.get("event") in {
                 "RunCompleted",
                 "RunError",
                 "RunCancelled",
@@ -307,8 +396,14 @@ async def iter_resume_sse(
         sse_subscriber_manager.unsubscribe(run_id, queue)
 
 
-async def cancel_component_run(component: Any, run_id: str) -> bool:
-    """Cancel a run via Agno's cancellation API."""
+async def cancel_component_run(component: Any, run_id: str, *, session_id: str) -> bool:
+    """Cancel a run of the conversation ``session_id`` (never another one's)."""
+    if not await run_in_session(component, run_id, session_id):
+        return False
+    return await _cancel(component, run_id)
+
+
+async def _cancel(component: Any, run_id: str) -> bool:
     if hasattr(component, "acancel_run"):
         return bool(await component.acancel_run(run_id=run_id))
     try:

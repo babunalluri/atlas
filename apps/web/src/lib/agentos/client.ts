@@ -4,23 +4,16 @@ import type {
   ChatMessage,
   ConversationSession,
 } from "@/lib/api/types";
-import { unpackAccessContext } from "@/lib/auth/access-context";
+import { packAccessContext, unpackAccessContext } from "@/lib/auth/access-context";
 import {
   getAccessToken,
   invalidateAccessTokenCache,
 } from "@/lib/auth/token";
 import { randomUuid } from "@/lib/random-uuid";
+import { apiUrl, devAuth, devIdentity } from "@/lib/env";
 
 function agentOsBaseUrl(): string {
-  // Server-side (Docker/SSR) must reach the backend by service hostname.
-  // Browser clients keep using the public NEXT_PUBLIC_AGENTOS_URL.
-  const base =
-    (typeof window === "undefined"
-      ? process.env.AGENTOS_INTERNAL_URL
-      : undefined) ??
-    process.env.NEXT_PUBLIC_AGENTOS_URL ??
-    "http://localhost:7777";
-  return base.replace(/\/$/, "");
+  return apiUrl();
 }
 
 export function agentOsUrl(path: string): string {
@@ -111,7 +104,7 @@ function humanizeApiError(message: string): string {
     return (
       "An MCP tool is attached but has no reviewed tools selected " +
       "(enumerate usually failed with 401 / no usable credential). " +
-      "Detach that MCP tool from the team and keep the published Python groww_toolkit for Live trading."
+      "Detach that MCP tool from the team or reconnect its credential."
     );
   }
   return message;
@@ -224,6 +217,7 @@ async function doApiFetch(
   method: string,
   body: unknown | undefined,
   signal: AbortSignal | undefined,
+  withCookies = false,
 ): Promise<Response> {
   const access = unpackAccessContext(accessToken);
   const platformTenantId = path.startsWith("/admin/platform")
@@ -232,21 +226,18 @@ async function doApiFetch(
   return fetch(agentOsUrl(path), {
     method,
     signal,
+    ...(withCookies ? { credentials: "include" as const } : {}),
     headers: {
       Authorization: `Bearer ${access.token}`,
       Accept: "application/json",
       ...(platformTenantId
         ? { "X-Platform-Tenant-ID": platformTenantId }
         : {}),
-      ...(process.env.NEXT_PUBLIC_DEV_AUTH === "true"
+      ...(devAuth()
         ? {
-            "X-Dev-Tenant-ID":
-              process.env.NEXT_PUBLIC_DEV_TENANT_ID ??
-              "11111111-1111-1111-1111-111111111111",
-            "X-Dev-User-ID":
-              process.env.NEXT_PUBLIC_DEV_USER_ID ?? "dev-admin",
-            "X-Dev-Role":
-              process.env.NEXT_PUBLIC_DEV_ROLE ?? "tenant_admin",
+            "X-Dev-Tenant-ID": devIdentity().tenantId,
+            "X-Dev-User-ID": devIdentity().userId,
+            "X-Dev-Role": devIdentity().role,
           }
         : {}),
       ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -262,12 +253,14 @@ export async function apiFetch<T>(
     method?: string;
     body?: unknown;
     signal?: AbortSignal;
+    /** Let the API set a cookie on this browser (an app connect flow). */
+    withCookies?: boolean;
   },
 ): Promise<T> {
-  const { accessToken, method = "GET", body, signal } = options;
+  const { accessToken, method = "GET", body, signal, withCookies } = options;
   let response: Response;
   try {
-    response = await doApiFetch(path, accessToken, method, body, signal);
+    response = await doApiFetch(path, accessToken, method, body, signal, withCookies);
   } catch (reason) {
     throw describeFetchFailure(reason, method, path);
   }
@@ -276,10 +269,17 @@ export async function apiFetch<T>(
   if (response.status === 401 && typeof window !== "undefined") {
     invalidateAccessTokenCache();
     try {
-      const fresh = await getAccessToken();
+      // Keep the organization a platform admin picked: a retry must act in the same one.
+      const renewed = await getAccessToken();
+      const fresh = renewed
+        ? packAccessContext(
+            unpackAccessContext(renewed).token,
+            unpackAccessContext(accessToken).platformTenantId,
+          )
+        : null;
       if (fresh && fresh !== accessToken) {
         try {
-          response = await doApiFetch(path, fresh, method, body, signal);
+          response = await doApiFetch(path, fresh, method, body, signal, withCookies);
         } catch (reason) {
           throw describeFetchFailure(reason, method, path);
         }

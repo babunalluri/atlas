@@ -82,20 +82,12 @@ def session_state_for_user(
     context: TenantContext,
     vault: dict[str, str],
 ) -> dict[str, Any] | None:
-    """Build Agno session_state for legacy _resolve_token(run_context) tools."""
-    token = pick_user_token(vault)
-    data: dict[str, Any] = {"userId": context.user_id}
-    if token:
-        data["user_token"] = token
-    # Expose non-token vault keys under data for toolkit convenience.
-    for key, value in vault.items():
-        if key in TOKEN_CANDIDATE_NAMES:
-            continue
-        data[key] = value
-    if not token and len(data) <= 1:
-        return None
-    return {
-        "additional_information": {
-            "data": data,
-        }
-    }
+    """No vault values in Agno's session_state.
+
+    Agno saves session_state with the session and every stored run, in its own
+    tables (no tenant column, no encryption), so decrypted vault values put
+    here would sit there in plain text. Python tools receive the person's vault
+    through their own build context instead; nothing reads it from here.
+    """
+    del context, vault
+    return None

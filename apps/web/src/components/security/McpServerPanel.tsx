@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
@@ -10,6 +8,7 @@ import {
   type McpServerSettings,
 } from "@/lib/api/admin";
 import { useAgentOsToken } from "@/lib/auth/token";
+import { apiUrl } from "@/lib/env";
 
 export function McpServerPanel({
   initial,
@@ -20,9 +19,7 @@ export function McpServerPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { getAccessToken } = useAgentOsToken();
-  const publicBase =
-    process.env.NEXT_PUBLIC_AGENTOS_URL?.replace(/\/$/, "") ??
-    "http://localhost:7777";
+  const publicBase = apiUrl();
   const endpoint = `${publicBase}${settings.endpoint}`;
 
   async function toggle() {
@@ -99,14 +96,14 @@ export function McpServerPanel({
           <h2 className="text-lg font-semibold">Least-privilege scopes</h2>
           <ul className="mt-3 space-y-2 text-sm text-slate-muted">
             <li><code>mcp:access</code> — connect and negotiate MCP.</li>
-            <li><code>mcp:read</code> — discover tenant agents, teams, and workflows.</li>
+            <li><code>mcp:read</code> — discover tenant agents, teams, and flows.</li>
             <li><code>mcp:run</code> — run published resources.</li>
             <li><code>mcp:sessions:read</code> — read accessible session metadata.</li>
           </ul>
           <p className="mt-4 text-xs text-slate-muted">
             Tenant administrators can use the server with their signed-in token.
-            Other users need equivalent JWT scopes. Service accounts must carry
-            each required scope explicitly.
+            Anyone else needs an API key with MCP access (set on the API Keys
+            page), which gives all four scopes above.
           </p>
         </section>
 

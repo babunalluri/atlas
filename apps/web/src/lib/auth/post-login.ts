@@ -1,14 +1,22 @@
-import { routing } from "@/i18n/routing";
+import { locales } from "@/i18n/routing";
 import { tokenIsPlatformAdmin } from "@/lib/auth/access-context";
 import { safeAuthCallbackUrl } from "@/lib/auth/callback-url";
-import { canOpenOrgAdmin, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
+import {
+  canOpenAdminApp,
+  BUILDER_HOME_HREF,
+  builderMayOpen,
+  isBuilderOnly,
+  isSupportOnly,
+  ORG_ADMIN_HREF,
+  SUPPORT_DESK_HREF,
+} from "@/lib/auth/desk-admin";
 import {
   decodeJwtPayload,
   firstStringClaim,
-} from "@/lib/auth/keycloak-password";
+} from "@/lib/auth/claims";
 
 /** Super Admin home — tenant catalog, not a tenant control plane. */
-export const PLATFORM_TENANTS_HREF = "/admin/platform/tenants";
+export const PLATFORM_TENANTS_HREF = "/admin/organizations";
 
 const ADMIN_ORG_ROLES = new Set([
   "org:admin",
@@ -32,6 +40,9 @@ const ORG_ROLE_RANK: Record<string, number> = {
 export type PostLoginWorkspace = {
   slug?: string | null;
   can_administer?: boolean;
+  can_support?: boolean;
+  can_build?: boolean;
+  role?: string | null;
 };
 
 /**
@@ -58,8 +69,8 @@ export function stripLocalePrefix(pathname: string): string {
   const pathOnly = pathname.split(/[?#]/)[0] || "/";
   const parts = pathOnly.split("/");
   const maybeLocale = parts[1] ?? "";
-  if ((routing.locales as readonly string[]).includes(maybeLocale)) {
-    const rest = `/${parts.slice(2).join("/")}` || "/";
+  if ((locales as readonly string[]).includes(maybeLocale)) {
+    const rest = `/${parts.slice(2).join("/")}`;
     return rest.replace(/\/$/, "") || "/";
   }
   return pathOnly.replace(/\/$/, "") || "/";
@@ -76,9 +87,10 @@ export function workspaceDeskHref(slug: string): string {
   return `/t/${encodeURIComponent(slug)}/chat`;
 }
 
+/** Where anyone in the org may be sent back to after signing in: their desk, or an embed they signed in from. */
 export function isWorkspacePath(pathname: string): boolean {
   const path = stripLocalePrefix(pathname);
-  return path === "/chat" || path.startsWith("/t/");
+  return path === "/chat" || path.startsWith("/t/") || path.startsWith("/embed/");
 }
 
 /** Home or default admin index — not a deep link the user asked for. */
@@ -126,11 +138,14 @@ export function allowsAdminApp(input: {
   orgRole?: string | null;
   workspace?: {
     can_administer?: boolean;
+    can_support?: boolean;
+    can_build?: boolean;
     role?: string | null;
   } | null;
 }): boolean {
   if (claimsAllowAdmin(input)) return true;
-  return canOpenOrgAdmin(input.workspace);
+  // Support users get the admin app too; the shell limits them to the desk.
+  return canOpenAdminApp(input.workspace);
 }
 
 export function defaultAdminLandingHref(input: {
@@ -171,6 +186,14 @@ export async function resolvePostLoginHref(input: {
     workspace?.can_administer === false ? false : jwtAdmin;
 
   if (!canAdmin) {
+    if (isBuilderOnly(workspace)) {
+      return callback && builderMayOpen(stripLocalePrefix(callback))
+        ? callback
+        : BUILDER_HOME_HREF;
+    }
+    if (isSupportOnly(workspace)) {
+      return callback && callback.includes(SUPPORT_DESK_HREF) ? callback : SUPPORT_DESK_HREF;
+    }
     const slug = workspace?.slug?.trim();
     if (slug) return workspaceDeskHref(slug);
     return "/chat";

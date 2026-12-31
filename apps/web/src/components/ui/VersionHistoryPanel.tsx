@@ -1,5 +1,3 @@
-"use client";
-
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CloseIcon, EyeIcon, PencilIcon, PublishIcon, RefreshIcon } from "@/components/ui/icons";

@@ -23,12 +23,14 @@ class WorkspaceInfoOut(BaseModel):
     id: UUID
     name: str
     slug: str
-    domain: str = "generic"
     branding: dict[str, Any]
     email_inbound_domain: str | None = None
     user_id: str
     role: Role
     can_administer: bool
+    # Support desk access (admins and support_l1 / support_l2).
+    can_support: bool = False
+    can_build: bool = False
     timezone: str = "UTC"
     tenant_timezone: str = "UTC"
 
@@ -36,7 +38,7 @@ class WorkspaceInfoOut(BaseModel):
 @router.get("", response_model=WorkspaceInfoOut)
 async def get_workspace(
     context: Annotated[TenantContext, Depends(require_tenant)],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkspaceInfoOut:
     tenant = await session.scalar(select(Tenant).where(Tenant.id == context.tenant_id))
     if tenant is None:
@@ -60,12 +62,13 @@ async def get_workspace(
         id=tenant.id,
         name=tenant.name,
         slug=tenant.slug,
-        domain=getattr(tenant, "domain", None) or "generic",
         branding=tenant.branding or {},
         email_inbound_domain=domain,
         user_id=context.user_id,
         role=context.role,
         can_administer=context.can_administer(),
+        can_support=context.can_support(),
+        can_build=context.can_build(),
         timezone=user_tz,
         tenant_timezone=tenant_tz,
     )

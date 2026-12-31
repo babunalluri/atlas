@@ -178,6 +178,19 @@ async def test_public_team_and_workflow_surfaces_published_only(public_db):
             ],
         )
         await workflows.publish(wf_draft.id)
+        team.public_access = True
+        workflow.public_access = True
+        # Published, but not opened to the public.
+        internal = await teams.create_config(slug="payroll", name="Payroll")
+        internal_draft = await teams.create_draft(
+            config_id=internal.id,
+            instructions="internal",
+            mode="coordinate",
+            model_id="openai:gpt-4.1-mini",
+            temperature=0.2,
+            member_config_ids=[agent.id, other.id],
+        )
+        await teams.publish(internal_draft.id)
 
         draft_team = await teams.create_config(slug="unreleased", name="Unreleased")
         await teams.create_draft(
@@ -203,6 +216,14 @@ async def test_public_team_and_workflow_surfaces_published_only(public_db):
         assert body["workflow"]["teams"][0]["slug"] == "front-line"
 
         assert (await client.get("/public/t/acme/teams/unreleased")).status_code == 404
+        # A published team that was never opened to the public answers nobody.
+        assert (await client.get("/public/t/acme/teams/payroll")).status_code == 404
+        run = await client.post(
+            "/public/t/acme/teams/payroll/runs",
+            data={"message": "hi", "session_id": "guest-session-1"},
+            headers={"X-Guest-Id": "guestabcdef12"},
+        )
+        assert run.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -279,3 +300,120 @@ async def test_public_resume_requires_existing_session(public_db):
             headers={"X-Guest-Id": "guestuser123456"},
         )
         assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_anonymous_callers_get_no_internal_reasons(public_db, monkeypatch):
+    """Why a public team can't start (a credential's name, a model, a tool's set-up) is
+    for the organization's admins, not for whoever calls the public link."""
+    factory = public_db["factory"]
+    tenant_a = public_db["tenant_a"]
+    agent = await _published_agent(factory, tenant_a, "member-x")
+    async with factory() as session:
+        session.info["tenant_id"] = tenant_a.tenant_id
+        teams = TeamRepository(session, tenant_a)
+        team = await teams.create_config(slug="helpdesk", name="Helpdesk")
+        draft = await teams.create_draft(
+            config_id=team.id,
+            instructions="Help",
+            mode="coordinate",
+            model_id="openai:gpt-4.1-mini",
+            temperature=0.2,
+            member_config_ids=[agent.id],
+        )
+        await teams.publish(draft.id)
+        team.public_access = True
+        await session.commit()
+
+    reasons = {
+        ValueError: "Credential 'stripe-live-key' is missing for tool billing-refunds",
+        PermissionError: "Agent payroll-bot is restricted to finance@acme.test",
+        LookupError: "Agent version 7f3c… not found in tenant 1111",
+    }
+    for kind, reason in reasons.items():
+
+        async def broken(self, *_args, _kind=kind, _reason=reason, **_kwargs):
+            raise _kind(_reason)
+
+        monkeypatch.setattr("app.api.public_chat.TeamFactoryService.create", broken)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            run = await client.post(
+                "/public/t/acme/teams/helpdesk/runs",
+                data={"message": "hi", "session_id": f"guest-{kind.__name__}"},
+                headers={"X-Guest-Id": "guestabcdef12"},
+            )
+        assert run.status_code in (400, 403, 404)
+        detail = run.json()["detail"]
+        for secret in ("stripe", "finance@", "7f3c", "payroll", "tenant 1111"):
+            assert secret not in detail
+
+
+@pytest.mark.asyncio
+async def test_stopping_or_resuming_a_flow_builds_it_instead_of_crashing(public_db):
+    """Flow cancel (workspace and public) and public flow resume used to raise a
+    TypeError building the flow, so every Stop on a flow answered 500."""
+    from app.agent_runtime.persistence import runtime_session_id, runtime_user_id
+    from app.db.repositories import SessionRepository
+
+    factory = public_db["factory"]
+    tenant_a = public_db["tenant_a"]
+    agent = await _published_agent(factory, tenant_a, "stop-member")
+    guest = TenantContext(
+        tenant_id=tenant_a.tenant_id,
+        user_id="guest:guestuser123456",
+        role=Role.end_user,
+        auth_org_id=tenant_a.auth_org_id,
+    )
+
+    async with factory() as session:
+        session.info["tenant_id"] = tenant_a.tenant_id
+        flows = WorkflowRepository(session, tenant_a)
+        flow = await flows.create_config(slug="stop-wf", name="Stop WF")
+        draft = await flows.create_draft(
+            config_id=flow.id,
+            mode="sequential",
+            steps=[{"name": "One", "target_type": "agent", "target_config_id": agent.id}],
+        )
+        await flows.publish(draft.id)
+        flow.public_access = True
+        for ctx, external in ((guest, "guest-flow-session"), (tenant_a, "admin-flow-session")):
+            await SessionRepository(session, ctx).pin_workflow(
+                external_session_id=external,
+                workflow_config_id=flow.id,
+                workflow_version_id=draft.id,
+                runtime_session_id=runtime_session_id(ctx, external),
+                runtime_user_id=runtime_user_id(ctx),
+            )
+        await session.commit()
+
+    guest_headers = {"X-Guest-Id": "guestuser123456"}
+    admin_headers = {
+        "x-dev-tenant-id": str(tenant_a.tenant_id),
+        "x-dev-user-id": "user-a",
+        "x-dev-role": Role.tenant_admin.value,
+    }
+    gone = "Run not found or already finished"
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        public_cancel = await client.post(
+            "/public/t/acme/workflows/stop-wf/runs/no-such-run/cancel",
+            data={"session_id": "guest-flow-session"},
+            headers=guest_headers,
+        )
+        assert public_cancel.status_code == 404, public_cancel.text
+        assert public_cancel.json()["detail"] == gone
+
+        public_resume = await client.post(
+            "/public/t/acme/workflows/stop-wf/runs/no-such-run/resume",
+            data={"session_id": "guest-flow-session"},
+            headers=guest_headers,
+        )
+        assert public_resume.status_code < 500, public_resume.text
+
+        tenant_cancel = await client.post(
+            "/v1/workflows/tenant-workflow/runs/no-such-run/cancel",
+            data={"session_id": "admin-flow-session", "workflow_config_id": str(flow.id)},
+            headers=admin_headers,
+        )
+        assert tenant_cancel.status_code == 404, tenant_cancel.text
+        assert tenant_cancel.json()["detail"] == gone

@@ -14,14 +14,20 @@ from app.api.schemas import (
     WorkflowConfigOut,
     WorkflowCreateIn,
     WorkflowRestoreIn,
+    WorkflowStepAgentOut,
     WorkflowStepOut,
     WorkflowUpdateIn,
     WorkflowVersionOut,
     WorkflowVersionSummaryOut,
 )
 from app.auth.dependencies import require_roles
-from app.db.models import Role, WorkflowConfig, WorkflowVersion
-from app.db.repositories import AgentRepository, TeamRepository, WorkflowRepository
+from app.db.models import BUILD_ROLES, Role, WorkflowConfig, WorkflowVersion
+from app.db.repositories import (
+    AgentRepository,
+    TeamRepository,
+    ToolDefinitionRepository,
+    WorkflowRepository,
+)
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 
@@ -33,51 +39,89 @@ async def _version_out(
 ) -> WorkflowVersionOut:
     agents = AgentRepository(repo.session, repo.context)
     teams = TeamRepository(repo.session, repo.context)
-    output: list[WorkflowStepOut] = []
-    for step in await repo.steps(version.id):
-        if step.target_type == "agent":
-            agent_config = await agents.get_config(
-                step.agent_config_id  # type: ignore[arg-type]
-            )
-            agent_version = await agents.get_version(
-                step.agent_version_id, allow_draft=True  # type: ignore[arg-type]
-            )
-            config_id = step.agent_config_id
-            version_id = step.agent_version_id
-            target_name = agent_config.name if agent_config else ""
-            target_slug = agent_config.slug if agent_config else ""
-            target_number = agent_version.version if agent_version else 0
-            target_status = agent_version.status.value if agent_version else ""
-        else:
-            team_config = await teams.get_config(
-                step.team_config_id  # type: ignore[arg-type]
-            )
-            team_version = await teams.get_version(
-                step.team_version_id, allow_draft=True  # type: ignore[arg-type]
-            )
-            config_id = step.team_config_id
-            version_id = step.team_version_id
-            target_name = team_config.name if team_config else ""
-            target_slug = team_config.slug if team_config else ""
-            target_number = team_version.version if team_version else 0
-            target_status = team_version.status.value if team_version else ""
-        if not target_name or config_id is None or version_id is None:
-            continue
-        output.append(
-            WorkflowStepOut(
-                id=step.id,
-                position=step.position,
-                name=step.name,
-                target_type=step.target_type,
-                target_config_id=config_id,
-                target_version_id=version_id,
-                target_name=target_name,
-                target_slug=target_slug,
-                target_version=target_number,
-                target_status=target_status,
-                condition_expression=step.condition_expression,
-            )
+    tools = ToolDefinitionRepository(repo.session, repo.context)
+    steps = list(await repo.steps(version.id))
+    members = await repo.step_agents([step.id for step in steps])
+
+    async def agent_out(config_id: uuid.UUID, version_id: uuid.UUID) -> WorkflowStepAgentOut | None:
+        agent_config = await agents.get_config(config_id)
+        if agent_config is None:
+            return None
+        agent_version = await agents.get_version(version_id, allow_draft=True)
+        return WorkflowStepAgentOut(
+            config_id=config_id,
+            version_id=version_id,
+            name=agent_config.name,
+            slug=agent_config.slug,
+            version=agent_version.version if agent_version else 0,
+            status=agent_version.status.value if agent_version else "",
         )
+
+    output: list[WorkflowStepOut] = []
+    for step in steps:
+        base = {
+            "id": step.id,
+            "position": step.position,
+            "name": step.name,
+            "target_type": step.target_type,
+            "condition_expression": step.condition_expression,
+        }
+        if step.target_type == "agent":
+            agent = await agent_out(
+                step.agent_config_id, step.agent_version_id  # type: ignore[arg-type]
+            )
+            if agent is None:
+                continue
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=agent.config_id,
+                    target_version_id=agent.version_id,
+                    target_name=agent.name,
+                    target_slug=agent.slug,
+                    target_version=agent.version,
+                    target_status=agent.status,
+                )
+            )
+        elif step.target_type == "team":
+            team_config = await teams.get_config(step.team_config_id)  # type: ignore[arg-type]
+            if team_config is None or step.team_version_id is None:
+                continue
+            team_version = await teams.get_version(step.team_version_id, allow_draft=True)
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=team_config.id,
+                    target_version_id=step.team_version_id,
+                    target_name=team_config.name,
+                    target_slug=team_config.slug,
+                    target_version=team_version.version if team_version else 0,
+                    target_status=team_version.status.value if team_version else "",
+                )
+            )
+        elif step.target_type == "agents":
+            listed = [
+                await agent_out(member.agent_config_id, member.agent_version_id)
+                for member in members.get(step.id, [])
+            ]
+            output.append(
+                WorkflowStepOut(**base, agents=[agent for agent in listed if agent])
+            )
+        elif step.target_type == "tool":
+            tool = await tools.get(step.tool_definition_id)  # type: ignore[arg-type]
+            if tool is None:
+                continue
+            output.append(
+                WorkflowStepOut(
+                    **base,
+                    target_config_id=tool.id,
+                    target_name=tool.name,
+                    target_slug=tool.slug,
+                    target_status="active" if tool.active else "inactive",
+                    tool_function=step.tool_function,
+                    tool_arguments=dict(step.tool_arguments or {}),
+                )
+            )
     return WorkflowVersionOut(
         id=version.id,
         version=version.version,
@@ -103,6 +147,7 @@ async def workflow_config_out(
         name=config.name,
         description=config.description,
         published_version_id=config.published_version_id,
+        public_access=bool(config.public_access),
         updated_at=config.updated_at,
         draft=await _version_out(repo, draft) if draft else None,
         published=await _version_out(repo, published) if published else None,
@@ -111,10 +156,8 @@ async def workflow_config_out(
 
 @router.get("/catalog", response_model=WorkflowCatalogPageOut)
 async def list_workflow_catalog(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     q: str | None = None,
     status: str = "all",
     page: int = 1,
@@ -145,7 +188,6 @@ async def list_workflow_catalog(
                 status="published" if published else "draft",
                 mode=editable.mode if editable else "sequential",
                 step_count=step_count,
-                domain=config.domain or "generic",
                 published_version=published.version if published else None,
                 updated_at=config.updated_at,
             )
@@ -160,10 +202,8 @@ async def list_workflow_catalog(
 
 @router.get("", response_model=list[WorkflowConfigOut])
 async def list_workflows(
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[WorkflowConfigOut]:
     repo = WorkflowRepository(session, context)
     return [await workflow_config_out(repo, config) for config in await repo.list_configs()]
@@ -178,7 +218,7 @@ async def get_workflow_assignments(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowAssignmentsOut:
     repo = WorkflowRepository(session, context)
     if await repo.get_config(workflow_id) is None:
@@ -199,28 +239,33 @@ async def replace_workflow_assignments(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowAssignmentsOut:
     repo = WorkflowRepository(session, context)
     try:
         user_ids = await repo.replace_assignments(workflow_id, body.user_ids)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return WorkflowAssignmentsOut(workflow_id=workflow_id, user_ids=user_ids)
 
 
 @router.post("", response_model=WorkflowConfigOut, status_code=201)
 async def create_workflow(
     body: WorkflowCreateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
-    config = await repo.create_config(
-        slug=body.slug, name=body.name, description=body.description
-    )
+    if await repo.get_config_by_slug(body.slug) is not None:
+        raise HTTPException(status_code=409, detail="A flow with that slug already exists")
+    try:
+        config = await repo.create_config(
+            slug=body.slug, name=body.name, description=body.description
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if body.steps:
         try:
             await repo.create_draft(
@@ -236,10 +281,8 @@ async def create_workflow(
 @router.get("/{workflow_id}", response_model=WorkflowConfigOut)
 async def get_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -251,10 +294,8 @@ async def get_workflow(
 @router.post("/{workflow_id}/clone", response_model=WorkflowConfigOut, status_code=201)
 async def clone_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     source = await repo.get_config(workflow_id)
@@ -280,28 +321,15 @@ async def clone_workflow(
         slug=new_slug,
         name=copy_name(source.name),
         description=source.description,
-        domain=source.domain,
     )
     if editable is not None:
-        steps = await repo.steps(editable.id)
+        steps = await repo.step_inputs(editable.id)
         if steps:
             try:
                 await repo.create_draft(
                     config_id=config.id,
                     mode=editable.mode,
-                    steps=[
-                        {
-                            "name": step.name,
-                            "target_type": step.target_type,
-                            "target_config_id": (
-                                step.agent_config_id
-                                if step.target_type == "agent"
-                                else step.team_config_id
-                            ),
-                            "condition_expression": step.condition_expression,
-                        }
-                        for step in steps
-                    ],
+                    steps=steps,
                 )
             except (LookupError, ValueError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -312,36 +340,27 @@ async def clone_workflow(
 async def update_workflow(
     workflow_id: uuid.UUID,
     body: WorkflowUpdateIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
+    if body.public_access is not None and not context.can_administer():
+        raise HTTPException(
+            status_code=403, detail="Only workspace admins can open a flow to the public"
+        )
     config = await repo.update_config(
         workflow_id, name=body.name, description=body.description
     )
     if config is None:
         raise HTTPException(status_code=404, detail="Workflow not found")
+    if body.public_access is not None:
+        config.public_access = body.public_access
+        await session.flush()
     if body.mode is not None or body.steps is not None:
         editable = await repo.get_latest_draft(workflow_id)
         if editable is None and config.published_version_id:
             editable = await repo.get_version(config.published_version_id)
-        current_steps = []
-        if editable:
-            current_steps = [
-                {
-                    "name": step.name,
-                    "target_type": step.target_type,
-                    "target_config_id": (
-                        step.agent_config_id
-                        if step.target_type == "agent"
-                        else step.team_config_id
-                    ),
-                    "condition_expression": step.condition_expression,
-                }
-                for step in await repo.steps(editable.id)
-            ]
+        current_steps = await repo.step_inputs(editable.id) if editable else []
         try:
             await repo.create_draft(
                 config_id=workflow_id,
@@ -360,10 +379,8 @@ async def update_workflow(
 @router.post("/{workflow_id}/publish", response_model=WorkflowConfigOut)
 async def publish_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     draft = await repo.get_latest_draft(workflow_id)
@@ -381,10 +398,8 @@ async def publish_workflow(
 @router.get("/{workflow_id}/versions", response_model=list[WorkflowVersionSummaryOut])
 async def list_workflow_versions(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[WorkflowVersionSummaryOut]:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -411,10 +426,8 @@ async def list_workflow_versions(
 async def get_workflow_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowVersionOut:
     repo = WorkflowRepository(session, context)
     config = await repo.get_config(workflow_id)
@@ -433,10 +446,8 @@ async def restore_workflow_version(
     workflow_id: uuid.UUID,
     version_id: uuid.UUID,
     body: WorkflowRestoreIn,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> WorkflowConfigOut:
     repo = WorkflowRepository(session, context)
     try:
@@ -453,10 +464,8 @@ async def restore_workflow_version(
 @router.delete("/{workflow_id}", status_code=204)
 async def delete_workflow(
     workflow_id: uuid.UUID,
-    context: Annotated[
-        TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
-    ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    context: Annotated[TenantContext, Depends(require_roles(*BUILD_ROLES))],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> None:
     repo = WorkflowRepository(session, context)
     try:

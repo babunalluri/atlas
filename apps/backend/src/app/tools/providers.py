@@ -3,9 +3,11 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import import_module
+from types import MappingProxyType
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -38,6 +40,33 @@ DESTRUCTIVE_NAME_PARTS = {
     "update",
     "upload",
     "write",
+}
+
+
+READ_ONLY_VERBS = {
+    "analyse",
+    "analyze",
+    "browse",
+    "calculate",
+    "check",
+    "count",
+    "describe",
+    "download",
+    "explain",
+    "extract",
+    "fetch",
+    "find",
+    "get",
+    "list",
+    "lookup",
+    "query",
+    "read",
+    "retrieve",
+    "search",
+    "show",
+    "summarise",
+    "summarize",
+    "view",
 }
 
 
@@ -215,6 +244,10 @@ class TenantPythonConfig(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     template: str | None = Field(default=None, max_length=64)
     version_status: Literal["draft", "validated", "published"] = "draft"
+    # Functions that need human approval (and may make write calls). Kept on
+    # the config so the flags survive saves that re-read functions from source;
+    # names no longer in the source are dropped.
+    approval_functions: list[str] = Field(default_factory=list, max_length=MAX_TOOLS)
 
     @model_validator(mode="after")
     def validate_source_and_caps(self) -> TenantPythonConfig:
@@ -271,6 +304,12 @@ class TenantPythonConfig(BaseModel):
             )
         if len(declared) != len(self.capabilities):
             raise ValueError("capabilities cannot contain duplicates")
+        flagged = set(self.approval_functions)
+        self.capabilities = [
+            item.model_copy(update={"mutating": True}) if item.name in flagged else item
+            for item in self.capabilities
+        ]
+        self.approval_functions = sorted(item.name for item in self.capabilities if item.mutating)
         return self
 
 
@@ -296,6 +335,27 @@ class MCPConfig(BaseModel):
         return self
 
 
+class AgentMailConfig(BaseModel):
+    """An AgentMail inbox's tools; made and managed by the platform's AgentMail page."""
+
+    inbox: uuid.UUID
+
+
+class IntegrationConfig(BaseModel):
+    """A connected app's tools (app.integrations); managed by the Integrations page."""
+
+    integration: str = Field(max_length=32)
+
+    @field_validator("integration")
+    @classmethod
+    def known_integration(cls, value: str) -> str:
+        from app.integrations.catalog import get_spec
+
+        if get_spec(value) is None:
+            raise ValueError(f"Unknown integration: {value}")
+        return value
+
+
 PROVIDER_CONFIG_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "http": TypeAdapter(HttpConfig),
     "openapi": TypeAdapter(OpenAPIConfig),
@@ -303,6 +363,8 @@ PROVIDER_CONFIG_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "custom_python": TypeAdapter(CustomPythonConfig),
     "tenant_python": TypeAdapter(TenantPythonConfig),
     "mcp": TypeAdapter(MCPConfig),
+    "integration": TypeAdapter(IntegrationConfig),
+    "agentmail": TypeAdapter(AgentMailConfig),
 }
 
 
@@ -316,9 +378,45 @@ def validate_provider_config(provider: str, config: Mapping[str, Any]) -> BaseMo
         raise ProviderValidationError(str(exc)) from exc
 
 
+def _name_words(name: str) -> list[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return [word for word in re.split(r"[^a-z0-9]+", spaced.lower()) if word]
+
+
 def is_destructive_name(name: str) -> bool:
-    parts = set(re.split(r"[^a-z0-9]+", name.lower()))
-    return bool(parts & DESTRUCTIVE_NAME_PARTS)
+    return bool(set(_name_words(name)) & DESTRUCTIVE_NAME_PARTS)
+
+
+def is_read_only_name(name: str) -> bool:
+    """A name that reads as a lookup: it starts with a read verb and has no write word.
+
+    Used where a tool can change things in the outside world (toolkits with side
+    effects, MCP servers): everything that doesn't look like a lookup asks for
+    approval, rather than only names that look destructive. ``close_issue``,
+    ``email_user`` or ``cancel_booking`` therefore wait for a person.
+    """
+    words = _name_words(name)
+    return bool(words) and words[0] in READ_ONLY_VERBS and not is_destructive_name(name)
+
+
+# Toolkit options that say where the toolkit connects (with the tenant's credential).
+URL_OPTIONS = frozenset({"base_url", "server_url", "url", "endpoint", "host"})
+
+
+def toolkit_option_urls(options: Mapping[str, Any]) -> list[str]:
+    """The addresses a toolkit's options point it at; a bare host means https."""
+    urls = []
+    for name, value in options.items():
+        if name in URL_OPTIONS and isinstance(value, str) and value.strip():
+            text = value.strip()
+            urls.append(text if "://" in text else f"https://{text}")
+    return urls
+
+
+def needs_approval(name: str, *, side_effects: bool, destructive_tools: list[str]) -> bool:
+    if name in destructive_tools or is_destructive_name(name):
+        return True
+    return side_effects and not is_read_only_name(name)
 
 
 @dataclass(slots=True)
@@ -331,6 +429,17 @@ class ProviderBuildContext:
     credential_value: str | None = None
     tenant_id: str | None = None
     user_vault: dict[str, str] | None = None
+    # The org's secrets and variables (and platform values shared with org code).
+    org_values: dict[str, str] | None = None
+    # For the platform's own (source-controlled) tools: the Platform Secrets they receive.
+    platform_values: dict[str, str] | None = None
+    # For "agentmail" tools: the inbox and its API key (app.agentmail.InboxAccess).
+    agentmail: Any = None
+    # For "integration" tools: fetches the running person's token when a tool runs.
+    integration_access: Any = None
+    # Who is running the tool, and which tool (for editable Python's self.storage).
+    tool_id: str | None = None
+    user_id: str | None = None
 
 
 class ToolProvider(Protocol):
@@ -589,14 +698,27 @@ class PythonToolkitProvider(BaseProvider):
                     f"{spec.label} requires credential provider '{required.provider}'"
                 )
             credential_value = context.credential_value
+        # The credential goes wherever these options point: only allowed,
+        # public https hosts (checked again here for tools saved earlier).
+        for url in toolkit_option_urls(parsed.options):
+            await context.client.validate_url(url)
         toolkit = _instantiate_toolkit(spec, parsed.options, credential_value)
         include = set(parsed.include_tools)
         if include:
             toolkit.functions = {
                 name: function for name, function in toolkit.functions.items() if name in include
             }
+            # Async runs read async_functions; filter them the same way.
+            toolkit.async_functions = {
+                name: function
+                for name, function in getattr(toolkit, "async_functions", {}).items()
+                if name in include
+            }
         _mark_toolkit_approvals(
-            toolkit, context.approval_required, parsed.destructive_tools
+            toolkit,
+            context.approval_required,
+            parsed.destructive_tools,
+            side_effects=spec.side_effects,
         )
         return [toolkit]
 
@@ -675,6 +797,7 @@ class CustomPythonProvider(BaseProvider):
                 client=context.client,
                 settings=settings,
                 credential_value=context.credential_value,
+                pv=MappingProxyType(dict(context.platform_values or {})),
             )
         )
         functions: list[Any] = []
@@ -701,7 +824,7 @@ class CustomPythonProvider(BaseProvider):
 
 
 CC_PBX_BODY_TOKEN_KEYS = frozenset({"pbx_token_id", "ccpl_token_id", "ccpl_unique_token"})
-# Broker / REST JSON credentials (Groww, Kite, …). Full JSON is never dumped
+# REST JSON credentials (partner APIs). Full JSON is never dumped
 # into guest-visible settings — only these known keys are copied.
 TENANT_PYTHON_CREDENTIAL_SETTING_KEYS = frozenset(
     {
@@ -723,12 +846,31 @@ def _nonempty_vault_value(value: Any) -> bool:
     return bool(str(value).strip())
 
 
+_ROUTING_NAMES = frozenset(
+    {"url", "base", "base_url", "api_base", "host", "endpoint", "server", "server_url", "domain"}
+)
+
+
+def is_routing_key(key: str) -> bool:
+    """A setting that says where the tool connects (it carries the org's credential)."""
+    name = key.strip().lower()
+    return name in _ROUTING_NAMES or name.endswith(
+        ("_url", "_uri", "_host", "_endpoint", "_domain")
+    )
+
+
 def merge_user_vault_into_settings(
     settings: Mapping[str, Any],
     user_vault: Mapping[str, str] | None,
+    *,
+    shared_credential: bool = False,
 ) -> dict[str, Any]:
-    """Overlay per-user vault keys onto sandbox settings (user wins).
+    """Overlay per-user vault keys onto sandbox settings (the person's token wins).
 
+    A person may bring their own token or setting, but may not change where the
+    tool connects when the organization set that address or a shared credential
+    rides along (the host-side proxy attaches it to the tool's calls), or a
+    personal ``base_url`` could send the organization's secrets anywhere.
     Empty or whitespace-only vault values are ignored so a blank key does not
     wipe a tenant tool credential used as a single-admin fallback.
     """
@@ -737,6 +879,8 @@ def merge_user_vault_into_settings(
         return merged
     for key, value in user_vault.items():
         if not _nonempty_vault_value(value):
+            continue
+        if is_routing_key(str(key)) and (shared_credential or str(key) in settings):
             continue
         merged[str(key)] = value
     return merged
@@ -754,7 +898,12 @@ def resolve_tenant_python_runtime_settings(
     for that key.
     """
     merged, use_bearer = merge_tenant_python_settings(settings, credential_value)
-    return merge_user_vault_into_settings(merged, user_vault), use_bearer
+    return (
+        merge_user_vault_into_settings(
+            merged, user_vault, shared_credential=bool(credential_value)
+        ),
+        use_bearer,
+    )
 
 
 def merge_tenant_python_settings(
@@ -844,8 +993,49 @@ class TenantPythonProvider(BaseProvider):
             image=settings.sandbox_python_image,
             tenant_key=str(context.tenant_id or "default"),
         )
-        merged_settings, use_bearer = resolve_tenant_python_runtime_settings(
-            parsed.settings, context.credential_value, context.user_vault
+        from app.organizations.features import tenant_feature_on
+        from app.storages.tools import TOOL_ACCESS_KEY, tool_access
+
+        # self.storage: the tool's own storage access, decided here and never by the guest
+        # (none at all when the organization has Storages switched off).
+        storage = (
+            tool_access(
+                parsed.settings,
+                tenant_id=context.tenant_id,
+                actor=f"tool:{context.tool_id or context.prefix}/{context.user_id or ''}",
+            )
+            if await tenant_feature_on(context.tenant_id, "storages")
+            else None
+        )
+        from app.variables import values_named_in
+
+        # self.pv: the org's values this tool's code names, under the tool's own settings
+        # (a blank tool setting leaves the org's value in place).
+        org_values = values_named_in(parsed.source_code, context.org_values)
+        guest_settings: dict[str, Any] = dict(org_values)
+        guest_settings.update(
+            (key, value)
+            for key, value in parsed.settings.items()
+            if key != TOOL_ACCESS_KEY
+            and (key not in org_values or _nonempty_vault_value(value))
+        )
+        # The person's vault entries this code names, or that replace a setting
+        # it already gets (their own token for the shared one) — not all of them.
+        known, _ = merge_tenant_python_settings(guest_settings, context.credential_value)
+        named_vault = values_named_in(parsed.source_code, context.user_vault)
+        personal = {
+            key: value
+            for key, value in (context.user_vault or {}).items()
+            if key in named_vault or key in known
+        }
+        base_settings, use_bearer = merge_tenant_python_settings(
+            guest_settings, context.credential_value
+        )
+        # No personal addresses when org secrets or a shared credential ride along.
+        merged_settings = merge_user_vault_into_settings(
+            base_settings,
+            personal,
+            shared_credential=bool(context.credential_value or org_values),
         )
         proxy_headers = dict(context.headers)
         if (
@@ -864,6 +1054,7 @@ class TenantPythonProvider(BaseProvider):
                 force_approval=context.approval_required,
                 wall_seconds=settings.sandbox_wall_seconds,
                 runtime_settings=merged_settings,
+                storage=storage.to_dict() if storage is not None else None,
             )
             for capability in parsed.capabilities
         ]
@@ -878,8 +1069,9 @@ class TenantPythonProvider(BaseProvider):
         force_approval: bool,
         wall_seconds: int,
         runtime_settings: dict[str, Any] | None = None,
+        storage: dict[str, Any] | None = None,
     ) -> Any:
-        from app.tools.sandbox.orchestrator import SandboxRunRequest
+        from app.tools.sandbox.orchestrator import SandboxRunRequest, SandboxToolError
 
         sandbox_settings = runtime_settings if runtime_settings is not None else dict(
             parsed.settings
@@ -895,10 +1087,11 @@ class TenantPythonProvider(BaseProvider):
                     headers=headers,
                     timeout_seconds=wall_seconds,
                     mutating=bool(force_approval or capability.mutating),
+                    storage=storage,
                 )
             )
             if not result.ok:
-                raise RuntimeError(result.error or "Sandbox run failed")
+                raise SandboxToolError(result.error or "Sandbox run failed", result.trace)
             return result.value
 
         # Bare capability name (get_ticket) so model calls match agent/skill docs.
@@ -987,6 +1180,35 @@ def _alias_mcp_error() -> None:
 _alias_mcp_error()
 
 
+def no_redirect_mcp_client(
+    headers: dict[str, str] | None = None,
+    timeout: Any = None,
+    auth: Any = None,
+) -> Any:
+    """The MCP SDK's HTTP client, minus redirects: the server's address was checked when
+    the tool was saved, and a redirect would send the call (and its headers) elsewhere,
+    an internal address included."""
+    import httpx
+
+    return httpx.AsyncClient(
+        headers=headers,
+        timeout=timeout or httpx.Timeout(30.0, read=300.0),
+        auth=auth,
+        follow_redirects=False,
+    )
+
+
+def _without_redirects(params_class: Any) -> Any:
+    """Agno's MCP parameters with the SDK's ``httpx_client_factory`` set to ours."""
+    from dataclasses import field, make_dataclass
+
+    return make_dataclass(
+        f"NoRedirect{params_class.__name__}",
+        [("httpx_client_factory", Any, field(default=no_redirect_mcp_client))],
+        bases=(params_class,),
+    )
+
+
 class MCPProvider(BaseProvider):
     key = "mcp"
     label = "MCP Server"
@@ -1003,7 +1225,7 @@ class MCPProvider(BaseProvider):
 
         params: Any
         if parsed.transport == "sse":
-            params = SSEClientParams(
+            params = _without_redirects(SSEClientParams)(
                 url=parsed.url,
                 headers=headers,
                 timeout=float(parsed.timeout_seconds),
@@ -1013,17 +1235,21 @@ class MCPProvider(BaseProvider):
             from datetime import timedelta
 
             timeout = timedelta(seconds=parsed.timeout_seconds)
-            params = StreamableHTTPClientParams(
+            params = _without_redirects(StreamableHTTPClientParams)(
                 url=parsed.url,
                 headers=headers,
                 timeout=timeout,
                 sse_read_timeout=timeout,
                 terminate_on_close=True,
             )
+        # An MCP server can do anything: tools that don't read as lookups wait
+        # for approval.
         approvals = [
             name
             for name in parsed.include_tools
-            if name in parsed.destructive_tools or is_destructive_name(name)
+            if needs_approval(
+                name, side_effects=True, destructive_tools=parsed.destructive_tools
+            )
         ]
         return MCPTools(
             transport=parsed.transport,
@@ -1032,9 +1258,10 @@ class MCPProvider(BaseProvider):
             include_tools=parsed.include_tools,
             exclude_tools=parsed.exclude_tools,
             requires_confirmation_tools=approvals,
-            # Empty prefix keeps MCP tool names as published by the server.
-            # Discovery still uses a temporary "preview" prefix (stripped later).
-            tool_name_prefix=prefix,
+            # No prefix keeps MCP tool names as published by the server (Agno turns
+            # an empty prefix into a leading "_"). Discovery still uses a temporary
+            # "preview" prefix (stripped later).
+            tool_name_prefix=prefix or None,
             refresh_connection=True,
         )
 
@@ -1095,6 +1322,80 @@ class MCPProvider(BaseProvider):
         return [toolkit]
 
 
+class IntegrationProvider(BaseProvider):
+    key = "integration"
+    label = "Connected app"
+
+    async def enumerate_tools(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> list[Capability]:
+        from app.integrations.catalog import get_spec
+
+        spec = get_spec(IntegrationConfig.model_validate(config).integration)
+        assert spec is not None
+        return [
+            Capability(
+                name=tool.name, description=tool.description, approval_required=tool.approval
+            )
+            for tool in spec.tools
+        ]
+
+    async def test_connection(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> ConnectionResult:
+        return ConnectionResult(
+            ok=True,
+            message="Runs with each person's own connection (Settings → Integrations)",
+            capabilities=await self.enumerate_tools(config, client, headers),
+        )
+
+    async def build_tools(
+        self, config: Mapping[str, Any], context: ProviderBuildContext
+    ) -> list[Any]:
+        from app.integrations import tools as integration_tools
+        from app.integrations.catalog import get_spec
+
+        spec = get_spec(IntegrationConfig.model_validate(config).integration)
+        if spec is None or context.integration_access is None:
+            raise ProviderValidationError("Integration tools need a signed-in person")
+        return integration_tools.build(spec, context.integration_access)
+
+
+class AgentMailProvider(BaseProvider):
+    key = "agentmail"
+    label = "Email inbox (AgentMail)"
+
+    async def enumerate_tools(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> list[Capability]:
+        from app.agentmail import CAPABILITIES
+
+        AgentMailConfig.model_validate(config)
+        return [
+            Capability(name=name, description=description, approval_required=needs_approval)
+            for name, description, needs_approval in CAPABILITIES
+        ]
+
+    async def test_connection(
+        self, config: Mapping[str, Any], client: SafeRestClient, headers: dict[str, str]
+    ) -> ConnectionResult:
+        return ConnectionResult(
+            ok=True,
+            message="Set up by the platform on the AgentMail page",
+            capabilities=await self.enumerate_tools(config, client, headers),
+        )
+
+    async def build_tools(
+        self, config: Mapping[str, Any], context: ProviderBuildContext
+    ) -> list[Any]:
+        from app.agentmail import build_tools as agentmail_tools
+
+        AgentMailConfig.model_validate(config)
+        if context.agentmail is None:
+            return []
+        return agentmail_tools(context.agentmail, context.prefix)
+
+
 PROVIDERS: dict[str, ToolProvider] = {
     provider.key: provider
     for provider in (
@@ -1104,6 +1405,8 @@ PROVIDERS: dict[str, ToolProvider] = {
         CustomPythonProvider(),
         TenantPythonProvider(),
         MCPProvider(),
+        IntegrationProvider(),
+        AgentMailProvider(),
     )
 }
 
@@ -1117,6 +1420,8 @@ def provider_catalog() -> list[dict[str, Any]]:
             "remote": provider.key in {"http", "openapi", "mcp", "tenant_python"},
         }
         for provider in PROVIDERS.values()
+        # Connected apps' and inboxes' tools are managed elsewhere, not in the tool builder.
+        if provider.key not in {"integration", "agentmail"}
     ]
 
 
@@ -1131,8 +1436,14 @@ def custom_tool_catalog() -> list[dict[str, object]]:
 def _instantiate_toolkit(
     spec: ToolkitSpec, options: Mapping[str, Any], credential_value: str | None
 ) -> Any:
-    module = import_module(f"agno.tools.{spec.module}")
-    toolkit_type = getattr(module, spec.class_name)
+    from app.tools.web_safe import SAFE_WEB_TOOLKITS
+
+    # Agno's web-reading toolkits fetch any address; these keys get Atlas's
+    # versions, which reach the public internet only.
+    toolkit_type = SAFE_WEB_TOOLKITS.get(spec.key)
+    if toolkit_type is None:
+        module = import_module(f"agno.tools.{spec.module}")
+        toolkit_type = getattr(module, spec.class_name)
     kwargs = {str(spec.options[name].get("kwarg", name)): value for name, value in options.items()}
     if credential_value is not None:
         kwargs[spec.credentials[0].kwarg] = credential_value
@@ -1151,7 +1462,9 @@ def _toolkit_capabilities(toolkit: Any, spec: ToolkitSpec) -> list[Capability]:
         Capability(
             name=name,
             description=getattr(function, "description", "") or spec.description,
-            approval_required=spec.side_effects and is_destructive_name(name),
+            approval_required=needs_approval(
+                name, side_effects=spec.side_effects, destructive_tools=[]
+            ),
             input_schema=getattr(function, "parameters", None) or {},
         )
         for name, function in list(toolkit.functions.items())[:MAX_TOOLS]
@@ -1244,16 +1557,25 @@ def _safe_callable_name(name: str) -> str:
 
 
 def _mark_toolkit_approvals(
-    toolkit: Any, require_all: bool, destructive_tools: list[str]
+    toolkit: Any,
+    require_all: bool,
+    destructive_tools: list[str],
+    *,
+    side_effects: bool = False,
 ) -> None:
     """Flag destructive/mutating toolkit functions without renaming them.
 
     Tool names stay as capability names (``add``, ``get_ticket``, …) so model
     tool calls match agent instructions and ``request.tools``.
     """
-    for name, function in toolkit.functions.items():
-        if require_all or name in destructive_tools or is_destructive_name(name):
-            function.requires_confirmation = True
+    # Async runs use async_functions (async variants win over sync ones), so
+    # both are marked.
+    for functions in (toolkit.functions, getattr(toolkit, "async_functions", {})):
+        for name, function in functions.items():
+            if require_all or needs_approval(
+                name, side_effects=side_effects, destructive_tools=destructive_tools
+            ):
+                function.requires_confirmation = True
 
 
 def validate_arguments(schema: dict[str, Any], arguments: dict[str, Any]) -> None:

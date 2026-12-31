@@ -53,3 +53,11 @@ def http_proxy(
     if not isinstance(result, dict):
         return {"ok": False, "error": "Invalid HttpProxy response", "status_code": 502}
     return result
+
+
+def storage_call(op: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Call host StorageCall; returns the raw result dict (ok/value/error)."""
+    result = rpc("StorageCall", {"op": op, "args": args})
+    if not isinstance(result, dict):
+        return {"ok": False, "error": "Invalid StorageCall response"}
+    return result

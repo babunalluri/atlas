@@ -10,12 +10,11 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from app.core.settings import GROWW_MCP_HOST
 from app.tools.providers import (
     MAX_TOOLS,
     Capability,
     ProviderValidationError,
-    is_destructive_name,
+    needs_approval,
 )
 
 logger = logging.getLogger(__name__)
@@ -98,7 +97,7 @@ def streamable_http_required_message(url: str) -> str | None:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     path = (parts.path or "").rstrip("/")
-    if host != GROWW_MCP_HOST and path != "/mcp" and not path.endswith("/mcp"):
+    if path != "/mcp" and not path.endswith("/mcp"):
         return None
     shown = host or url
     return (
@@ -144,7 +143,7 @@ def _capabilities_from_tools(tools: list[Any]) -> list[Capability]:
             Capability(
                 name=name,
                 description=str(item.get("description") or ""),
-                approval_required=is_destructive_name(name),
+                approval_required=needs_approval(name, side_effects=True, destructive_tools=[]),
                 input_schema=schema,
             )
         )

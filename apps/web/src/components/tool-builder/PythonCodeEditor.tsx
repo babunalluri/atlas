@@ -1,14 +1,18 @@
-"use client";
-
 import type { OnMount } from "@monaco-editor/react";
-import dynamic from "next/dynamic";
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
-const MonacoEditor = dynamic(
-  () => import("@monaco-editor/react").then((module) => module.default),
-  { ssr: false },
+const MonacoEditor = lazy(async () => {
+  // Point the editor at the bundled Monaco before it first loads.
+  await import("./monaco-setup");
+  return import("@monaco-editor/react");
+});
+
+const editorLoading = (
+  <div className="flex h-full min-h-[360px] items-center justify-center bg-raised text-sm text-slate-muted">
+    Loading editor…
+  </div>
 );
 
 type PythonCodeEditorProps = {
@@ -145,6 +149,7 @@ export function PythonCodeEditor({
       )}
       style={{ minHeight: typeof height === "number" ? height : undefined }}
     >
+      <Suspense fallback={editorLoading}>
       <MonacoEditor
         height={height}
         language="python"
@@ -155,11 +160,7 @@ export function PythonCodeEditor({
           onChange?.(next ?? "");
         }}
         onMount={handleMount}
-        loading={
-          <div className="flex h-full min-h-[360px] items-center justify-center bg-raised text-sm text-slate-muted">
-            Loading editor…
-          </div>
-        }
+        loading={editorLoading}
         options={{
           readOnly: locked,
           minimap: { enabled: false },
@@ -190,6 +191,7 @@ export function PythonCodeEditor({
           domReadOnly: locked,
         }}
       />
+      </Suspense>
     </div>
   );
 }

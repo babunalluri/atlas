@@ -198,3 +198,14 @@ async def test_list_sent_batches(session, tenant_a):
     assert by_title["Many"]["batch_id"] == batch_b
     assert by_title["Many"]["recipient_count"] == 2
     assert {row["batch_id"] for row in sent} >= {batch_a, batch_b}
+
+
+@pytest.mark.parametrize(
+    "link",
+    ["//evil.test", "https://evil.test", "/\\evil.test", "/\t/evil.test", "/x\n/evil.test", "x"],
+)
+def test_safe_link_never_leaves_atlas(link):
+    from app.notifications.service import safe_link
+
+    assert safe_link(link) is None
+    assert safe_link("/admin/approvals?x=1") == "/admin/approvals?x=1"

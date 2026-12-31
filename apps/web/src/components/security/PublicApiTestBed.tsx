@@ -1,6 +1,4 @@
-"use client";
-
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
@@ -9,14 +7,12 @@ import { Input, Label } from "@/components/ui/Field";
 import { extractTextContent, parseSseChunk } from "@/lib/agentos/sse";
 import type { PublicApiCatalogRow } from "@/lib/api/public-api-catalog";
 import { cn } from "@/lib/utils";
+import { apiUrl } from "@/lib/env";
 
 type RunMode = "first" | "continue" | "new";
 
 function apiBase(): string {
-  return (
-    process.env.NEXT_PUBLIC_AGENTOS_URL?.replace(/\/$/, "") ??
-    "http://localhost:7777"
-  );
+  return apiUrl();
 }
 
 function shellSingleQuote(value: string): string {
@@ -86,11 +82,11 @@ export function PublicApiTestBed({
 
   async function run() {
     if (!secret.trim()) {
-      setError("Paste a service account token first.");
+      setError("Paste an API key first.");
       return;
     }
     if (!workflowId || !teamId) {
-      setError("Pick a workflow and team.");
+      setError("Pick a flow and team.");
       return;
     }
     if (!message.trim()) {
@@ -212,11 +208,11 @@ export function PublicApiTestBed({
             autoComplete="off"
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
-            placeholder="Paste token from Service accounts"
+            placeholder="Paste a key from API keys"
           />
         </div>
         <div>
-          <Label htmlFor="testbed-workflow">Workflow</Label>
+          <Label htmlFor="testbed-workflow">Flow</Label>
           <select
             id="testbed-workflow"
             className="mt-1 w-full rounded-md border border-line bg-raised px-3 py-2 text-sm"
@@ -230,9 +226,9 @@ export function PublicApiTestBed({
             }}
           >
             {catalogLoading ? (
-              <option value="">Loading workflows…</option>
+              <option value="">Loading flows…</option>
             ) : catalog.length === 0 ? (
-              <option value="">No runnable workflows</option>
+              <option value="">No runnable flows</option>
             ) : (
               catalog.map((row) => (
                 <option key={row.workflow.id} value={row.workflow.id}>

@@ -1,7 +1,4 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import {
   useCallback,
   useEffect,
@@ -14,13 +11,16 @@ import {
 import { ApprovalBanner } from "@/components/chat/ApprovalBanner";
 import { ChatAccountBar } from "@/components/chat/ChatAccountBar";
 import { MessageComposer } from "@/components/chat/MessageComposer";
+import { ChatSupportButton } from "@/components/support/ChatSupportButton";
 import { ChatMessageList } from "@/components/chat/MessageList";
 import { SessionPicker } from "@/components/chat/SessionPicker";
 import { useSurfaceTheme } from "@/components/layout/ThemeToggle";
 import {
   extractTextContent,
   isPausedRunEvent,
+  isRootRunEvent,
   isTerminalRunEvent,
+  rootRunId,
   type RunEventBase,
 } from "@/lib/agentos/sse";
 import {
@@ -36,6 +36,7 @@ import type {
   PublicTeamSurface,
   PublicWorkflowSurface,
 } from "@/lib/api/types";
+import { giveFeedback } from "@/lib/api/activities";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { randomUuid } from "@/lib/random-uuid";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -66,12 +67,10 @@ function sourceLabels(value: unknown): string[] {
 export function CustomerChat({
   surface,
   embedded = false,
-  serverSession = null,
 }: {
   surface: PublicTeamSurface | PublicWorkflowSurface;
   /** Compact layout for iframe embeds (no session sidebar). */
   embedded?: boolean;
-  serverSession?: Session | null;
 }) {
   const tCommon = useTranslations("common");
   const workflowTeams =
@@ -253,6 +252,25 @@ export function CustomerChat({
     setError(null);
   }
 
+  async function rateReply(message: ChatMessage, rating: 1 | -1) {
+    if (!activeSessionId || !message.runId) return;
+    const previous = message.feedback;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === message.id ? { ...m, feedback: rating } : m)),
+    );
+    try {
+      await giveFeedback(await getAccessToken(), activeSessionId, {
+        rating,
+        runId: message.runId,
+      });
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === message.id ? { ...m, feedback: previous } : m)),
+      );
+      setError("Could not save your feedback");
+    }
+  }
+
   function selectSession(sessionId: string) {
     abortActiveStream();
     setActiveSessionId(sessionId);
@@ -323,9 +341,7 @@ export function CustomerChat({
     setStreaming(true);
 
     const trackEvent = (event: RunEventBase, frame?: { id?: string }) => {
-      if (typeof event.run_id === "string") {
-        runIdRef.current = event.run_id;
-      }
+      runIdRef.current = rootRunId(runIdRef.current, event);
       if (frame?.id) {
         lastEventIdRef.current = frame.id;
       }
@@ -358,10 +374,7 @@ export function CustomerChat({
                     ...s,
                     pausedForApproval: true,
                     status: "paused",
-                    lastRunId:
-                      typeof event.run_id === "string"
-                        ? event.run_id
-                        : s.lastRunId,
+                    lastRunId: runIdRef.current ?? s.lastRunId,
                   }
                 : s,
             ),
@@ -385,7 +398,11 @@ export function CustomerChat({
             ),
           );
         }
-        if (isTerminalRunEvent(event) && event.event === "RunCompleted") {
+        if (
+          isTerminalRunEvent(event) &&
+          event.event === "RunCompleted" &&
+          isRootRunEvent(event, runIdRef.current)
+        ) {
           const sources = sourceLabels(event.references ?? event.citations);
           setMessages((prev) =>
             prev.map((m) =>
@@ -397,6 +414,7 @@ export function CustomerChat({
                         ? `${m.content}\n\nSources: ${sources.join(", ")}`
                         : m.content,
                     status: "complete",
+                    runId: runIdRef.current ?? m.runId,
                   }
                 : m,
             ),
@@ -408,10 +426,7 @@ export function CustomerChat({
                     ...s,
                     pausedForApproval: false,
                     status: "completed",
-                    lastRunId:
-                      typeof event.run_id === "string"
-                        ? event.run_id
-                        : s.lastRunId,
+                    lastRunId: runIdRef.current ?? s.lastRunId,
                   }
                 : s,
             ),
@@ -447,7 +462,7 @@ export function CustomerChat({
           preview: false,
         });
       } else {
-        throw new Error("Workflow id is missing for authenticated run");
+        throw new Error("Flow id is missing for authenticated run");
       }
       if (streamResult.lastEventId) {
         lastEventIdRef.current = streamResult.lastEventId;
@@ -493,10 +508,16 @@ export function CustomerChat({
                 );
               }
             }
-            if (isTerminalRunEvent(event) && event.event === "RunCompleted") {
+            if (
+              isTerminalRunEvent(event) &&
+              event.event === "RunCompleted" &&
+              isRootRunEvent(event, runIdRef.current)
+            ) {
               setMessages((prev) =>
                 prev.map((m) =>
-                  m.id === assistantId ? { ...m, status: "complete" } : m,
+                  m.id === assistantId
+                    ? { ...m, status: "complete", runId: runIdRef.current ?? m.runId }
+                    : m,
                 ),
               );
             }
@@ -662,7 +683,7 @@ export function CustomerChat({
                 href={`/t/${surface.tenant.slug}/chat`}
                 className="mt-4 text-xs font-medium text-slate-muted transition hover:text-[var(--tenant-accent)]"
               >
-                ← All workflows & teams
+                ← All flows & teams
               </Link>
             </aside>
           ) : null}
@@ -691,6 +712,12 @@ export function CustomerChat({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {!embedded &&
+                  useStaffAuth &&
+                  activeSessionId &&
+                  messages.some((message) => message.role === "assistant") ? (
+                    <ChatSupportButton key={activeSessionId} sessionId={activeSessionId} />
+                  ) : null}
                   {!embedded ? (
                     <Link
                       href={`/t/${surface.tenant.slug}/chat`}
@@ -703,7 +730,6 @@ export function CustomerChat({
                     <ChatAccountBar
                       tenantSlug={surface.tenant.slug}
                       signInRedirect={`/t/${surface.tenant.slug}/chat`}
-                      serverSession={serverSession}
                       theme={theme}
                       onThemeChange={changeTheme}
                     />
@@ -723,7 +749,7 @@ export function CustomerChat({
                         : "border-line text-slate-muted hover:border-line-strong hover:text-ink"
                     }`}
                   >
-                    Full workflow
+                    Full flow
                   </button>
                   {workflowTeams.map((team) => (
                     <button
@@ -751,11 +777,16 @@ export function CustomerChat({
               dark={dark}
               markdown={!embedded}
               targetName={activeTargetName}
-              starters={[
-                "What can you help me with?",
-                "Walk me through the next steps.",
-                "Summarize what this workflow is for.",
-              ]}
+              onFeedback={(message, rating) => void rateReply(message, rating)}
+              starters={
+                "team" in surface && surface.team.suggestedActions?.length
+                  ? surface.team.suggestedActions
+                  : [
+                      "What can you help me with?",
+                      "Walk me through the next steps.",
+                      "Summarize what this flow is for.",
+                    ]
+              }
               onStarter={(text) => {
                 void send(text);
               }}

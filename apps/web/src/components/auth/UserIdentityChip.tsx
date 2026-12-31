@@ -27,7 +27,6 @@ export function UserIdentityChip({
       title={title}
     >
       {user?.image ? (
-        // eslint-disable-next-line @next/next/no-img-element -- OIDC avatars come from arbitrary issuer hosts
         <img
           src={user.image}
           alt=""

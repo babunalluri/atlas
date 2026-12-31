@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
@@ -31,6 +32,13 @@ ALLOWED_IMAGES = {
 MAX_CONCURRENT = int(os.environ.get("SANDBOX_MAX_CONCURRENT", "8"))
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 INTERNAL_TOKEN = os.environ.get("SANDBOX_INTERNAL_TOKEN", "").strip()
+DEFAULT_TOKEN = "dev-sandbox-internal-token-change-me"  # noqa: S105 - the one to refuse
+DEVELOPMENT = os.environ.get("ENVIRONMENT", "").strip().lower() in {
+    "development",
+    "dev",
+    "test",
+    "local",
+}
 ALLOWED_PROXY_PREFIXES = tuple(
     p.strip()
     for p in os.environ.get(
@@ -128,6 +136,7 @@ class RunResponse(BaseModel):
     ok: bool
     value: Any = None
     error: str | None = None
+    trace: str | None = None  # the guest's traceback, kept apart from the message
     run_id: str
 
 
@@ -139,13 +148,14 @@ async def health() -> dict[str, str]:
 
 
 def _require_inbound_auth(authorization: str | None) -> None:
-    if not INTERNAL_TOKEN:
+    # The published default token only works on a developer's machine.
+    if not INTERNAL_TOKEN or (INTERNAL_TOKEN == DEFAULT_TOKEN and not DEVELOPMENT):
         raise HTTPException(
             status_code=503,
             detail="SANDBOX_INTERNAL_TOKEN is not configured on sandbox-manager",
         )
     expected = f"Bearer {INTERNAL_TOKEN}"
-    if not authorization or authorization != expected:
+    if not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -225,6 +235,9 @@ async def _run_container(body: RunRequest) -> RunResponse:
         "/sandbox/work:rw,noexec,nosuid,size=32m,uid=10001,gid=10001",
         "--security-opt",
         "no-new-privileges",
+        # The code needs no Linux capabilities: drop every one Docker grants by default.
+        "--cap-drop",
+        "ALL",
         "--user",
         "10001:10001",
         body.image,
@@ -299,6 +312,11 @@ async def _pump_ipc(
                 reply = {"jsonrpc": "2.0", "id": msg_id, "result": result}
                 process.stdin.write((json.dumps(reply) + "\n").encode())
                 await process.stdin.drain()
+            elif method == "StorageCall":
+                result = await _storage_call(http, body.proxy_base_url, params)
+                reply = {"jsonrpc": "2.0", "id": msg_id, "result": result}
+                process.stdin.write((json.dumps(reply) + "\n").encode())
+                await process.stdin.drain()
             elif method == "RunResult":
                 reply = {"jsonrpc": "2.0", "id": msg_id, "result": {"ack": True}}
                 process.stdin.write((json.dumps(reply) + "\n").encode())
@@ -309,6 +327,7 @@ async def _pump_ipc(
                     ok=bool(params.get("ok")),
                     value=params.get("value"),
                     error=params.get("error"),
+                    trace=params.get("trace"),
                     run_id=body.run_id,
                 )
 
@@ -344,6 +363,31 @@ async def _proxy(
         return response.json()
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc), "status_code": 502}
+
+
+async def _storage_call(
+    http: httpx.AsyncClient, proxy_base_url: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    """Relay a guest self.storage call to the backend, next to its HttpProxy route."""
+    if "/internal/sandbox/proxy/" not in proxy_base_url:
+        return {"ok": False, "error": "Storage is unavailable in this sandbox"}
+    url = proxy_base_url.replace("/internal/sandbox/proxy/", "/internal/sandbox/storage/", 1)
+    headers = {"X-Sandbox-Internal-Token": os.environ.get("SANDBOX_INTERNAL_TOKEN", "")}
+    args = params.get("args")
+    try:
+        response = await http.post(
+            url,
+            headers=headers,
+            json={
+                "op": str(params.get("op", ""))[:20],
+                "args": args if isinstance(args, dict) else {},
+            },
+        )
+        if response.status_code >= 400:
+            return {"ok": False, "error": f"Storage callback HTTP {response.status_code}"}
+        return response.json()
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
 
 
 @app.get("/v1/diagnose")

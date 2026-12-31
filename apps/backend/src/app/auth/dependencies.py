@@ -1,19 +1,20 @@
-import asyncio
 import uuid
 from collections.abc import Callable
 from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, Header, HTTPException, Request, status
-from jwt import PyJWKClient
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 
-from app.auth.service_accounts import PAT_PREFIX, authenticate_service_account
+from app.auth.api_keys import PAT_PREFIX, authenticate_api_key
+from app.core.logging import get_logger
 from app.core.settings import Settings, get_settings
 from app.db.models import Role, Tenant
 from app.db.session import SessionFactory
 from app.tenancy.context import TenantContext, reset_tenant_context, set_tenant_context
+
+logger = get_logger(__name__)
 
 
 class AuthClaims(BaseModel):
@@ -27,48 +28,27 @@ class AuthClaims(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-_jwks_clients: dict[str, PyJWKClient] = {}
+async def _decode(token: str, settings: Settings) -> dict[str, Any]:
+    """Verify an Atlas access token and that its session is still signed in."""
+    from app.auth.accounts import live_session
+    from app.auth.tokens import decode_access_token
 
-
-def _jwks_client(jwks_url: str) -> PyJWKClient:
-    client = _jwks_clients.get(jwks_url)
-    if client is None:
-        # Reuse across requests — constructing a new client per decode re-fetches JWKS.
-        client = PyJWKClient(jwks_url, cache_keys=True, lifespan=60 * 60)
-        _jwks_clients[jwks_url] = client
-    return client
-
-
-def _decode(token: str, settings: Settings) -> dict[str, Any]:
-    if not settings.effective_jwks_url:
-        raise jwt.InvalidTokenError("JWKS URL is not configured")
-    key = _jwks_client(settings.effective_jwks_url).get_signing_key_from_jwt(token).key
-    options = {"require": ["exp", "iat", "sub"]}
-    kwargs: dict[str, Any] = {
-        "algorithms": ["RS256"],
-        "issuer": settings.auth_issuer or None,
-        "options": options,
-    }
-    if settings.auth_audience:
-        kwargs["audience"] = settings.auth_audience
-    try:
-        return jwt.decode(token, key, **kwargs)
-    except jwt.InvalidAudienceError:
-        # Keycloak often emits aud=["account"] and azp=<clientId>. Accept azp
-        # when it matches AUTH_AUDIENCE so local/prod still work if the
-        # audience mapper is missing.
-        if not settings.auth_audience:
-            raise
-        soft = {
-            **kwargs,
-            "options": {**options, "verify_aud": False},
-        }
-        soft.pop("audience", None)
-        payload = jwt.decode(token, key, **soft)
-        azp = payload.get("azp") or payload.get("client_id")
-        if azp != settings.auth_audience:
-            raise
-        return payload
+    payload = await decode_access_token(token, settings)
+    async with SessionFactory() as session:
+        found = await live_session(session, payload.get("sid"), payload.get("sub"))
+    if found is None:
+        raise jwt.InvalidTokenError("Session has ended")
+    signed_in, user = found
+    # The session row, not the token, says whether this is a support session.
+    payload["support_session"] = signed_in.method == "support"
+    # Server-side account state wins over anything the token says.
+    payload["platform_admin"] = user.platform_admin
+    if user.org_id:
+        payload["org_id"] = user.org_id
+    else:
+        payload.pop("org_id", None)
+    payload["email"] = user.email
+    return payload
 
 
 def _email_from_payload(payload: dict[str, Any]) -> str | None:
@@ -111,7 +91,7 @@ _ORG_ROLE_RANK: dict[str, int] = {
 
 
 def _best_org_role(value: Any) -> str | None:
-    """Pick the most privileged org_role when Keycloak aggregates multiple values."""
+    """Pick the most privileged org_role when a token carries several values."""
     candidates: list[str] = []
     if isinstance(value, str) and value.strip():
         candidates = [value.strip()]
@@ -125,7 +105,7 @@ def _best_org_role(value: Any) -> str | None:
 
 
 def _flatten_oidc_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """Normalize org claims from Keycloak mappers or nested `o` shapes."""
+    """Normalize org claims, including list values and nested `o` shapes."""
     org_from_o: str | None = None
     org_role_from_o: str | None = None
     if "o" in payload and isinstance(payload["o"], dict):
@@ -164,7 +144,7 @@ async def resolve_auth_identity(
         user_id = request.headers.get("x-dev-user-id", "dev-user")
         org_role = request.headers.get("x-dev-org-role", "org:admin")
         # Prefer the active dev tenant's org so provisioned workspaces do not
-        # look unprovisioned when NEXT_PUBLIC_DEV_AUTH is enabled.
+        # look unprovisioned when the web app runs with VITE_DEV_AUTH.
         tenant_value = request.headers.get("x-dev-tenant-id")
         if tenant_value:
             try:
@@ -188,10 +168,10 @@ async def resolve_auth_identity(
     if bearer_token.startswith(PAT_PREFIX):
         raise HTTPException(
             status_code=403,
-            detail="Service accounts cannot create workspaces",
+            detail="API keys cannot create workspaces",
         )
     try:
-        payload = await asyncio.to_thread(_decode, bearer_token, settings)
+        payload = await _decode(bearer_token, settings)
         claims = AuthClaims.model_validate(_flatten_oidc_payload(payload))
     except (jwt.PyJWTError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=401, detail="Invalid token") from exc
@@ -217,9 +197,9 @@ async def require_tenant(
     )
     payload: dict[str, Any]
     if bearer_token and bearer_token.startswith(PAT_PREFIX):
-        context = await authenticate_service_account(bearer_token)
+        context = await authenticate_api_key(bearer_token)
         if context is None:
-            raise HTTPException(status_code=401, detail="Invalid service account token")
+            raise HTTPException(status_code=401, detail="Invalid API key")
         payload = {
             "sub": context.user_id,
             "org_id": context.auth_org_id,
@@ -260,7 +240,7 @@ async def require_tenant(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing bearer token"
             )
         try:
-            payload = await asyncio.to_thread(_decode, bearer_token, settings)
+            payload = await _decode(bearer_token, settings)
             claims = AuthClaims.model_validate(_flatten_oidc_payload(payload))
         except (jwt.PyJWTError, ValidationError, ValueError) as exc:
             raise HTTPException(status_code=401, detail="Invalid token") from exc
@@ -269,6 +249,8 @@ async def require_tenant(
 
         role = _role(claims)
         membership_role: Role | None = None
+        # A disabled member has no access here at all (not even as a plain member).
+        membership_disabled = False
         # Snapshot scalars before the session closes — commit/rollback expires
         # ORM attributes and accessing them after raises DetachedInstanceError
         # (browser then often surfaces that 500 as a vague "Failed to fetch").
@@ -283,6 +265,14 @@ async def require_tenant(
                 )
             )
             home_org_provisioned = home_tenant is not None
+            # Made inactive by the platform admin, rather than not set up yet.
+            home_org_off = (
+                not home_org_provisioned
+                and await session.scalar(
+                    select(Tenant.id).where(Tenant.auth_org_id == claims.org_id)
+                )
+                is not None
+            )
             tenant = home_tenant
             if x_platform_tenant_id:
                 if role != Role.platform_admin:
@@ -310,38 +300,44 @@ async def require_tenant(
                 resolved_tenant_id = tenant.id
                 resolved_auth_org_id = tenant.auth_org_id
                 email = _email_from_payload(payload)
-                try:
-                    from app.db.repositories import MembershipRepository
-                    from app.db.session import apply_tenant_guc
+                from app.db.repositories import MembershipRepository
+                from app.db.session import apply_tenant_guc
 
+                claim_context = TenantContext(
+                    resolved_tenant_id,
+                    claims.sub,
+                    role,
+                    resolved_auth_org_id,
+                    scopes=tuple(claims.scopes),
+                )
+                membership_repo = MembershipRepository(session, claim_context)
+                # The membership decides the role and whether access is off: if it can't be
+                # read, the request stops here rather than trusting the token's role.
+                try:
                     await apply_tenant_guc(session, resolved_tenant_id)
-                    claim_context = TenantContext(
-                        resolved_tenant_id,
-                        claims.sub,
-                        role,
-                        resolved_auth_org_id,
-                        scopes=tuple(claims.scopes),
-                    )
-                    membership_repo = MembershipRepository(session, claim_context)
                     membership = await membership_repo.get_by_user_id(claims.sub)
-                    if membership is not None:
-                        membership_role = (
-                            membership.role if membership.is_active else Role.end_user
-                        )
-                    elif email:
+                except Exception as exc:
+                    await session.rollback()
+                    logger.exception("membership_lookup_failed")
+                    raise HTTPException(
+                        status_code=503, detail="Could not check your access; try again"
+                    ) from exc
+                if membership is not None:
+                    membership_role = membership.role
+                    membership_disabled = not membership.is_active
+                elif email:
+                    try:
                         claimed = await membership_repo.claim_pending_by_email(
                             email=email, user_id=claims.sub
                         )
                         if claimed is not None:
                             await session.commit()
-                            membership_role = (
-                                claimed.role if claimed.is_active else Role.end_user
-                            )
-                except ValueError:
-                    await session.rollback()
-                except Exception:
-                    # Claim is best-effort; never block authenticated requests.
-                    await session.rollback()
+                            membership_role = claimed.role
+                    except Exception:
+                        # Taking up an invitation is best-effort; it is tried again next time.
+                        await session.rollback()
+        if home_org_off and role != Role.platform_admin:
+            raise HTTPException(status_code=403, detail="This organization is inactive")
         if not home_org_provisioned:
             raise HTTPException(
                 status_code=403,
@@ -352,6 +348,10 @@ async def require_tenant(
                 status_code=403,
                 detail=f"Organization is not provisioned ({claims.org_id})",
             )
+        if membership_disabled and role != Role.platform_admin:
+            raise HTTPException(
+                status_code=403, detail="Your access to this workspace is turned off"
+            )
         if role != Role.platform_admin and membership_role is not None:
             role = membership_role
         context = TenantContext(
@@ -360,6 +360,8 @@ async def require_tenant(
             role,
             resolved_auth_org_id,
             scopes=tuple(claims.scopes),
+            session_id=str(payload.get("sid") or "") or None,
+            support_session=payload.get("support_session") is True,
         )
 
     token = set_tenant_context(context)
@@ -378,9 +380,12 @@ def require_roles(*roles: Role) -> Callable[..., Any]:
     async def dependency(
         context: Annotated[TenantContext, Depends(require_tenant)],
     ) -> TenantContext:
+        # A service account can stand in for a workspace admin, never for a
+        # platform admin: platform routes reach every organization.
         service_admin = (
             context.principal_type == "service_account"
-            and bool({Role.platform_admin, Role.tenant_admin}.intersection(roles))
+            and Role.tenant_admin in roles
+            and Role.platform_admin != context.role
             and context.can_administer()
         )
         if context.role not in roles and not service_admin:

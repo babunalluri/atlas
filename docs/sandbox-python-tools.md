@@ -21,7 +21,11 @@ This is separate from source-controlled [`custom_python`](./custom-python-tools.
 6. After publish, source is **edit-locked** in the UI until you click **Edit
    source** (creates a new draft). Use **Versions** on the Tools list (before
    Delete) to view / restore draft / restore live published version.
-7. Mutating capabilities always require HITL approval.
+7. Approval is per function: tick **Needs approval** on a function (stored as
+   `config.approval_functions`). Those functions wait for a person to confirm
+   each call and are the only ones allowed to send write requests
+   (POST/PUT/PATCH/DELETE); all others are read-only (GET/HEAD) in the
+   sandbox proxy. **Require approval for every function** gates the whole tool.
 
 ## Outbound HTTPS
 

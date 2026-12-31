@@ -1241,7 +1241,13 @@ TOOLKIT_SPECS = SAFE_TOOLKITS + CREDENTIAL_TOOLKITS + BLOCKED_TOOLKITS
 TOOLKIT_BY_KEY = {item.key: item for item in TOOLKIT_SPECS}
 
 
+# Served by Atlas's own versions (app.tools.web_safe), which need no extra package.
+ATLAS_WEB_TOOLKITS = frozenset({"website", "newspaper4k", "trafilatura", "llms_txt", "webtools"})
+
+
 def toolkit_availability(spec: ToolkitSpec) -> tuple[bool, str | None]:
+    if spec.key in ATLAS_WEB_TOOLKITS and not spec.disabled_reason:
+        return True, None
     return _toolkit_availability(spec.key)
 
 

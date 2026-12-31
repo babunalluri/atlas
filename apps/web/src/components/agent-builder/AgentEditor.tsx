@@ -1,6 +1,4 @@
-"use client";
-
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 
 import { BackLink } from "@/components/ui/BackLink";
@@ -12,19 +10,31 @@ import {
   Input,
   Label,
   Select,
-  Textarea,
 } from "@/components/ui/Field";
 import { ModelSelect } from "@/components/ui/ModelSelect";
+import type { WorkspaceLLM } from "@/lib/api/llms";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
+import { PlayIcon, PublishIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
+import { KnowledgePicker } from "@/components/knowledge/KnowledgePicker";
+import { MemorySettingsSection } from "@/components/memory/MemorySettingsSection";
+import { StorageAccessSection } from "@/components/storages/StoragePicker";
 import { ToolAttachmentSection } from "@/components/tools/ToolAttachmentSection";
+import { AssistedTextField } from "@/components/team-builder/TeamTaskSettings";
 import {
+  AgentBehaviourSection,
+  AgentTestDialog,
+  schemaToText,
+} from "@/components/agent-builder/AgentSettingsSection";
+import {
+  backendModel,
   deleteAgent,
+  listAgentCategories,
   publishAgent,
   saveAgentDraft,
   type CredentialSummary,
 } from "@/lib/api/admin";
 import {
+  DEFAULT_AGENT_SETTINGS,
   type AgentConfig,
   type AgentDraftInput,
   type FrameworkAdapter,
@@ -32,18 +42,12 @@ import {
   type ToolDefinition,
 } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
-import { formatBytes, formatRelative } from "@/lib/utils";
+import { formatRelative } from "@/lib/utils";
 import {
+  parseOutputSchema,
   slugifyName,
   validateAgentDraft,
 } from "@/lib/validation/agent-form";
-
-function ingestionTone(status: string) {
-  if (status === "ready") return "success" as const;
-  if (status === "failed") return "danger" as const;
-  if (status === "processing" || status === "uploading") return "warning" as const;
-  return "neutral" as const;
-}
 
 function applyAgentToForm(agent: AgentConfig): AgentDraftInput {
   return {
@@ -55,24 +59,37 @@ function applyAgentToForm(agent: AgentConfig): AgentDraftInput {
     temperature: agent.temperature,
     memoryMode: agent.memoryMode,
     tools: agent.tools,
-    knowledgeBaseId: agent.knowledgeBaseId,
+    knowledgeBaseIds: agent.knowledgeBaseIds,
     frameworkAdapter: agent.frameworkAdapter ?? "agno",
     guardrails: agent.guardrails ?? {
       promptInjection: false,
       piiDetection: false,
       openaiModeration: false,
     },
+    category: agent.category ?? null,
+    settings: { ...DEFAULT_AGENT_SETTINGS, ...agent.settings },
   };
+}
+
+function fieldErrorsOf(issues: { path: PropertyKey[]; message: string }[]) {
+  const errs: Record<string, string> = {};
+  for (const issue of issues) {
+    const key = issue.path[0]?.toString() ?? "form";
+    errs[key] ??= issue.message;
+  }
+  return errs;
 }
 
 export function AgentEditor({
   initial,
   toolDefinitions = [],
   credentials = [],
+  workspaceModels = [],
 }: {
   initial: AgentConfig;
   toolDefinitions?: ToolDefinition[];
   credentials?: CredentialSummary[];
+  workspaceModels?: WorkspaceLLM[];
 }) {
   const { getAccessToken } = useAgentOsToken();
   const router = useRouter();
@@ -89,8 +106,29 @@ export function AgentEditor({
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [schemaText, setSchemaText] = useState(() =>
+    schemaToText(initial.settings?.outputSchema ?? null),
+  );
+  const [saved, setSaved] = useState(() =>
+    JSON.stringify(applyAgentToForm(initial)),
+  );
+  const [testing, setTesting] = useState(false);
+  const [categories, setCategories] = useState<string[]>([]);
 
-  const sources = initial.knowledgeBase?.sources ?? [];
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listAgentCategories(await getAccessToken());
+        if (live) setCategories(found);
+      } catch {
+        // Suggestions only: typing a category still works.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
 
   const credentialNames = useMemo(
     () =>
@@ -107,25 +145,44 @@ export function AgentEditor({
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  async function onSave() {
-    setBanner(null);
-    const parsed = validateAgentDraft(form);
+  /** Validate the form, with the output-schema text folded in. */
+  function checkForm(): AgentDraftInput | null {
+    const schema = parseOutputSchema(schemaText);
+    if (schema.error) {
+      setFieldErrors({ settings: schema.error });
+      return null;
+    }
+    const candidate = {
+      ...form,
+      category: form.category?.trim() ? form.category.trim() : null,
+      settings: { ...form.settings, outputSchema: schema.schema },
+    };
+    const parsed = validateAgentDraft(candidate);
     if (!parsed.success) {
-      const errs: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0]?.toString() ?? "form";
-        errs[key] = issue.message;
-      }
-      setFieldErrors(errs);
-      return;
+      setFieldErrors(fieldErrorsOf(parsed.error.issues));
+      return null;
     }
     setFieldErrors({});
+    return parsed.data;
+  }
+
+  const unsaved =
+    JSON.stringify({
+      ...form,
+      settings: { ...form.settings, outputSchema: parseOutputSchema(schemaText).schema },
+    }) !== saved;
+
+  async function onSave() {
+    setBanner(null);
+    const parsed = checkForm();
+    if (!parsed) return;
     setSaving(true);
     try {
       const token = await getAccessToken();
-      const saved = await saveAgentDraft(token, initial.id, parsed.data);
-      setStatus(saved.status);
-      setDraftVersion(saved.draftVersion);
+      const result = await saveAgentDraft(token, initial.id, parsed);
+      setStatus(result.status);
+      setDraftVersion(result.draftVersion);
+      setSaved(JSON.stringify(parsed));
       setBanner("Draft saved");
     } catch (err) {
       setBanner(err instanceof Error ? err.message : "Save failed");
@@ -136,21 +193,13 @@ export function AgentEditor({
 
   async function onPublish() {
     setBanner(null);
-    const parsed = validateAgentDraft(form);
-    if (!parsed.success) {
-      const errs: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const key = issue.path[0]?.toString() ?? "form";
-        errs[key] = issue.message;
-      }
-      setFieldErrors(errs);
-      return;
-    }
-    setFieldErrors({});
+    const parsed = checkForm();
+    if (!parsed) return;
     setPublishing(true);
     try {
       const token = await getAccessToken();
-      await saveAgentDraft(token, initial.id, parsed.data);
+      await saveAgentDraft(token, initial.id, parsed);
+      setSaved(JSON.stringify(parsed));
       const published = await publishAgent(token, initial.id);
       setStatus(published.status);
       setPublishedVersion(published.publishedVersion);
@@ -203,6 +252,15 @@ export function AgentEditor({
           </div>
         </div>
         <EditorActions>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={<PlayIcon />}
+            onClick={() => setTesting(true)}
+            disabled={saving || publishing || deleting}
+          >
+            Test
+          </Button>
           <Button
             variant="danger"
             size="sm"
@@ -266,20 +324,47 @@ export function AgentEditor({
                 />
                 <FieldError message={fieldErrors.slug} />
               </div>
-              <div className="md:col-span-3">
-                <Label htmlFor="description">Description</Label>
-                <Input
+              <div className="md:col-span-2">
+                <AssistedTextField
                   id="description"
+                  label="Description"
+                  hint="Shown in the agent list"
                   value={form.description}
-                  onChange={(e) => update("description", e.target.value)}
+                  onChange={(value) => update("description", value)}
+                  kind="description"
+                  subject="agent"
+                  modelId={backendModel(form.model)}
+                  maxLength={280}
+                  rows={2}
                   placeholder="Optional"
                 />
+                <FieldError message={fieldErrors.description} />
+              </div>
+              <div>
+                <Label htmlFor="category" hint="Groups agents in the list">
+                  Category
+                </Label>
+                <Input
+                  id="category"
+                  list="agent-categories"
+                  maxLength={100}
+                  value={form.category ?? ""}
+                  placeholder="e.g. Support"
+                  onChange={(e) => update("category", e.target.value || null)}
+                />
+                <datalist id="agent-categories">
+                  {categories.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <FieldError message={fieldErrors.category} />
               </div>
               <ModelSelect
                 id="model"
                 value={form.model}
                 onChange={(model) => update("model", model)}
                 credentials={credentials}
+                workspaceModels={workspaceModels}
               />
               <div>
                 <Label htmlFor="temperature" hint={`${form.temperature.toFixed(2)}`}>
@@ -312,13 +397,16 @@ export function AgentEditor({
                 </Select>
               </div>
               <div className="md:col-span-3">
-                <Label htmlFor="instructions">Instructions</Label>
-                <Textarea
+                <AssistedTextField
                   id="instructions"
+                  label="Instructions"
                   value={form.instructions}
-                  onChange={(e) => update("instructions", e.target.value)}
+                  onChange={(value) => update("instructions", value)}
+                  kind="instructions"
+                  subject="agent"
+                  modelId={backendModel(form.model)}
+                  maxLength={20_000}
                   rows={5}
-                  className="min-h-0 font-mono text-[13px]"
                 />
                 <FieldError message={fieldErrors.instructions} />
               </div>
@@ -382,6 +470,15 @@ export function AgentEditor({
             </div>
           </section>
 
+          <AgentBehaviourSection
+            settings={form.settings}
+            onChange={(settings) => update("settings", settings)}
+            schemaText={schemaText}
+            onSchemaText={setSchemaText}
+            modelId={backendModel(form.model)}
+            errors={fieldErrors}
+          />
+
           <ToolAttachmentSection
             tools={form.tools}
             onChange={(tools) => update("tools", tools)}
@@ -389,48 +486,36 @@ export function AgentEditor({
             credentialNames={credentialNames}
           />
 
-          <section className="rounded-xl border border-line bg-raised/40 p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">Knowledge</h2>
-              <Badge tone="info">
-                {initial.knowledgeBase?.name ?? "No KB linked"}
-              </Badge>
-            </div>
-            <ul className="space-y-1.5">
-              {sources.map((source) => (
-                <li
-                  key={source.id}
-                  className="flex items-center justify-between gap-3 rounded-md border border-line px-2.5 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{source.name}</p>
-                    <p className="text-xs text-slate-muted">
-                      {formatBytes(source.byteSize)} · {source.mimeType}
-                      {source.errorMessage ? ` · ${source.errorMessage}` : ""}
-                    </p>
-                  </div>
-                  <Badge tone={ingestionTone(source.status)}>{source.status}</Badge>
-                </li>
-              ))}
-              {sources.length === 0 ? (
-                <li className="rounded-md border border-dashed border-line px-3 py-3 text-center text-sm text-slate-muted">
-                  No sources yet — attach a KB and upload from Ingestion.
-                </li>
-              ) : null}
-            </ul>
-            <div className="mt-3">
-              <Label htmlFor="kb">Knowledge base ID</Label>
-              <Input
-                id="kb"
-                value={form.knowledgeBaseId ?? ""}
-                placeholder="kb_..."
-                onChange={(e) =>
-                  update("knowledgeBaseId", e.target.value || null)
-                }
-              />
-            </div>
-          </section>
+          <KnowledgePicker
+            id="agent-knowledge"
+            value={form.knowledgeBaseIds}
+            onChange={(ids) => update("knowledgeBaseIds", ids)}
+            description="The agent looks these up before it answers and cites what it used."
+          />
+
+          <MemorySettingsSection
+            id="agent-memory"
+            subject="agent"
+            value={form.settings}
+            onChange={(memory) => update("settings", { ...form.settings, ...memory })}
+          />
+
+          <StorageAccessSection
+            id="agent-storage"
+            value={form.settings}
+            onChange={(storage) => update("settings", { ...form.settings, ...storage })}
+            description="Records the agent can look up, and change if you allow it."
+          />
       </div>
+      {testing ? (
+        <AgentTestDialog
+          agentId={initial.id}
+          agentName={form.name}
+          hasPublished={publishedVersion !== null && publishedVersion !== undefined}
+          unsaved={unsaved}
+          onClose={() => setTesting(false)}
+        />
+      ) : null}
     </div>
   );
 }

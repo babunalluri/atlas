@@ -1,6 +1,5 @@
 import asyncio
 import inspect
-import ipaddress
 import json
 import re
 import socket
@@ -11,6 +10,8 @@ from urllib.parse import quote, urlencode, urlparse
 import httpx
 from jsonschema import ValidationError as JsonSchemaValidationError
 from jsonschema import validate as validate_json
+
+from app.core.addresses import is_public_address
 
 try:
     from agno.approval.decorator import approval as agno_approval
@@ -37,6 +38,45 @@ def approval(function: F) -> F:
     except TypeError:  # pragma: no cover - Agno API compatibility
         function.requires_confirmation = True
         return function
+
+
+APPROVAL_MARKER = "_agno_approval_type"
+
+
+def marked_for_approval(item: Any) -> bool:
+    """True for a tool that must be confirmed by a person before it runs."""
+    return bool(getattr(item, "requires_confirmation", False)) or (
+        getattr(item, APPROVAL_MARKER, None) == "required"
+    )
+
+
+def confirmable_tools(tools: list[Any]) -> list[Any]:
+    """Make approval stick on plain functions given to an Agno Team.
+
+    ``approval()`` marks a plain function with Agno's sentinel. Agno agents read
+    it, but Agno 2.7 teams do not, so a team would run the function without
+    asking. Turning those into ``Function`` objects with ``requires_confirmation``
+    works for agents, teams and direct calls alike.
+    """
+    try:
+        from agno.tools.function import Function
+    except ImportError:  # pragma: no cover - Agno is a hard dependency at runtime
+        return tools
+    converted: list[Any] = []
+    for item in tools:
+        if (
+            callable(item)
+            and not isinstance(item, Function)
+            and getattr(item, APPROVAL_MARKER, None) == "required"
+            and not hasattr(item, "functions")  # toolkits handle their own flags
+        ):
+            function = Function.from_callable(item)
+            function.requires_confirmation = True
+            function.approval_type = "required"
+            converted.append(function)
+        else:
+            converted.append(item)
+    return converted
 
 
 class UnsafeOutboundRequest(ValueError):
@@ -73,8 +113,7 @@ class SafeRestClient:
         if not addresses:
             raise UnsafeOutboundRequest("Host could not be resolved")
         for address in addresses:
-            ip = ipaddress.ip_address(address)
-            if not ip.is_global:
+            if not is_public_address(address):
                 raise UnsafeOutboundRequest("Private or non-global addresses are forbidden")
         return addresses
 
@@ -263,6 +302,12 @@ def build_definition_tool(
         parameters=parameters,
         return_annotation=dict[str, Any],
     )
+    # Agno reads parameter types from the annotations, not the signature: without
+    # them it can't add the tool, and the agent is left without it.
+    invoke.__annotations__ = {
+        **{parameter.name: parameter.annotation for parameter in parameters},
+        "return": dict[str, Any],
+    }
     if approval_required or method != "GET":
         return approval(invoke)
     return invoke

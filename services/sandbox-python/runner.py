@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -33,7 +34,8 @@ def main() -> int:
     capability = str(params.get("capability", ""))
     arguments = dict(params.get("arguments") or {})
 
-    module_path = Path("/sandbox/work/tool.py")
+    # The image's work directory; the end-to-end suite runs the runner outside Docker.
+    module_path = Path(os.environ.get("SANDBOX_WORK_DIR", "/sandbox/work")) / "tool.py"
     module_path.write_text(source, encoding="utf-8")
 
     try:
@@ -45,7 +47,12 @@ def main() -> int:
         emit_result(ok=True, value=result)
         return 0
     except Exception as exc:  # noqa: BLE001
-        emit_result(ok=False, error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()[-1500:]}")
+        # The message is what callers see; the traceback is for the tool's builders only.
+        emit_result(
+            ok=False,
+            error=f"{type(exc).__name__}: {exc}",
+            trace=traceback.format_exc()[-1500:],
+        )
         return 1
 
 
@@ -79,6 +86,8 @@ async def _invoke_capability(
     # Ozonetel/supertools-style toolkits read settings from .pv; also set .settings.
     instance.pv = settings
     instance.settings = settings
+    # The workspace storages this tool may use (see atlas_sdk.StorageClient).
+    instance.storage = ctx.storage
     bound = getattr(instance, capability)
     return await _call_maybe_async(bound, None, arguments)
 

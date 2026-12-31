@@ -61,36 +61,6 @@ services:
       mc mb --ignore-existing local/atlas-documents
       "
 
-  # Open-source IdP (replaces Clerk). Admin UI: http://localhost:8080
-  keycloak:
-    image: quay.io/keycloak/keycloak:26.0
-    command: ["start-dev", "--import-realm"]
-    environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_HTTP_PORT: "8080"
-      # Hostname v2: full URL keeps token `iss` as http://localhost:8080/realms/atlas
-      # for both browser and in-network clients.
-      KC_HOSTNAME: http://localhost:8080
-      KC_HOSTNAME_STRICT: "false"
-      KC_HEALTH_ENABLED: "true"
-      # Reload theme assets quickly in dev (see infra/keycloak/themes/).
-      KC_SPI_THEME_STATIC_MAX_AGE: "-1"
-      KC_SPI_THEME_CACHE_THEMES: "false"
-      KC_SPI_THEME_CACHE_TEMPLATES: "false"
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./infra/keycloak/atlas-realm.json:/opt/keycloak/data/import/atlas-realm.json:ro
-      - ./infra/keycloak/themes:/opt/keycloak/themes:ro
-      - keycloak_data:/opt/keycloak/data
-    healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
-      interval: 10s
-      timeout: 5s
-      retries: 18
-      start_period: 40s
-
   sandbox-python:
     build:
       context: ./services/sandbox-python
@@ -102,6 +72,8 @@ services:
       context: ./services/sandbox-manager
     environment:
       REDIS_URL: redis://:${REDIS_PASSWORD:-atlas-redis-dev}@redis:6379/0
+      # The default token below is accepted only while this says development.
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       SANDBOX_INTERNAL_TOKEN: ${SANDBOX_INTERNAL_TOKEN:-dev-sandbox-internal-token-change-me}
       SANDBOX_ALLOWED_PROXY_PREFIXES: http://backend:7777/
       DOCKER_BIN: docker
@@ -141,17 +113,13 @@ services:
       MIGRATION_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agent_saas}:${POSTGRES_PASSWORD:-agent_saas_dev}@postgres:5432/${POSTGRES_DB:-agent_saas}
       POSTGRES_APP_PASSWORD: ${POSTGRES_PASSWORD:-agent_saas_dev}
       AUTH_DISABLED: "false"
-      AUTH_PROVIDER: oidc
-      # Token iss is the browser-facing Keycloak URL; JWKS is fetched in-network.
-      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080/realms/atlas}
-      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-http://keycloak:8080/realms/atlas/protocol/openid-connect/certs}
-      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-atlas-web}
-      AUTH_ADMIN_SECRET: ${AUTH_ADMIN_SECRET:-}
-      KEYCLOAK_ADMIN_URL: http://keycloak:8080
-      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
-      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KEYCLOAK_CLIENT_ID: atlas-web
-      KEYCLOAK_CLIENT_SECRET: ${AUTH_KEYCLOAK_SECRET:-atlas-web-dev-secret-change-me}
+      # Atlas signs its own access tokens; the issuer defaults to API_PUBLIC_URL.
+      # Google / Microsoft buttons appear once their client id + secret are set.
+      AUTH_GOOGLE_CLIENT_ID: ${AUTH_GOOGLE_CLIENT_ID:-}
+      AUTH_GOOGLE_CLIENT_SECRET: ${AUTH_GOOGLE_CLIENT_SECRET:-}
+      AUTH_MICROSOFT_CLIENT_ID: ${AUTH_MICROSOFT_CLIENT_ID:-}
+      AUTH_MICROSOFT_CLIENT_SECRET: ${AUTH_MICROSOFT_CLIENT_SECRET:-}
+      AUTH_MICROSOFT_TENANT: ${AUTH_MICROSOFT_TENANT:-organizations}
       IDENTITY_INVITE_ENABLED: ${IDENTITY_INVITE_ENABLED:-false}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-dev-only-change-me-please-32b}
       DOCUMENT_UPLOAD_DIR: /data/uploads
@@ -167,34 +135,24 @@ services:
       DB_MAX_OVERFLOW: "10"
       CORS_ORIGINS: http://localhost:3000
       ENVIRONMENT: development
-      # Desk / ops logs in IST when host is India-facing (override per deploy).
+      # Ops logs in IST when host is India-facing (override per deploy).
       TZ: ${TZ:-Asia/Kolkata}
       EMAIL_INBOUND_DOMAIN: ${EMAIL_INBOUND_DOMAIN:-}
       RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      EMAIL_TRUSTED_AUTHSERV_IDS: ${EMAIL_TRUSTED_AUTHSERV_IDS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:7777}
       SANDBOX_MANAGER_URL: http://sandbox-manager:8090
       SANDBOX_CALLBACK_BASE_URL: http://backend:7777
       SANDBOX_PYTHON_IMAGE: atlas-sandbox-python:local
       SANDBOX_TENANT_CONCURRENCY: "12"
-      # Desk: pre-warm Signal Engine snapshots + shared Kite WS quotes.
-      SIGNAL_ENGINE_TICKER_ENABLED: "true"
-      KITE_TICKER_ENABLED: "true"
-      OPTIONS_LAB_TICKER_ENABLED: "true"
-      PARAM_CHART_TICKER_ENABLED: "true"
-      # Armed paper bots (~60s). Requires WEB_CONCURRENCY=1 (default uvicorn).
-      OPTIONS_LAB_BOTS_ENABLED: "true"
-      # Pin single worker — Kite WS hub + paper bots disable themselves if >1.
       WEB_CONCURRENCY: "1"
-      # The desk is request-dense for a single signed-in developer: each panel
-      # loads config + chain + screener, SSE reconnects re-hit the limiter, and
-      # Next dev remounts effects on every hot reload. The production default
-      # (60/min per user) is a multi-tenant guard, not a dev budget — one person
-      # opening four tools trips it. Quotas stay ON so the code path is
-      # exercised; only the dev ceiling is raised.
+      # Next dev remounts effects on every hot reload; the production default
+      # (60/min per user) is a multi-tenant guard, not a dev budget.
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
       # SSE streams hold a concurrency slot for their whole lifetime, so a few
-      # open desk panels can exhaust the default 10.
+      # open panels can exhaust the default 10.
       TENANT_CONCURRENCY_LIMIT: ${TENANT_CONCURRENCY_LIMIT:-40}
     ports:
       - "7777:7777"
@@ -210,12 +168,11 @@ services:
         condition: service_completed_successfully
       sandbox-manager:
         condition: service_healthy
-      keycloak:
-        condition: service_started
     command: >
       sh -c "python -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))' &&
       alembic upgrade head &&
       python -c 'import asyncio; from app.core.settings import get_settings; from app.db.roles import ensure_app_db_role; asyncio.run(ensure_app_db_role(get_settings()))' &&
+      python -m app.auth.cli seed-dev &&
       uvicorn app.main:app --host 0.0.0.0 --port 7777 --reload"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:7777/health')"]
@@ -233,37 +190,24 @@ services:
       - path: ./apps/web/.env.local
         required: false
     environment:
-      NEXT_PUBLIC_AGENTOS_URL: http://localhost:7777
-      AGENTOS_INTERNAL_URL: http://backend:7777
-      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
-      AUTH_SECRET: ${AUTH_SECRET:-dev-only-auth-secret-change-me-please}
-      AUTH_KEYCLOAK_ID: ${AUTH_KEYCLOAK_ID:-atlas-web}
-      AUTH_KEYCLOAK_SECRET: ${AUTH_KEYCLOAK_SECRET:-atlas-web-dev-secret-change-me}
-      # Browser-facing issuer (authorization redirect + token `iss`).
-      AUTH_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
-      # In-network issuer for Auth.js token/userinfo/jwks inside the web container.
-      AUTH_KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/atlas
-      NEXT_PUBLIC_AUTH_PROVIDER: keycloak
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ID: atlas-web
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: http://localhost:8080/realms/atlas
-      NEXT_PUBLIC_DEV_AUTH: "false"
-      NEXT_PUBLIC_DEV_TENANT_ID: "11111111-1111-1111-1111-111111111111"
-      NEXT_PUBLIC_DEV_USER_ID: "dev-admin"
-      NEXT_PUBLIC_DEV_ROLE: "tenant_admin"
+      VITE_API_URL: http://localhost:7777
+      VITE_APP_URL: http://localhost:3000
+      # Development only: skip sign-in and send x-dev-* headers instead.
+      VITE_DEV_AUTH: "false"
+      VITE_DEV_TENANT_ID: "11111111-1111-1111-1111-111111111111"
+      VITE_DEV_USER_ID: "dev-admin"
+      VITE_DEV_ROLE: "tenant_admin"
       TZ: ${TZ:-Asia/Kolkata}
-      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
     ports:
       - "3000:3000"
     volumes:
       - ./apps/web:/app
       - web_node_modules:/app/node_modules
-      - web_next:/app/.next
     depends_on:
       backend:
         condition: service_healthy
-      keycloak:
-        condition: service_healthy
-    command: sh -c "npm install --include=optional && npm run dev -- --hostname 0.0.0.0"
+    command: sh -c "npm install --include=optional && npm run dev -- --host 0.0.0.0"
     healthcheck:
       test:
         [
@@ -280,6 +224,4 @@ volumes:
   postgres_data:
   document_uploads:
   minio_data:
-  keycloak_data:
   web_node_modules:
-  web_next:

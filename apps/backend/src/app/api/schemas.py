@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
+from app.agents.settings import AgentSettings
+from app.teams.settings import TeamMode, TeamSettings
 from app.tools.custom import CUSTOM_TOOL_SPECS
 from app.tools.providers import (
     MUTATING_METHODS,
@@ -11,6 +13,8 @@ from app.tools.providers import (
     validate_provider_config,
 )
 from app.tools.toolkit_catalog import TOOLKIT_SPECS
+
+TenantUserRole = Literal["tenant_admin", "builder", "end_user", "support_l1", "support_l2"]
 
 
 class ToolBindingIn(BaseModel):
@@ -42,9 +46,13 @@ class AgentCatalogItemOut(BaseModel):
     id: uuid.UUID
     slug: str
     name: str
+    description: str | None = None
+    category: str | None = None
     status: str
     model_id: str
-    domain: str = "generic"
+    tool_count: int = 0
+    # Tools by kind, e.g. {"python": 1, "http": 2}.
+    tool_kinds: dict[str, int] = Field(default_factory=dict)
     published_version: int | None = None
     updated_at: datetime
 
@@ -53,10 +61,12 @@ class TeamCatalogItemOut(BaseModel):
     id: uuid.UUID
     slug: str
     name: str
+    description: str | None = None
     status: str
     mode: str
+    hidden: bool = False
+    tool_count: int = 0
     member_count: int = 0
-    domain: str = "generic"
     published_version: int | None = None
     updated_at: datetime
 
@@ -68,7 +78,6 @@ class WorkflowCatalogItemOut(BaseModel):
     status: str
     mode: str
     step_count: int = 0
-    domain: str = "generic"
     published_version: int | None = None
     updated_at: datetime
 
@@ -126,6 +135,8 @@ class ToolDefinitionBase(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     slug: str = Field(pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=100)
     description: str | None = Field(default=None, max_length=4000)
+    # Free text that groups tools in the list; blank means none.
+    category: str | None = Field(default=None, max_length=100)
     kind: Literal[
         "http",
         "openapi",
@@ -135,6 +146,10 @@ class ToolDefinitionBase(BaseModel):
         "mcp",
         "rest",
         "webhook",
+        # Made and managed by the Integrations page; never created here.
+        "integration",
+        # Made and managed by the platform's AgentMail page; never created here.
+        "agentmail",
     ] = "http"
     # Legacy HTTP fields remain accepted during the compatibility window.
     http_method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] | None = None
@@ -183,6 +198,8 @@ class ToolDefinitionBase(BaseModel):
 
     @model_validator(mode="after")
     def validate_provider(self) -> "ToolDefinitionBase":
+        if self.category is not None:
+            self.category = " ".join(self.category.split()) or None
         parsed = validate_provider_config(self.kind, self.config)
         self.config = parsed.model_dump(mode="json", exclude_none=True)
         if self.kind == "http":
@@ -199,12 +216,20 @@ class ToolDefinitionBase(BaseModel):
 
 
 class ToolDefinitionCreateIn(ToolDefinitionBase):
-    pass
+    @model_validator(mode="after")
+    def not_an_integration(self) -> "ToolDefinitionCreateIn":
+        if self.kind == "integration":
+            raise ValueError("Connected apps' tools come from Integrations: turn the app on there")
+        if self.kind == "agentmail":
+            raise ValueError("Email inbox tools come from the platform's AgentMail setup")
+        return self
 
 
 class ToolDefinitionUpdateIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=4000)
+    # "" clears the category.
+    category: str | None = Field(default=None, max_length=100)
     kind: Literal[
         "http", "openapi", "python_toolkit", "custom_python", "tenant_python", "mcp"
     ] | None = None
@@ -310,25 +335,37 @@ class AgentCreateIn(BaseModel):
     slug: str
     name: str
     description: str | None = None
+    category: str | None = Field(default=None, max_length=100)
+    settings: AgentSettings | None = None
     instructions: str = "You are a helpful assistant."
-    model_id: str = "openai:gpt-4.1-mini"
+    # Leave out to use the workspace default model.
+    model_id: str | None = None
     temperature: float = Field(default=0.2, ge=0, le=2)
     memory_mode: Literal["none", "session", "persistent_user"] = "session"
     tools: list[ToolBindingIn] = Field(default_factory=list)
     knowledge_base_id: uuid.UUID | None = None
+    # Several knowledge bases; wins over the older single knowledge_base_id.
+    knowledge_base_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
     framework_adapter: FrameworkAdapter = "agno"
     guardrails: dict[str, bool] | None = None
 
 
 class AgentUpdateIn(BaseModel):
+    # Checked like a new agent's slug: a bad one is a 400.
+    slug: str | None = Field(default=None, max_length=100)
     name: str | None = None
     description: str | None = None
+    # "" clears the category; leaving it out keeps it.
+    category: str | None = Field(default=None, max_length=100)
+    settings: AgentSettings | None = None
     instructions: str | None = None
     model_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     memory_mode: Literal["none", "session", "persistent_user"] | None = None
     tools: list[ToolBindingIn] | None = None
     knowledge_base_id: uuid.UUID | None = None
+    # [] detaches every knowledge base; leaving it out keeps them.
+    knowledge_base_ids: list[uuid.UUID] | None = Field(default=None, max_length=10)
     framework_adapter: FrameworkAdapter | None = None
     guardrails: dict[str, bool] | None = None
 
@@ -342,6 +379,7 @@ class AgentVersionOut(BaseModel):
     temperature: float
     memory_mode: str
     framework_adapter: FrameworkAdapter = "agno"
+    settings: AgentSettings = Field(default_factory=AgentSettings)
     created_at: datetime
 
 
@@ -369,10 +407,12 @@ class AgentConfigOut(BaseModel):
     slug: str
     name: str
     description: str | None
+    category: str | None = None
     published_version_id: uuid.UUID | None
     updated_at: datetime
     tools: list[ToolBindingIn] = Field(default_factory=list)
     knowledge_base_id: uuid.UUID | None = None
+    knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list)
     framework_adapter: FrameworkAdapter = "agno"
     guardrails: dict[str, bool] = Field(
         default_factory=lambda: {
@@ -404,6 +444,8 @@ class ChannelBindingUpdateIn(BaseModel):
 
 class ChannelBindingOut(BaseModel):
     id: uuid.UUID
+    # Where the provider must send events for this binding.
+    webhook_url: str
     provider: str
     credential_id: uuid.UUID
     target_type: str
@@ -414,30 +456,46 @@ class ChannelBindingOut(BaseModel):
     updated_at: datetime
 
 
+class ChannelPersonOut(BaseModel):
+    slack_user: str
+    name: str
+    email: str | None
+    # member, no_access, not_a_member, or why Slack gave no email (missing_scope, …)
+    status: str
+    member_name: str | None
+    checked_at: datetime
+    last_seen_at: datetime
+
+
 class TeamCreateIn(BaseModel):
     slug: str
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
     instructions: str = "Coordinate the team specialists and return one clear answer."
-    mode: Literal["route", "coordinate"] = "coordinate"
-    model_id: str = "openai:gpt-4.1-mini"
+    mode: TeamMode = "coordinate"
+    # Leave out to use the workspace default model.
+    model_id: str | None = None
     temperature: float = Field(default=0.2, ge=0, le=2)
     member_config_ids: list[uuid.UUID] = Field(default_factory=list)
     tools: list[ToolBindingIn] = Field(default_factory=list)
+    settings: TeamSettings | None = None
 
 
 class TeamUpdateIn(BaseModel):
+    # Anyone with the link may chat with it; workspace admins only.
+    public_access: bool | None = None
     slug: str | None = Field(
         default=None, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=64
     )
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     instructions: str | None = None
-    mode: Literal["route", "coordinate"] | None = None
+    mode: TeamMode | None = None
     model_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     member_config_ids: list[uuid.UUID] | None = None
     tools: list[ToolBindingIn] | None = None
+    settings: TeamSettings | None = None
 
 
 class TeamMemberOut(BaseModel):
@@ -459,6 +517,7 @@ class TeamVersionOut(BaseModel):
     model_id: str
     temperature: float
     members: list[TeamMemberOut] = Field(default_factory=list)
+    settings: TeamSettings = Field(default_factory=TeamSettings)
     created_at: datetime
 
 
@@ -488,6 +547,7 @@ class TeamConfigOut(BaseModel):
     name: str
     description: str | None
     published_version_id: uuid.UUID | None
+    public_access: bool = False
     updated_at: datetime
     tools: list[ToolBindingIn] = Field(default_factory=list)
     draft: TeamVersionOut | None = None
@@ -495,10 +555,36 @@ class TeamConfigOut(BaseModel):
 
 
 class WorkflowStepIn(BaseModel):
+    """One flow step.
+
+    ``agent`` / ``team``: ``target_config_id`` is the agent or team.
+    ``agents``: ``agent_config_ids`` lists 2–8 agents that run side by side.
+    ``tool``: ``target_config_id`` is the tool; ``tool_function`` and
+    ``tool_arguments`` say what to call. String arguments may use ``{{input}}``
+    (the flow's input) and ``{{previous}}`` (the previous step's output).
+    """
+
     name: str = Field(min_length=1, max_length=255)
-    target_type: Literal["agent", "team"]
-    target_config_id: uuid.UUID
+    target_type: Literal["agent", "team", "agents", "tool"]
+    target_config_id: uuid.UUID | None = None
+    agent_config_ids: list[uuid.UUID] = Field(default_factory=list, max_length=8)
+    tool_function: str | None = Field(default=None, max_length=120)
+    tool_arguments: dict[str, Any] = Field(default_factory=dict)
     condition_expression: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def check_target(self) -> "WorkflowStepIn":
+        if self.target_type == "agents":
+            if len(self.agent_config_ids) < 2:
+                raise ValueError("A parallel step needs at least 2 agents")
+            self.target_config_id = None
+        elif self.target_config_id is None:
+            raise ValueError(f"A {self.target_type} step needs target_config_id")
+        if self.target_type == "tool":
+            if not (self.tool_function or "").strip():
+                raise ValueError("A tool step needs tool_function")
+            self.tool_function = self.tool_function.strip()  # type: ignore[union-attr]
+        return self
 
 
 class WorkflowCreateIn(BaseModel):
@@ -510,10 +596,21 @@ class WorkflowCreateIn(BaseModel):
 
 
 class WorkflowUpdateIn(BaseModel):
+    # Anyone with the link may chat with it; workspace admins only.
+    public_access: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=4000)
     mode: Literal["sequential", "parallel"] | None = None
     steps: list[WorkflowStepIn] | None = None
+
+
+class WorkflowStepAgentOut(BaseModel):
+    config_id: uuid.UUID
+    version_id: uuid.UUID
+    name: str
+    slug: str
+    version: int
+    status: str
 
 
 class WorkflowStepOut(BaseModel):
@@ -521,12 +618,16 @@ class WorkflowStepOut(BaseModel):
     position: int
     name: str
     target_type: str
-    target_config_id: uuid.UUID
-    target_version_id: uuid.UUID
-    target_name: str
-    target_slug: str
-    target_version: int
-    target_status: str
+    # Empty for ``agents`` steps; for ``tool`` steps the tool (unversioned).
+    target_config_id: uuid.UUID | None = None
+    target_version_id: uuid.UUID | None = None
+    target_name: str = ""
+    target_slug: str = ""
+    target_version: int = 0
+    target_status: str = ""
+    agents: list[WorkflowStepAgentOut] = Field(default_factory=list)
+    tool_function: str | None = None
+    tool_arguments: dict[str, Any] | None = None
     condition_expression: str | None = None
 
 
@@ -565,6 +666,7 @@ class WorkflowConfigOut(BaseModel):
     name: str
     description: str | None
     published_version_id: uuid.UUID | None
+    public_access: bool = False
     updated_at: datetime
     draft: WorkflowVersionOut | None = None
     published: WorkflowVersionOut | None = None
@@ -588,7 +690,7 @@ class WorkflowAssignmentsOut(BaseModel):
 
 
 class TenantUserCreateIn(BaseModel):
-    """Create by email + password; Keycloak holds the credential."""
+    """Create by email, with a password or (without one) an invite link."""
 
     email: str = Field(min_length=3, max_length=320)
     display_name: str = Field(min_length=1, max_length=255)
@@ -600,11 +702,14 @@ class TenantUserCreateIn(BaseModel):
     )
     password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     password_confirm: SecretStr | None = Field(default=None, max_length=256)
-    role: Literal["tenant_admin", "end_user"] = "end_user"
+    role: TenantUserRole = "end_user"
     is_active: bool = True
     timezone: str = Field(default="UTC", max_length=100)
+    department_id: uuid.UUID | None = None
+    designation: str = Field(default="", max_length=120)
     workflow_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     team_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
 
     @field_validator("timezone")
     @classmethod
@@ -699,11 +804,15 @@ class TenantUserUpdateIn(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
     email: str | None = Field(default=None, max_length=320)
     phone: str | None = Field(default=None, max_length=40)
-    role: Literal["tenant_admin", "end_user"] | None = None
+    role: TenantUserRole | None = None
     is_active: bool | None = None
     timezone: str | None = Field(default=None, max_length=100)
+    # department_id: send null to clear it; leave it out to keep it.
+    department_id: uuid.UUID | None = None
+    designation: str | None = Field(default=None, max_length=120)
     workflow_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     team_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+    wing_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
     password: SecretStr | None = Field(default=None, min_length=1, max_length=256)
     password_confirm: SecretStr | None = Field(default=None, max_length=256)
 
@@ -761,6 +870,12 @@ class TenantUserUpdateIn(BaseModel):
         return self
 
 
+class SignInLinkOut(BaseModel):
+    url: str
+    expires_at: datetime
+    emailed: bool
+
+
 class TenantUserOut(BaseModel):
     id: uuid.UUID
     user_id: str
@@ -770,11 +885,18 @@ class TenantUserOut(BaseModel):
     role: str
     is_active: bool
     timezone: str = "UTC"
+    department_id: uuid.UUID | None = None
+    department_name: str | None = None
+    designation: str = ""
+    # active | pending (invited, has never signed in) | disabled
+    status: str = "active"
+    last_login_at: datetime | None = None
     invite_pending: bool = False
     temporary_password: str | None = None
     sign_in_url: str | None = None
     workflow_ids: list[uuid.UUID] = Field(default_factory=list)
     team_ids: list[uuid.UUID] = Field(default_factory=list)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -803,22 +925,6 @@ class EndCustomerUpdateIn(BaseModel):
         if value is None:
             return None
         return value.strip()
-
-
-class KnowledgeBaseIn(BaseModel):
-    name: str
-    config: dict[str, Any] = Field(default_factory=dict)
-
-
-class KnowledgeBaseUpdateIn(BaseModel):
-    name: str | None = None
-    config: dict[str, Any] | None = None
-
-
-class KnowledgeBaseOut(BaseModel):
-    id: uuid.UUID
-    name: str
-    config: dict[str, Any]
 
 
 class KnowledgeSourceOut(BaseModel):
@@ -910,58 +1016,134 @@ class CredentialOut(BaseModel):
     created_at: datetime
 
 
-SERVICE_ACCOUNT_SCOPES = {
-    "agent_os:admin",
-    "teams:run",
-    "workflows:run",
-    "sessions:read",
-    "sessions:delete",
-    "traces:read",
-    "mcp:access",
-    "mcp:read",
-    "mcp:run",
-    "mcp:sessions:read",
-    "service_accounts:read",
-    "service_accounts:write",
-    "service_accounts:delete",
-}
+ServiceAccountRole = Literal["end_user", "builder", "tenant_admin"]
+KeyRole = Literal["end_user", "builder", "support_l1", "support_l2", "tenant_admin"]
 
 
 class ServiceAccountCreateIn(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    scopes: list[str] = Field(min_length=1, max_length=32)
-    expires_at: datetime | None = None
+    name: str = Field(min_length=1, max_length=120)
+    role: ServiceAccountRole = "end_user"
+    department_id: uuid.UUID | None = None
+    purpose: str = Field(default="", max_length=500)
+    wing_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
 
-    @model_validator(mode="after")
-    def validate_security_policy(self) -> "ServiceAccountCreateIn":
-        invalid = set(self.scopes) - SERVICE_ACCOUNT_SCOPES
-        if invalid:
-            raise ValueError(f"Unsupported scopes: {', '.join(sorted(invalid))}")
-        if len(self.scopes) != len(set(self.scopes)):
-            raise ValueError("Scopes must be unique")
-        if self.expires_at is not None:
-            value = self.expires_at
-            if value.tzinfo is None:
-                raise ValueError("expires_at must include a timezone")
-            if value <= datetime.now(value.tzinfo):
-                raise ValueError("expires_at must be in the future")
-        return self
+    @field_validator("name", "purpose")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        return value.strip()
+
+
+class ServiceAccountUpdateIn(BaseModel):
+    """Only the fields sent change; ``department_id: null`` clears the department."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    role: ServiceAccountRole | None = None
+    department_id: uuid.UUID | None = None
+    purpose: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+    wing_ids: list[uuid.UUID] | None = Field(default=None, max_length=200)
 
 
 class ServiceAccountOut(BaseModel):
     id: uuid.UUID
     name: str
-    token_prefix: str
-    scopes: list[str]
-    created_by: str
+    handle: str
+    role: str
+    department_id: uuid.UUID | None
+    department_name: str | None
+    purpose: str
+    is_active: bool
+    keys: int
+    active_keys: int
     last_used_at: datetime | None
-    expires_at: datetime | None
-    revoked_at: datetime | None
+    wing_ids: list[uuid.UUID]
+    created_by: str
     created_at: datetime
 
 
-class ServiceAccountCreatedOut(ServiceAccountOut):
-    token: str
+class ApiKeyCreateIn(BaseModel):
+    kind: Literal["personal", "service_account"] = "personal"
+    service_account_id: uuid.UUID | None = None
+    description: str = Field(min_length=1, max_length=255)
+    role: KeyRole = "end_user"
+    read_only: bool = False
+    mcp: bool = False
+    # Empty: the key never expires.
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Description is required")
+        return value
+
+    @model_validator(mode="after")
+    def account_for_service_keys(self) -> "ApiKeyCreateIn":
+        if self.kind == "service_account" and self.service_account_id is None:
+            raise ValueError("Choose the service account this key acts as")
+        if self.kind == "personal":
+            self.service_account_id = None
+        return self
+
+
+class ApiKeyUpdateIn(BaseModel):
+    """Only the fields sent change; ``expires_at: null`` makes the key never expire."""
+
+    description: str | None = Field(default=None, min_length=1, max_length=255)
+    role: KeyRole | None = None
+    read_only: bool | None = None
+    mcp: bool | None = None
+    expires_at: datetime | None = None
+    is_active: bool | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def future_expiry(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("expires_at must include a timezone")
+        if value <= datetime.now(value.tzinfo):
+            raise ValueError("The expiry must be in the future")
+        return value
+
+
+class ApiKeyExtendIn(BaseModel):
+    days: int = Field(default=30, ge=1, le=3650)
+
+
+class ApiKeyOut(BaseModel):
+    id: uuid.UUID
+    description: str
+    key_prefix: str
+    subject_type: str
+    subject_id: str
+    acts_as: str
+    acts_as_detail: str
+    subject_found: bool
+    role: str
+    allowed_roles: list[str]
+    read_only: bool
+    mcp: bool
+    expires_at: datetime | None
+    status: Literal["active", "inactive", "expired"]
+    last_used_at: datetime | None
+    created_by: str
+    created_at: datetime
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    key: str
+
+
+class ApiKeySubjectOut(BaseModel):
+    kind: Literal["personal", "service_account"]
+    id: str
+    name: str
+    allowed_roles: list[str]
+    is_active: bool = True
 
 
 class TenantOut(BaseModel):
@@ -969,7 +1151,6 @@ class TenantOut(BaseModel):
     slug: str
     name: str
     branding: dict[str, Any]
-    domain: str = "generic"
 
 
 class TraceSummaryOut(BaseModel):

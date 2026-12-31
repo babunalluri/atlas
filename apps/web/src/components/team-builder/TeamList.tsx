@@ -1,5 +1,3 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,9 +6,15 @@ import { Button, buttonClassName } from "@/components/ui/Button";
 import {
   CatalogControls,
   DEFAULT_CATALOG_QUERY,
+  withoutRemoved,
   type CatalogQuery,
 } from "@/components/ui/CatalogControls";
 import {
+  GenerateTeamDialog,
+  TemplatesDialog,
+} from "@/components/team-builder/TeamCreateDialogs";
+import {
+  BookIcon,
   CloneIcon,
   CloseIcon,
   PlusIcon,
@@ -30,6 +34,7 @@ import {
   listTeamVersions,
   restoreTeamVersion,
 } from "@/lib/api/admin";
+import { saveTeamAsTemplate } from "@/lib/api/team-tasks";
 import type {
   CatalogPage,
   TeamConfig,
@@ -47,7 +52,6 @@ function toSummary(team: TeamConfig): TeamSummary {
     status: team.status,
     mode: team.mode,
     memberCount: team.members.length,
-    domain: team.domain,
     publishedVersion: team.publishedVersion,
     updatedAt: team.updatedAt,
   };
@@ -65,7 +69,12 @@ export function TeamList({
   const [pageData, setPageData] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  // Deleted here: kept out of any list that was already loading.
+  const removedIds = useRef<Set<string>>(new Set());
   const [cloningIds, setCloningIds] = useState<Set<string>>(() => new Set());
+  const [savingTemplateIds, setSavingTemplateIds] = useState<Set<string>>(() => new Set());
+  const [dialog, setDialog] = useState<"generate" | "templates" | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const skipInitialFetch = useRef(true);
 
   const [versionsTeam, setVersionsTeam] = useState<TeamSummary | null>(null);
@@ -91,7 +100,7 @@ export function TeamList({
             pageSize: query.pageSize,
           });
           if (cancelled) return;
-          setPageData(next);
+          setPageData(withoutRemoved(next, removedIds.current));
           setError(null);
         } catch (reason) {
           if (!cancelled) {
@@ -268,6 +277,7 @@ export function TeamList({
     setError(null);
     try {
       await deleteTeam(await getAccessToken(), team.id);
+      removedIds.current.add(team.id);
       setPageData((prev) => ({
         ...prev,
         items: prev.items.filter((item) => item.id !== team.id),
@@ -289,6 +299,28 @@ export function TeamList({
     }
   }
 
+  async function onSaveTemplate(team: TeamSummary) {
+    const name = window.prompt("Template name", team.name);
+    if (name === null) return;
+    setSavingTemplateIds((current) => new Set(current).add(team.id));
+    setError(null);
+    setNotice(null);
+    try {
+      const template = await saveTeamAsTemplate(await getAccessToken(), team.id, {
+        name: name.trim() || team.name,
+      });
+      setNotice(`Saved “${template.name}” as a template.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save the template");
+    } finally {
+      setSavingTemplateIds((current) => {
+        const next = new Set(current);
+        next.delete(team.id);
+        return next;
+      });
+    }
+  }
+
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -300,15 +332,26 @@ export function TeamList({
             Group published agents so they can work together.
           </p>
         </div>
-        <Link
-          href="/admin/teams/new"
-          className={buttonClassName({ variant: "accent" })}
-        >
-          <PlusIcon />
-          Create
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setDialog("templates")}>
+            Templates
+          </Button>
+          <Button variant="secondary" onClick={() => setDialog("generate")}>
+            AI generator
+          </Button>
+          <Link
+            href="/admin/teams/new"
+            className={buttonClassName({ variant: "accent" })}
+          >
+            <PlusIcon />
+            Create
+          </Link>
+        </div>
       </header>
       {error ? <p className="text-sm text-rose">{error}</p> : null}
+      {notice ? <p className="text-sm text-teal">{notice}</p> : null}
+      {dialog === "generate" ? <GenerateTeamDialog onClose={() => setDialog(null)} /> : null}
+      {dialog === "templates" ? <TemplatesDialog onClose={() => setDialog(null)} /> : null}
 
       <section className="table-shell rounded-xl">
         <CatalogControls
@@ -336,9 +379,14 @@ export function TeamList({
                   className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.4fr_0.7fr_0.7fr_0.6fr]"
                 >
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{team.name}</p>
+                    <p className="flex items-center gap-1.5 truncate text-sm font-medium">
+                      <span className="truncate">{team.name}</span>
+                      {team.hidden ? <Badge>hidden</Badge> : null}
+                    </p>
                     <p className="mono-cell truncate text-slate-muted">
-                      {team.memberCount} agent{team.memberCount === 1 ? "" : "s"}
+                      {team.mode === "lite"
+                        ? `${team.toolCount ?? 0} tool${team.toolCount === 1 ? "" : "s"}`
+                        : `${team.memberCount} agent${team.memberCount === 1 ? "" : "s"}`}
                     </p>
                   </div>
                   <p className="text-sm capitalize text-ink-soft">{team.mode}</p>
@@ -389,6 +437,16 @@ export function TeamList({
                     onClick={() => void onClone(team)}
                   >
                     {cloningIds.has(team.id) ? "…" : <CloneIcon />}
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={`Save ${team.name} as a template`}
+                    title="Save as template"
+                    disabled={savingTemplateIds.has(team.id)}
+                    onClick={() => void onSaveTemplate(team)}
+                  >
+                    {savingTemplateIds.has(team.id) ? "…" : <BookIcon />}
                   </Button>
                   <Button
                     size="icon"

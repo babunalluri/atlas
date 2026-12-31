@@ -70,6 +70,8 @@ dependencies = [
   "requests>=2.32",
   "resend>=2.0",
   "slack-sdk>=3.27",
+  # SAML SSO: XML signature checks (only the signed XML is ever read).
+  "signxml>=4.5,<5",
   "sqlalchemy[asyncio]>=2.0",
   "structlog>=24",
   "tavily-python>=0.5",
@@ -87,6 +89,8 @@ dependencies = [
   "youtube-transcript-api>=0.6",
   "ag-ui-protocol>=0.1.19",
   "a2a-sdk>=1.1.2",
+  "argon2-cffi>=23.1",
+  "http-ece>=1.2",
 ]
 
 [project.optional-dependencies]

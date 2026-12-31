@@ -12,15 +12,13 @@ from app.observability.repository import TraceRepository
 from app.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/api/admin/traces", tags=["traces"])
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 async def require_trace_reader(
     context: Annotated[TenantContext, Depends(require_tenant)],
 ) -> TenantContext:
-    if context.can_administer() or (
-        context.principal_type == "service_account" and context.has_scope("traces:read")
-    ):
+    if context.can_administer():
         return context
     raise HTTPException(status_code=403, detail="Trace access requires tenant administrator role")
 

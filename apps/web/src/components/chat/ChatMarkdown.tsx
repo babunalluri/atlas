@@ -1,5 +1,3 @@
-"use client";
-
 import { useMemo, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
@@ -110,15 +108,25 @@ function markdownComponents(dark: boolean): Components {
       return <code className={codeInline}>{children}</code>;
     },
     pre: ({ children }) => <pre className={preClass}>{children}</pre>,
-    img: ({ src, alt }) =>
-      typeof src === "string" ? (
-        <img
-          src={src}
-          alt={alt ?? ""}
-          loading="lazy"
-          className="my-3 h-auto max-w-full rounded-lg"
-        />
-      ) : null,
+    // A reply may carry text from anywhere (a web page, an email, a tool), so a picture
+    // in it is never fetched on its own: that would tell its server who read the reply,
+    // and when, and could carry data out in the address. It shows as a link instead.
+    img: ({ src, alt }) => {
+      const href = typeof src === "string" ? src.trim() : "";
+      if (!/^https?:\/\//i.test(href)) return null;
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          referrerPolicy="no-referrer"
+          className={linkClass}
+          data-image-link=""
+        >
+          {`Image: ${alt?.trim() || href}`}
+        </a>
+      );
+    },
     table: ({ children }) => (
       <div className={cn(tableWrap, dark ? "border-white/10" : "border-line")}>
         <table className={tableClass}>{children}</table>

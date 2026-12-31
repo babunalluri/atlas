@@ -1,0 +1,9 @@
+[
+  "GET /docs",
+  "GET /docs/oauth2-redirect",
+  "GET /openapi.json",
+  "GET /public/t/{tenant_slug}/agents/{agent_slug}",
+  "GET /redoc",
+  "POST /admin/channels/{binding_id}/telegram-webhook",
+  "POST /public/t/{tenant_slug}/agents/{agent_slug}/runs"
+]

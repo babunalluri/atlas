@@ -1,3 +1,5 @@
+import { devAuth, devIdentity } from "@/lib/env";
+
 export const PLATFORM_TENANT_COOKIE = "atlas_platform_tenant";
 export const PLATFORM_TENANT_NAME_COOKIE = "atlas_platform_tenant_name";
 
@@ -66,10 +68,7 @@ export function effectivePlatformTenantId(
 
 export function tokenIsPlatformAdmin(value: string): boolean {
   const { token } = unpackAccessContext(value);
-  if (
-    process.env.NEXT_PUBLIC_DEV_AUTH === "true" &&
-    process.env.NEXT_PUBLIC_DEV_ROLE === "platform_admin"
-  ) {
+  if (devAuth() && devIdentity().role === "platform_admin") {
     return true;
   }
   try {

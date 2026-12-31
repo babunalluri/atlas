@@ -31,6 +31,7 @@ describe("isWorkspacePath / isGenericAdminLanding", () => {
     expect(isWorkspacePath("/t/acme/chat")).toBe(true);
     expect(isWorkspacePath("/en/t/acme/chat")).toBe(true);
     expect(isWorkspacePath("/chat")).toBe(true);
+    expect(isWorkspacePath("/en/embed/acme/team/front")).toBe(true);
     expect(isWorkspacePath("/en/admin")).toBe(false);
   });
 
@@ -220,5 +221,26 @@ describe("workspaceDeskHref / localePrefixedPath", () => {
     expect(localePrefixedPath("en", "/t/acme/chat")).toBe("/en/t/acme/chat");
     expect(localePrefixedPath("en", "/en/admin")).toBe("/en/admin");
     expect(localePrefixedPath("en", ORG_ADMIN_HREF)).toBe("/en/admin/teams");
+  });
+});
+
+describe("builders after sign-in", () => {
+  const token = jwtWithPayload({ org_role: "org:member" });
+  const builder = async () => ({ slug: "acme", can_administer: false, can_build: true, role: "builder" });
+
+  it("land on Wings, or on the build page they asked for", async () => {
+    expect(await resolvePostLoginHref({ accessToken: token, loadWorkspace: builder })).toBe("/admin/wings");
+    expect(
+      await resolvePostLoginHref({ accessToken: token, callbackUrl: "/en/admin/agents", loadWorkspace: builder }),
+    ).toBe("/en/admin/agents");
+    expect(
+      await resolvePostLoginHref({ accessToken: token, callbackUrl: "/en/admin/users", loadWorkspace: builder }),
+    ).toBe("/admin/wings");
+  });
+
+  it("may open the admin app", () => {
+    expect(
+      allowsAdminApp({ accessToken: token, workspace: { can_administer: false, can_build: true, role: "builder" } }),
+    ).toBe(true);
   });
 });

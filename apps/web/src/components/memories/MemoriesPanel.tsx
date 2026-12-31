@@ -1,10 +1,8 @@
-"use client";
-
-import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { useTranslations } from "use-intl";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
-import { Input, Label, Textarea } from "@/components/ui/Field";
+import { Label, Select, Textarea } from "@/components/ui/Field";
 import { CloseIcon, PencilIcon, PlusIcon, RefreshIcon, SaveIcon, TrashIcon } from "@/components/ui/icons";
 import {
   createUserMemory,
@@ -13,13 +11,21 @@ import {
   optimizeUserMemories,
   updateUserMemory,
 } from "@/lib/api/admin";
+import { listPeople, type Person } from "@/lib/api/impressions";
 import type { UserMemory } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
 
+/**
+ * Agno's per-person memories (agents with persistent memory keep them). Pick a
+ * person, then read, add, edit, summarize or delete what agents remember.
+ */
 export function MemoriesPanel({
   initialUserId = "",
+  embedded = false,
 }: {
   initialUserId?: string;
+  /** Shown as a tab inside the Memory page: no page heading of its own. */
+  embedded?: boolean;
 }) {
   const tCommon = useTranslations("common");
   const { getAccessToken } = useAgentOsToken();
@@ -29,10 +35,26 @@ export function MemoriesPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [people, setPeople] = useState<Person[] | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const found = await listPeople(await getAccessToken());
+        if (live) setPeople(found);
+      } catch {
+        if (live) setPeople([]);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [getAccessToken]);
 
   async function refresh(targetUserId = userId) {
     if (!targetUserId.trim()) {
-      setError("Enter a Clerk user id to load memories.");
+      setError("Choose a person to load their memories.");
       return;
     }
     setBusy(true);
@@ -48,7 +70,7 @@ export function MemoriesPanel({
 
   async function save() {
     if (!userId.trim() || !draft.trim()) {
-      setError("User id and memory text are required.");
+      setError("Choose a person and write the memory.");
       return;
     }
     setBusy(true);
@@ -108,28 +130,40 @@ export function MemoriesPanel({
 
   return (
     <div className="space-y-6">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal">
-          Configure
+      {embedded ? (
+        <p className="max-w-2xl text-sm text-slate-muted">
+          What agents with persistent memory keep about each person, separate from memory groups.
+          Choose a person to read, add, edit, summarize or delete their memories.
         </p>
-        <h1 className="mt-2 font-display text-4xl font-semibold tracking-tight">
-          Memories
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-muted">
-          Tenant-namespaced user memories. Create, edit, and summarize
-          persistent memory for people in this workspace.
-        </p>
-      </header>
+      ) : (
+        <header>
+          <h1 className="font-display text-2xl font-semibold tracking-tight">Personal memories</h1>
+          <p className="mt-0.5 max-w-2xl text-sm text-slate-muted">
+            What agents with persistent memory keep about each person in this workspace.
+          </p>
+        </header>
+      )}
 
       <section className="grid gap-3 rounded-xl border border-line bg-raised/50 p-4 md:grid-cols-[1.2fr_auto_auto]">
         <div>
-          <Label htmlFor="memory-user">User id</Label>
-          <Input
+          <Label htmlFor="memory-user">Person</Label>
+          <Select
             id="memory-user"
             value={userId}
-            placeholder="user_..."
-            onChange={(event) => setUserId(event.target.value)}
-          />
+            onChange={(event) => {
+              setUserId(event.target.value);
+              setMemories([]);
+              if (event.target.value) void refresh(event.target.value);
+            }}
+          >
+            <option value="">{people === null ? "Loading people…" : "Choose a person"}</option>
+            {(people ?? []).map((person) => (
+              <option key={person.user_id} value={person.user_id}>
+                {person.label}
+                {person.email && person.email !== person.label ? ` (${person.email})` : ""}
+              </option>
+            ))}
+          </Select>
         </div>
         <div className="flex items-end">
           <Button disabled={busy} icon={<RefreshIcon />} onClick={() => refresh()}>

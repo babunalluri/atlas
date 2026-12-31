@@ -13,6 +13,7 @@ export type {
   StreamPublicRunOptions,
   StreamRunOptions,
 } from "./types";
+import { devAuth, devIdentity } from "@/lib/env";
 export { SseError } from "./types";
 
 function isAbortError(err: unknown): boolean {
@@ -167,14 +168,11 @@ export async function streamAgentRun(
   if (access.platformTenantId) {
     headers["X-Platform-Tenant-ID"] = access.platformTenantId;
   }
-  if (process.env.NEXT_PUBLIC_DEV_AUTH === "true") {
-    headers["X-Dev-Tenant-ID"] =
-      process.env.NEXT_PUBLIC_DEV_TENANT_ID ??
-      "11111111-1111-1111-1111-111111111111";
-    headers["X-Dev-User-ID"] =
-      process.env.NEXT_PUBLIC_DEV_USER_ID ?? "dev-admin";
-    headers["X-Dev-Role"] =
-      process.env.NEXT_PUBLIC_DEV_ROLE ?? "tenant_admin";
+  if (devAuth()) {
+    const identity = devIdentity();
+    headers["X-Dev-Tenant-ID"] = identity.tenantId;
+    headers["X-Dev-User-ID"] = identity.userId;
+    headers["X-Dev-Role"] = identity.role;
   }
   if (!(body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
@@ -402,4 +400,25 @@ export function isTerminalRunEvent(event: RunEventBase): boolean {
 
 export function isPausedRunEvent(event: RunEventBase): boolean {
   return event.event === "RunPaused";
+}
+
+/**
+ * A flow or team also streams its steps' and members' events, each carrying its
+ * own run id. The first id seen is the run the caller started: keep that one, as
+ * stopping, resuming and approvals all address the run the caller started.
+ */
+export function rootRunId(
+  current: string | null,
+  event: RunEventBase,
+): string | null {
+  if (current) return current;
+  return typeof event.run_id === "string" ? event.run_id : null;
+}
+
+/** True for an event of the run the caller started, not of one of its steps. */
+export function isRootRunEvent(
+  event: RunEventBase,
+  rootId: string | null,
+): boolean {
+  return !rootId || typeof event.run_id !== "string" || event.run_id === rootId;
 }

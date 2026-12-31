@@ -177,7 +177,8 @@ class IdentityService:
         return user
 
     async def ensure_email_identity(self, email: str) -> EndUser:
-        """Claim identity from inbound email (mailbox control)."""
+        """The end user for an inbound email whose sender passed authentication (see
+        ``app.email.authentication``); only then does the From line prove the mailbox."""
         return await self.end_users.get_or_create(
             email=_normalize_email(email), mark_verified=True
         )

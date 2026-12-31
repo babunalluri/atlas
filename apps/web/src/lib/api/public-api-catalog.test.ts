@@ -145,7 +145,7 @@ describe("buildPublicApiRunCatalog", () => {
       },
     ]);
     expect(load.rows).toEqual([]);
-    expect(publicApiCatalogEmptyHint(load)).toContain("No published workflows");
+    expect(publicApiCatalogEmptyHint(load)).toContain("No published flows");
     expect(publicApiCatalogEmptyHint(load)).not.toContain("team step");
   });
 
@@ -154,6 +154,6 @@ describe("buildPublicApiRunCatalog", () => {
       formatPublicApiRunError(
         'HTTP 404: {"detail":"Team is not a step in this published workflow"}',
       ),
-    ).toContain("not a step on the selected published workflow");
+    ).toContain("not a step on the selected published flow");
   });
 });

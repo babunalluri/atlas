@@ -1,13 +1,13 @@
-"use client";
-
 import { useMemo } from "react";
 import { Link } from "@/i18n/navigation";
 
 import { Label } from "@/components/ui/Field";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import type { CredentialSummary } from "@/lib/api/admin";
+import type { WorkspaceLLM } from "@/lib/api/llms";
 import {
   ALLOWED_MODELS,
+  isWorkspaceModel,
   MODEL_PROVIDER_LABELS,
   modelProvidersWithCredentials,
   providerForModel,
@@ -21,12 +21,15 @@ export function ModelSelect({
   value,
   onChange,
   credentials,
+  workspaceModels = [],
 }: {
   id: string;
   label?: string;
   value: ModelId;
   onChange: (model: ModelId) => void;
   credentials: CredentialSummary[];
+  /** Models from the LLMs page; listed first. */
+  workspaceModels?: WorkspaceLLM[];
 }) {
   const availableProviders = useMemo(
     () => modelProvidersWithCredentials(credentials),
@@ -46,11 +49,29 @@ export function ModelSelect({
   const selectedMissingCredential =
     Boolean(selected) && !availableProviders.has(selectedProvider);
 
+  const selectedWorkspace = isWorkspaceModel(value)
+    ? workspaceModels.find((model) => model.modelId === value)
+    : undefined;
+
   const options = useMemo(() => {
-    const rows = availableModels.map((model) => ({
-      value: model.id,
-      label: model.label,
-    }));
+    const workspaceRows = workspaceModels
+      .filter((model) => model.active || model.modelId === value)
+      .map((model) => ({
+        value: model.modelId,
+        label: `${model.nickname} · ${model.providerLabel} ${model.modelName}${
+          model.isDefault ? " (default)" : ""
+        }${model.active ? "" : " (turned off)"}`,
+      }));
+    if (isWorkspaceModel(value) && !workspaceRows.some((row) => row.value === value)) {
+      workspaceRows.unshift({ value, label: "Unknown workspace model" });
+    }
+    const rows = [
+      ...workspaceRows,
+      ...availableModels.map((model) => ({
+        value: model.id as string,
+        label: model.label,
+      })),
+    ];
     if (
       selectedMissingCredential &&
       selected &&
@@ -64,6 +85,8 @@ export function ModelSelect({
     return rows;
   }, [
     availableModels,
+    workspaceModels,
+    value,
     selected,
     selectedMissingCredential,
     selectedProvider,
@@ -96,7 +119,16 @@ export function ModelSelect({
           </Link>
         </p>
       ) : null}
-      {availableModels.length === 0 ? (
+      {selectedWorkspace && !selectedWorkspace.active ? (
+        <p className="mt-1 text-xs text-amber">
+          This workspace model is turned off. Pick another or turn it on in{" "}
+          <Link href="/admin/llms" className="font-semibold text-teal hover:underline">
+            LLMs
+          </Link>
+          .
+        </p>
+      ) : null}
+      {availableModels.length === 0 && workspaceModels.length === 0 ? (
         <p className="mt-1 text-xs text-slate-muted">
           Add a credential for {allProviderLabels.join("/")} in{" "}
           <Link
@@ -106,8 +138,13 @@ export function ModelSelect({
             Credentials
           </Link>{" "}
           {selectedMissingCredential
-            ? "to unlock other models."
-            : "to choose a model."}
+            ? "to unlock other models"
+            : "to choose a model"}
+          , or add your own in{" "}
+          <Link href="/admin/llms" className="font-semibold text-teal hover:underline">
+            LLMs
+          </Link>
+          .
         </p>
       ) : null}
     </div>

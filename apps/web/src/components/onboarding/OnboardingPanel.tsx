@@ -1,42 +1,32 @@
-"use client";
-
 import { useEffect, useState } from "react";
 import { useRouter } from "@/i18n/navigation";
 
 import { Button } from "@/components/ui/Button";
 import { PlusIcon } from "@/components/ui/icons";
 import { Input, Label } from "@/components/ui/Field";
-import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { SetupWizard } from "@/components/onboarding/SetupWizard";
 import {
   createSelfServeWorkspace,
   getOnboardingStatus,
-  listWorkspaceDomains,
+  getWorkspaceInfo,
 } from "@/lib/api/admin";
-import type { WorkspaceDomain, WorkspaceDomainOption } from "@/lib/api/types";
 import { clearPlatformTenantSelection } from "@/lib/auth/access-context";
-import { ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
+import { canOpenOrgAdmin, isBuilderOnly, ORG_ADMIN_HREF } from "@/lib/auth/desk-admin";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { slugifyName } from "@/lib/validation/agent-form";
-
-const FALLBACK_DOMAINS: WorkspaceDomainOption[] = [
-  { id: "generic", label: "General" },
-  { id: "stock_broker", label: "Stock Broker" },
-  { id: "dental_clinic", label: "Dental Clinic" },
-];
 
 export function OnboardingPanel() {
   const { getAccessToken, isLoaded, isSignedIn } = useAgentOsToken();
   const router = useRouter();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [domain, setDomain] = useState<WorkspaceDomain>("generic");
-  const [domainOptions, setDomainOptions] =
-    useState<WorkspaceDomainOption[]>(FALLBACK_DOMAINS);
   const [orgId, setOrgId] = useState<string | null>(null);
   const [canCreate, setCanCreate] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Provisioned, and this person builds it: the setup guide instead of the create form.
+  const [wizard, setWizard] = useState<{ name: string | null } | null>(null);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -51,20 +41,18 @@ export function OnboardingPanel() {
         const status = await getOnboardingStatus(token);
         if (cancelled) return;
         if (status.provisioned) {
-          router.replace(ORG_ADMIN_HREF);
+          const workspace = await getWorkspaceInfo(token);
+          if (cancelled) return;
+          if (canOpenOrgAdmin(workspace) || isBuilderOnly(workspace)) {
+            setWizard({ name: workspace.name ?? status.tenant_name });
+          } else {
+            router.replace(ORG_ADMIN_HREF);
+          }
           return;
         }
         setOrgId(status.org_id);
         setCanCreate(status.can_create);
         setError(null);
-        try {
-          const options = await listWorkspaceDomains(token);
-          if (!cancelled && options.length > 0) {
-            setDomainOptions(options);
-          }
-        } catch {
-          // Fall back to static domain list when catalog endpoint is unavailable.
-        }
       } catch (reason) {
         if (!cancelled) {
           setError(
@@ -89,11 +77,10 @@ export function OnboardingPanel() {
       await createSelfServeWorkspace(await getAccessToken(), {
         name: name.trim(),
         slug: slug.trim(),
-        domain,
       });
       clearPlatformTenantSelection();
-      router.replace(ORG_ADMIN_HREF);
-      router.refresh();
+      // A new workspace starts on the setup guide.
+      setWizard({ name: name.trim() });
     } catch (reason) {
       setError(
         reason instanceof Error ? reason.message : "Could not create workspace",
@@ -102,6 +89,8 @@ export function OnboardingPanel() {
       setSaving(false);
     }
   }
+
+  if (wizard) return <SetupWizard workspaceName={wizard.name} />;
 
   if (!isLoaded || loading) {
     return (
@@ -124,9 +113,8 @@ export function OnboardingPanel() {
           Create your workspace
         </h1>
         <p className="mt-1 text-sm text-slate-muted">
-          Choose a domain for your organization. Atlas will provision agents,
-          teams, and workflows tailored to that industry for every member of
-          your org.
+          Name your organization&apos;s workspace. You can then build wings,
+          teams, and agents for every member of your org.
         </p>
         {orgId ? (
           <p className="mt-2 mono-cell text-xs text-slate-muted">
@@ -154,7 +142,7 @@ export function OnboardingPanel() {
                   setSlug(slugifyName(next));
                 }
               }}
-              placeholder="Acme Trading"
+              placeholder="Acme Corp"
             />
           </div>
           <div>
@@ -163,27 +151,11 @@ export function OnboardingPanel() {
               id="workspace-slug"
               value={slug}
               onChange={(event) => setSlug(slugifyName(event.target.value))}
-              placeholder="acme-trading"
+              placeholder="acme"
             />
             <p className="mt-1 text-xs text-slate-muted">
               Customer chat will live at /t/{slug || "your-slug"}/teams/… or
               /workflows/…
-            </p>
-          </div>
-          <div>
-            <Label htmlFor="workspace-domain">Industry domain</Label>
-            <SearchableSelect
-              id="workspace-domain"
-              value={domain}
-              onChange={(value) => setDomain(value as WorkspaceDomain)}
-              placeholder="Select domain"
-              options={domainOptions.map((option) => ({
-                value: option.id,
-                label: option.label,
-              }))}
-            />
-            <p className="mt-1 text-xs text-slate-muted">
-              All users in this organization inherit the selected domain workspace.
             </p>
           </div>
           <Button

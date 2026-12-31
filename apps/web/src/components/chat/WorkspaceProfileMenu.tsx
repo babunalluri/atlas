@@ -1,6 +1,4 @@
-"use client";
-
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useState } from "react";
 
 import { UserIdentityChip } from "@/components/auth/UserIdentityChip";
@@ -22,8 +20,8 @@ export function WorkspaceProfileMenu({
 
   return (
     <div className="flex min-w-0 items-center gap-1">
-      {/* Settings opens over the current surface: the desk keeps its streams
-          and the trader keeps their place, which navigating away would lose. */}
+      {/* Settings opens over the current surface so the user keeps their
+          place (and any open streams), which navigating away would lose. */}
       <button
         type="button"
         onClick={() => setSettingsOpen(true)}

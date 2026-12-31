@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 from typing import Any
 
 import httpx
@@ -76,9 +75,7 @@ class RazorpayClient:
         async with httpx.AsyncClient(base_url=RAZORPAY_API, timeout=30.0) as client:
             response = await client.post(path, json=body, auth=self._auth)
         if response.status_code >= 400:
-            raise RazorpayError(
-                f"Razorpay {path} failed ({response.status_code}): {response.text}"
-            )
+            raise RazorpayError(f"Razorpay {path} failed ({response.status_code}): {response.text}")
         payload = response.json()
         if not isinstance(payload, dict):
             raise RazorpayError(f"Unexpected Razorpay response for {path}")
@@ -118,5 +115,54 @@ def webhook_payment_notes(payload: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
-def webhook_event_id(payload: dict[str, Any]) -> str:
-    return str(payload.get("id") or json.dumps(payload, sort_keys=True)[:120])
+def _entity(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    block = payload.get("payload")
+    if not isinstance(block, dict):
+        return {}
+    item = block.get(key)
+    if isinstance(item, dict):
+        entity = item.get("entity", item)
+        return entity if isinstance(entity, dict) else {}
+    return {}
+
+
+def webhook_dedupe_key(payload: dict[str, Any], event_id: str | None) -> str | None:
+    """What one payment (or one event) is credited under, once.
+
+    The payment id when there is one, so ``payment.captured`` and
+    ``payment_link.paid`` for the same payment count once; otherwise
+    Razorpay's event id (the ``X-Razorpay-Event-Id`` header). Webhook bodies
+    have no top-level id.
+    """
+    payment_id = _entity(payload, "payment").get("id")
+    if payment_id:
+        return f"razorpay:payment:{payment_id}"
+    if event_id and event_id.strip():
+        return f"razorpay:event:{event_id.strip()[:200]}"
+    return None
+
+
+def webhook_subscription_plan_id(payload: dict[str, Any]) -> str | None:
+    """Razorpay's plan id of the subscription an event is about, if any."""
+    plan_id = _entity(payload, "subscription").get("plan_id")
+    return str(plan_id) if plan_id else None
+
+
+def webhook_amount_paid(payload: dict[str, Any]) -> int | None:
+    """Paise actually paid, from the payment (or the payment link)."""
+    payment = _entity(payload, "payment")
+    if (
+        payment.get("status") in {"captured", "authorized"}
+        and str(payment.get("currency") or "INR").upper() == "INR"
+    ):
+        try:
+            return int(payment.get("amount"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+    link = _entity(payload, "payment_link")
+    if link.get("status") == "paid" and str(link.get("currency") or "INR").upper() == "INR":
+        try:
+            return int(link.get("amount_paid"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+    return None

@@ -1,6 +1,43 @@
 /** Shared frontend API types (mirrors packages/contracts + admin schemas). */
 
-export type TenantRole = "platform_admin" | "tenant_admin" | "end_user";
+export type TenantRole =
+  | "platform_admin"
+  | "tenant_admin"
+  | "end_user"
+  | "support_l1"
+  | "support_l2"
+  | "builder";
+
+/**
+ * Roles a workspace admin can give a user. Builders build the AI workspace; support
+ * roles work the Support Tickets desk; everyone can use what they are given.
+ */
+export type AssignableRole = "tenant_admin" | "builder" | "end_user" | "support_l1" | "support_l2";
+
+export const ROLE_OPTIONS: Array<{ value: AssignableRole; label: string; hint: string }> = [
+  { value: "end_user", label: "Member", hint: "Uses the wings, teams and flows they are given" },
+  {
+    value: "builder",
+    label: "Builder",
+    hint: "Builds wings, teams, flows, agents, tools, LLMs, knowledge and storages",
+  },
+  { value: "support_l1", label: "Support · L1", hint: "Works support tickets; sees a ticket's activity only" },
+  { value: "support_l2", label: "Support · L2", hint: "Handles escalated support tickets" },
+  {
+    value: "tenant_admin",
+    label: "Admin",
+    hint: "Everything in this workspace: people, billing, alerts, keys and building",
+  },
+];
+
+/** Short badge text for a role. */
+export function roleBadge(role: string): { label: string; tone: "info" | "neutral" | "warning" | "success" } {
+  if (role === "tenant_admin" || role === "platform_admin") return { label: "Admin", tone: "info" };
+  if (role === "builder") return { label: "Builder", tone: "success" };
+  if (role === "support_l1") return { label: "Support L1", tone: "warning" };
+  if (role === "support_l2") return { label: "Support L2", tone: "warning" };
+  return { label: "Member", tone: "neutral" };
+}
 
 export function isProtectedAdminRole(role: string): boolean {
   return role === "tenant_admin" || role === "platform_admin";
@@ -11,20 +48,12 @@ export interface PlatformTenant {
   name: string;
   slug: string;
   authOrgId: string;
-  domain: string;
   branding: Record<string, unknown>;
   timezone: string;
   isActive: boolean;
   ownerEmail: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export type WorkspaceDomain = "generic" | "stock_broker" | "dental_clinic";
-
-export interface WorkspaceDomainOption {
-  id: WorkspaceDomain;
-  label: string;
 }
 
 export interface PlatformAuditEvent {
@@ -38,11 +67,74 @@ export interface PlatformAuditEvent {
   createdAt: string;
 }
 export type AgentStatus = "draft" | "published" | "archived";
-export type TeamMode = "route" | "coordinate";
+export type TeamMode = "route" | "coordinate" | "lite";
+
+/** A prompt shortcut shown to people who open a team. */
+export interface SuggestiveAction {
+  label: string;
+  description: string;
+  prompt: string;
+  active: boolean;
+}
+
+/** Command's task settings, kept on each team version. */
+export interface TeamSettings {
+  expectedOutput: string;
+  successCriteria: string;
+  planning: boolean;
+  requiresApproval: boolean;
+  timeContext: boolean;
+  timezone: string;
+  toolCallLimit: number | null;
+  debug: boolean;
+  hidden: boolean;
+  includeToolResults: boolean;
+  suggestiveActions: SuggestiveAction[];
+  /** Knowledge bases the team searches before answering (at most 10). */
+  knowledgeBaseIds: string[];
+  /** Learn an impression of each person and use it in their later runs. */
+  impressions: boolean;
+  /** Give it tools to read (and, with storageWrite, change) records in storages. */
+  storage: boolean;
+  /** "all" storages in the workspace, or only storageIds. */
+  storageScope: "all" | "selected";
+  /** At most 10, used when storageScope is "selected". */
+  storageIds: string[];
+  storageWrite: boolean;
+  /** Learn facts from conversations into the memory group. */
+  memoryLearning: boolean;
+  /** Recall the closest facts from the memory group while running. */
+  memoryRetrieval: boolean;
+  /** The memory group; null means the workspace's default group. */
+  memoryGroupId: string | null;
+}
+
+export const DEFAULT_TEAM_SETTINGS: TeamSettings = {
+  expectedOutput: "",
+  successCriteria: "",
+  planning: false,
+  requiresApproval: false,
+  timeContext: true,
+  timezone: "UTC",
+  toolCallLimit: null,
+  debug: false,
+  hidden: false,
+  includeToolResults: true,
+  suggestiveActions: [],
+  knowledgeBaseIds: [],
+  impressions: false,
+  storage: false,
+  storageScope: "all",
+  storageIds: [],
+  storageWrite: false,
+  memoryLearning: false,
+  memoryRetrieval: false,
+  memoryGroupId: null,
+};
 export type WorkflowMode = "sequential" | "parallel";
 export type MemoryMode = "session" | "persistent";
 
-export type ModelId =
+export type PlatformModelId =
   | "gpt-4.1"
   | "gpt-4.1-mini"
   | "claude-sonnet-4"
@@ -59,6 +151,14 @@ export type ModelId =
   | "gemini-2.5-flash"
   | "gemini-2.5-pro"
   | "gemini-2.0-flash";
+
+/** A platform model, or `llm:<id>` for a model this workspace registered (LLMs page). */
+export type WorkspaceModelId = `llm:${string}`;
+export type ModelId = PlatformModelId | WorkspaceModelId;
+
+export function isWorkspaceModel(modelId: string): modelId is WorkspaceModelId {
+  return modelId.startsWith("llm:");
+}
 
 export type ModelProvider =
   | "openai"
@@ -79,13 +179,6 @@ export const MODEL_PROVIDER_LABELS: Record<ModelProvider, string> = {
 
 export type ToolKind = "web_search" | "rest_read" | "rest_mutate";
 
-export type IngestionStatus =
-  | "pending"
-  | "uploading"
-  | "processing"
-  | "ready"
-  | "failed";
-
 export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
 
 export interface RunRequest {
@@ -101,7 +194,6 @@ export interface RunRequest {
 export interface TenantBranding {
   name: string;
   slug: string;
-  domain?: string;
   primaryColor: string;
   accentColor: string;
   logoUrl?: string | null;
@@ -123,13 +215,19 @@ export interface ToolDefinition {
   name: string;
   slug: string;
   description: string;
+  /** Groups tools in the list; null when none. */
+  category?: string | null;
   kind:
     | "http"
     | "openapi"
     | "python_toolkit"
     | "custom_python"
     | "tenant_python"
-    | "mcp";
+    | "mcp"
+    /** A connected app's tools; managed on the Integrations page. */
+    | "integration"
+    /** An AgentMail inbox's tools; managed by platform admins on the AgentMail page. */
+    | "agentmail";
   httpMethod: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | null;
   baseUrl: string | null;
   path: string | null;
@@ -186,42 +284,62 @@ export interface ToolValidation {
   capabilities: ToolCapability[];
 }
 
-export interface KnowledgeSource {
-  id: string;
-  knowledgeBaseId?: string;
-  name: string;
-  mimeType: string;
-  byteSize: number;
-  status: IngestionStatus;
-  errorMessage?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface KnowledgeBaseSummary {
-  id: string;
-  name: string;
-  sources: KnowledgeSource[];
-}
-
-export interface KnowledgeSearchResult {
-  id: string;
-  content: string;
-  score: number;
-  sourceId: string;
-  metadata: Record<string, unknown>;
-}
-
 export interface AgentSummary {
   id: string;
   name: string;
   slug: string;
   status: AgentStatus;
   model: ModelId;
-  domain?: string;
   updatedAt: string;
   publishedVersion?: number | null;
+  description?: string;
+  category?: string | null;
+  toolCount?: number;
+  /** Tools by kind, e.g. { python: 1, http: 2 }. */
+  toolKinds?: Record<string, number>;
 }
+
+/** Per-version agent settings (Command's goal, limits, output schema, learning). */
+export interface AgentSettings {
+  goal: string;
+  expectedOutput: string;
+  /** 1 to 50. */
+  toolCallLimit: number;
+  /** A JSON Schema object the reply must follow, or null for free text. */
+  outputSchema: Record<string, unknown> | null;
+  learning: boolean;
+  /** Learn an impression of each person and use it in their later runs. */
+  impressions: boolean;
+  /** Give it tools to read (and, with storageWrite, change) records in storages. */
+  storage: boolean;
+  /** "all" storages in the workspace, or only storageIds. */
+  storageScope: "all" | "selected";
+  /** At most 10, used when storageScope is "selected". */
+  storageIds: string[];
+  storageWrite: boolean;
+  /** Learn facts from conversations into the memory group. */
+  memoryLearning: boolean;
+  /** Recall the closest facts from the memory group while running. */
+  memoryRetrieval: boolean;
+  /** The memory group; null means the workspace's default group. */
+  memoryGroupId: string | null;
+}
+
+export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
+  goal: "",
+  expectedOutput: "",
+  toolCallLimit: 25,
+  outputSchema: null,
+  learning: false,
+  impressions: false,
+  storage: false,
+  storageScope: "all",
+  storageIds: [],
+  storageWrite: false,
+  memoryLearning: false,
+  memoryRetrieval: false,
+  memoryGroupId: null,
+};
 
 export interface CatalogPage<T> {
   items: T[];
@@ -248,17 +366,18 @@ export interface AgentConfig {
   name: string;
   slug: string;
   description: string;
-  domain?: string;
   instructions: string;
   model: ModelId;
   temperature: number;
   memoryMode: MemoryMode;
   status: AgentStatus;
   tools: ToolBinding[];
-  knowledgeBaseId: string | null;
-  knowledgeBase?: KnowledgeBaseSummary | null;
+  /** Knowledge bases the agent searches before answering (at most 10). */
+  knowledgeBaseIds: string[];
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
+  category: string | null;
+  settings: AgentSettings;
   draftVersion: number;
   publishedVersion: number | null;
   updatedAt: string;
@@ -273,9 +392,11 @@ export interface AgentDraftInput {
   temperature: number;
   memoryMode: MemoryMode;
   tools: ToolBinding[];
-  knowledgeBaseId: string | null;
+  knowledgeBaseIds: string[];
   frameworkAdapter: FrameworkAdapter;
   guardrails: AgentGuardrails;
+  category: string | null;
+  settings: AgentSettings;
 }
 
 export interface TeamMember {
@@ -293,7 +414,6 @@ export interface TeamConfig {
   name: string;
   slug: string;
   description: string;
-  domain?: string;
   instructions: string;
   mode: TeamMode;
   model: ModelId;
@@ -301,8 +421,11 @@ export interface TeamConfig {
   status: AgentStatus;
   tools: ToolBinding[];
   members: TeamMember[];
+  settings: TeamSettings;
   draftVersion: number;
   publishedVersion: number | null;
+  /** Anyone with the link may chat with it (public page, embed, inbound email). */
+  publicAccess: boolean;
   updatedAt: string;
 }
 
@@ -325,6 +448,7 @@ export interface TeamVersionDetail {
   model: ModelId;
   temperature: number;
   members: TeamMember[];
+  settings: TeamSettings;
   createdAt: string;
 }
 
@@ -332,10 +456,12 @@ export interface TeamSummary {
   id: string;
   name: string;
   slug: string;
+  description?: string;
   status: AgentStatus;
   mode: TeamMode;
+  hidden?: boolean;
+  toolCount?: number;
   memberCount: number;
-  domain?: string;
   publishedVersion: number | null;
   updatedAt: string;
 }
@@ -350,13 +476,32 @@ export interface TeamDraftInput {
   temperature: number;
   memberConfigIds: string[];
   tools: ToolBinding[];
+  settings: TeamSettings;
+}
+
+/** agent / team: one target. agents: several agents side by side. tool: one tool function. */
+export type WorkflowStepType = "agent" | "team" | "agents" | "tool";
+
+export interface WorkflowStepAgent {
+  configId: string;
+  name: string;
+  slug: string;
+  versionId?: string;
+  version?: number;
+  status?: string;
 }
 
 export interface WorkflowStep {
   id?: string;
   name: string;
-  targetType: "agent" | "team";
+  targetType: WorkflowStepType;
+  /** The agent, team or tool. Empty for an `agents` step. */
   targetConfigId: string;
+  /** The agents of an `agents` step, in order. */
+  agents?: WorkflowStepAgent[];
+  toolFunction?: string | null;
+  /** Arguments for a `tool` step; strings may use {{input}} and {{previous}}. */
+  toolArguments?: Record<string, unknown> | null;
   targetVersionId?: string;
   targetName?: string;
   targetSlug?: string;
@@ -370,12 +515,13 @@ export interface WorkflowConfig {
   name: string;
   slug: string;
   description: string;
-  domain?: string;
   mode: WorkflowMode;
   status: AgentStatus;
   steps: WorkflowStep[];
   draftVersion: number;
   publishedVersion: number | null;
+  /** Anyone with the link may chat with it (public page, embed, inbound email). */
+  publicAccess: boolean;
   updatedAt: string;
 }
 
@@ -386,7 +532,6 @@ export interface WorkflowSummary {
   mode: WorkflowMode;
   status: AgentStatus;
   stepCount: number;
-  domain?: string;
   publishedVersion: number | null;
   updatedAt: string;
 }
@@ -472,6 +617,10 @@ export interface ChatMessage {
     status: "running" | "done" | "error" | "awaiting_approval";
   }>;
   pendingApproval?: boolean;
+  /** The run that produced this reply, for feedback. */
+  runId?: string;
+  /** The user's thumbs up (1) or down (-1) on this reply. */
+  feedback?: 1 | -1;
 }
 
 export interface PublicTeamSurface {
@@ -482,6 +631,8 @@ export interface PublicTeamSurface {
     slug: string;
     description: string;
     welcomeMessage: string;
+    /** The team's active suggested actions, shown as starter chips. */
+    suggestedActions?: Array<{ label: string; description: string; prompt: string }>;
   };
 }
 
@@ -529,14 +680,21 @@ export interface TenantUser {
   displayName: string;
   email: string | null;
   phone: string | null;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   isActive: boolean;
   timezone: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  designation: string;
+  /** active, pending (invited, has never signed in) or disabled. */
+  status: "active" | "pending" | "disabled";
+  lastLoginAt: string | null;
   invitePending?: boolean;
   temporaryPassword?: string | null;
   signInUrl?: string | null;
   workflowIds: string[];
   teamIds: string[];
+  wingIds: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -546,43 +704,17 @@ export interface TenantUserInput {
   displayName: string;
   email: string;
   phone?: string;
-  role: "tenant_admin" | "end_user";
+  role: AssignableRole;
   isActive: boolean;
   timezone: string;
+  /** null clears the department (on edit); leave it out to keep it. */
+  departmentId?: string | null;
+  designation?: string;
   workflowIds: string[];
   teamIds: string[];
+  wingIds?: string[];
   password?: string;
   passwordConfirm?: string;
-}
-
-export type NotificationAudience = "user" | "all";
-
-export interface UserNotification {
-  id: string;
-  batchId: string;
-  title: string;
-  body: string;
-  audience: NotificationAudience;
-  createdBy: string;
-  readAt: string | null;
-  createdAt: string;
-}
-
-export interface NotificationBatch {
-  batchId: string;
-  title: string;
-  body: string;
-  audience: NotificationAudience;
-  createdBy: string;
-  recipientCount: number;
-  createdAt: string;
-}
-
-export interface NotificationSendResult {
-  batchId: string;
-  audience: NotificationAudience;
-  recipientCount: number;
-  title: string;
 }
 
 export interface BillingPlan {
@@ -647,7 +779,7 @@ export interface EndCustomer {
 }
 
 export const ALLOWED_MODELS: Array<{
-  id: ModelId;
+  id: PlatformModelId;
   label: string;
   provider: ModelProvider;
 }> = [
@@ -697,6 +829,7 @@ export function providerForModel(modelId: ModelId | string): ModelProvider {
 }
 
 export function toBackendModelId(modelId: ModelId): string {
+  if (isWorkspaceModel(modelId)) return modelId;
   return `${providerForModel(modelId)}:${modelId}`;
 }
 

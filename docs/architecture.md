@@ -3,7 +3,8 @@
 ## Runtime topology
 
 ```text
-Browser (Next.js)
+Browser (Vite + React SPA, static files from nginx)
+  ├─ Sign-in ──cookie──▶ AgentOS /auth/* (Atlas accounts; Google / Microsoft OIDC)
   ├─ Admin UI ──JWT──▶ AgentOS /admin/* + /v1/agents/tenant-agent/runs
   │                    + /interfaces/agui|a2a (JWT, factory-backed)
   └─ Customer chat / embed ──guest──▶ AgentOS /public/t/{slug}/…/runs
@@ -63,6 +64,9 @@ disabled; Atlas owns schedules, approvals, sessions, and channel interfaces.
 - Atlas runs the published team/workflow (non-streaming), then replies via the tenant `resend` credential (platform `RESEND_API_KEY` fallback).
 - Share / Embed shows the copyable email address when `EMAIL_INBOUND_DOMAIN` is set.
 - HITL pauses send an auto-reply pointing staff to `/admin/approvals`.
+- The From line is not an identity. A sender becomes a verified customer (`verified_email`) only when
+  the first `Authentication-Results` header from a server in `EMAIL_TRUSTED_AUTHSERV_IDS` reports
+  `dmarc=pass` for the sender's domain; otherwise the run is an anonymous guest. The same holds for AgentMail.
 
 ## Messaging channel bindings
 
@@ -87,19 +91,12 @@ disabled; Atlas owns schedules, approvals, sessions, and channel interfaces.
 ## Staff user invites
 
 - Atlas tenant ↔ identity organization (`tenants.auth_org_id`)
-- Atlas user ↔ identity user: create/invite under `/admin/users` provisions a
-  **pending** membership until first sign-in binds by email
-- Role changes sync org role (`org:admin` / `org:member`); delete removes org membership
-- Keycloak (or your IdP) handles user creation and org group assignment
+- Atlas user ↔ Atlas account (`auth_users`): create under `/admin/users` makes the
+  account with a password, or an invite link to choose one
+- The role lives on the membership and is read on every request; deleting a user
+  in their home workspace removes the account
+- Atlas holds the accounts itself; see [`auth.md`](./auth.md)
 
 ## Isolation trade-offs
 
 Shared runtime is the default for cost and operability. Dedicated DB/runtime cells remain possible later behind the same factory/credential interfaces.
-
-## Trading desk
-
-Stock-broker desk surfaces (Signal Engine, Options Lab, Param Chart) share instrument identity via Postgres `desk_instrument` and optional same-tab `sessionStorage` handoff. Signal matrix live state lives in Redis; Lab chain cache is separate.
-
-- [Desk instrument board](desk-instrument.md) — architecture, Redis/Postgres keys, Signal → Lab walkthrough.
-- [Desk architecture roadmap](desk-architecture-roadmap.md) — instrument-first UX, unified per-instrument matrix, phased rollout.
-- [Options Lab market profile](options-lab-market-profile.md) — deferred US/IN market abstraction.

@@ -50,6 +50,18 @@ class InMemoryRateLimiter:
                 raise HTTPException(status_code=429, detail="Rate limit exceeded")
             bucket.append(now)
 
+    def count(self, key: str, *, window_seconds: int, add: bool = False) -> int:
+        """Events in the window (before this one); ``add`` records one more."""
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._events[key]
+            while bucket and now - bucket[0] > window_seconds:
+                bucket.popleft()
+            seen = len(bucket)
+            if add:
+                bucket.append(now)
+            return seen
+
     def acquire(self, key: str, *, limit: int) -> None:
         with self._lock:
             if self._inflight[key] >= limit:
@@ -130,6 +142,25 @@ class HybridRateLimiter:
             return
         if int(allowed) != 1:
             raise HTTPException(status_code=429, detail="Rate limit exceeded")
+
+    async def async_count(self, key: str, *, window_seconds: int, add: bool = False) -> int:
+        """How many events ``key`` had in the window, never refusing; ``add`` records one.
+        For counting failures to act on, where ``async_hit`` would refuse instead."""
+        client = await get_redis() if redis_enabled() else None
+        if client is None:
+            return self._memory.count(key, window_seconds=window_seconds, add=add)
+        now = time.time()
+        redis_key = f"atlas:rl:{key}"
+        try:
+            await client.zremrangebyscore(redis_key, 0, now - window_seconds)
+            seen = int(await client.zcard(redis_key))
+            if add:
+                await client.zadd(redis_key, {f"{now}:{uuid.uuid4().hex}": now})
+                await client.expire(redis_key, window_seconds + 1)
+            return seen
+        except Exception:
+            await invalidate_redis()
+            return self._memory.count(key, window_seconds=window_seconds, add=add)
 
     async def async_acquire(self, key: str, *, limit: int) -> None:
         if not redis_enabled():

@@ -1,4 +1,5 @@
 import uuid
+from contextlib import asynccontextmanager
 
 import pytest
 from fastapi import HTTPException
@@ -205,6 +206,7 @@ async def test_import_endpoint_writes_audit(
     destination = await session.get(Tenant, tenant_b.tenant_id)
     assert source is not None and destination is not None
 
+    @asynccontextmanager
     async def fake_rls(tenant_id: uuid.UUID):
         session.info["tenant_id"] = tenant_id
         yield session
@@ -242,6 +244,7 @@ async def test_catalog_lists_source_teams_and_workflows(
     source = await session.get(Tenant, tenant_a.tenant_id)
     assert source is not None
 
+    @asynccontextmanager
     async def fake_rls(tenant_id: uuid.UUID):
         session.info["tenant_id"] = tenant_id
         yield session
@@ -255,85 +258,74 @@ async def test_catalog_lists_source_teams_and_workflows(
 
 
 @pytest.mark.asyncio
-async def test_import_preserves_stock_broker_domain_into_generic_tenant(
-    session, tenant_a, tenant_b
-):
-    source = await session.get(Tenant, tenant_a.tenant_id)
-    destination = await session.get(Tenant, tenant_b.tenant_id)
-    assert source is not None and destination is not None
-    source.domain = "stock_broker"
-    destination.domain = "generic"
-    await session.flush()
+async def test_wing_import_brings_members_and_dashboards(session, tenant_a, tenant_b):
+    from app.db.models import WingStatus
+    from app.db.wings import WingDashboardRepository, WingRepository, WingTarget
 
+    agent, team, workflow, tool, _ = await _source_graph(session, tenant_a)
     session.info["tenant_id"] = tenant_a.tenant_id
-    agents = AgentRepository(session, tenant_a)
-    agent = await agents.create_config(slug="learning-guide", name="Learning Guide")
-    await agents.create_draft(
-        config_id=agent.id,
-        instructions="Teach",
-        model_id="openai:gpt-4.1-mini",
-        temperature=0.2,
+    wings = WingRepository(session, tenant_a)
+    department = await wings.ensure_department("Support")
+    wing = await wings.create(
+        slug="support-desk",
+        name="Support Desk",
+        designation="Tier 1",
+        department_id=department.id,
+        status=WingStatus.active,
+        kpis=[{"name": "CSAT", "description": "Happy customers"}],
     )
-    teams = TeamRepository(session, tenant_a)
-    team = await teams.create_config(slug="learning", name="Learning")
-    await teams.create_draft(
-        config_id=team.id,
-        instructions="Route",
-        mode="route",
-        model_id="openai:gpt-4.1-mini",
-        temperature=0.2,
-        member_config_ids=[agent.id],
-        tools=[],
+    await wings.set_members(
+        wing.id,
+        [
+            WingTarget("team", team.id),
+            WingTarget("workflow", workflow.id),
+            WingTarget("tool", tool.id),
+        ],
     )
-    custom = await agents.create_config(slug="research-bot", name="Research")
-    await agents.create_draft(
-        config_id=custom.id,
-        instructions="Research",
-        model_id="openai:gpt-4.1-mini",
-        temperature=0.2,
+    await WingDashboardRepository(session, tenant_a).create(
+        wing.id,
+        name="Board",
+        html="<div>hi</div>",
+        allowed_targets=[
+            {"type": "team", "id": str(team.id)},
+            {"type": "agent", "id": str(agent.id)},
+        ],
     )
-    custom_team = await teams.create_config(slug="research-desk", name="Research desk")
-    await teams.create_draft(
-        config_id=custom_team.id,
-        instructions="Coordinate research",
-        mode="coordinate",
-        model_id="openai:gpt-4.1-mini",
-        temperature=0.2,
-        member_config_ids=[custom.id],
-        tools=[],
-    )
+    catalog_kinds = {
+        item.kind
+        for item in await __import__(
+            "app.platform.tenant_import", fromlist=["list_tenant_catalog"]
+        ).list_tenant_catalog(session, tenant_a)
+    }
+    assert "wing" in catalog_kinds
 
     bundle = await collect_import_bundle(
-        session,
-        tenant_a,
-        team_ids=[team.id, custom_team.id],
-        workflow_ids=[],
+        session, tenant_a, team_ids=[], workflow_ids=[], wing_ids=[wing.id]
     )
-    assert bundle.source_domain == "stock_broker"
-    assert bundle.agents[agent.id].domain == "stock_broker"
-    assert bundle.teams[team.id].domain == "stock_broker"
-    assert bundle.agents[custom.id].domain == "stock_broker"
-    assert bundle.teams[custom_team.id].domain == "stock_broker"
+    assert wing.id in bundle.wings and team.id in bundle.teams and agent.id in bundle.agents
 
     session.info["tenant_id"] = tenant_b.tenant_id
-    dest_context = TenantContext(
-        tenant_id=tenant_b.tenant_id,
-        user_id="platform-owner",
-        role=Role.platform_admin,
-        auth_org_id=tenant_b.auth_org_id,
+    dest = TenantContext(
+        tenant_b.tenant_id, "platform-owner", Role.platform_admin, tenant_b.auth_org_id
     )
-    result = await materialize_import_bundle(session, dest_context, bundle)
-
-    dest_agents = AgentRepository(session, dest_context)
-    dest_teams = TeamRepository(session, dest_context)
-    dest_guide = await dest_agents.get_config(uuid.UUID(result.agents[str(agent.id)]))
-    dest_learning = await dest_teams.get_config(uuid.UUID(result.teams[str(team.id)]))
-    dest_custom = await dest_agents.get_config(uuid.UUID(result.agents[str(custom.id)]))
-    assert dest_guide is not None
-    assert dest_learning is not None
-    assert dest_custom is not None
-    assert dest_guide.domain == "stock_broker"
-    assert dest_learning.domain == "stock_broker"
-    assert dest_custom.domain == "stock_broker"
-    assert dest_guide.slug == "learning-guide"
-
+    result = await materialize_import_bundle(session, dest, bundle)
+    assert result.as_dict()["counts"]["wings"] == 1
+    copied_id = uuid.UUID(result.wings[str(wing.id)])
+    dest_wings = WingRepository(session, dest)
+    copied = await dest_wings.get(copied_id)
+    assert copied is not None and copied.status == WingStatus.draft
+    assert copied.slug == "support-desk" and copied.designation == "Tier 1"
+    assert copied.department_id is not None and copied.department_id != department.id
+    members = await dest_wings.list_members(copied_id)
+    assert {(m.target_type, str(m.config_id)) for m in members} == {
+        ("team", result.teams[str(team.id)]),
+        ("workflow", result.workflows[str(workflow.id)]),
+        ("tool", result.tools[str(tool.id)]),
+    }
+    assert await dest_wings.assigned_user_ids(copied_id) == []
+    boards = await WingDashboardRepository(session, dest).list(copied_id)
+    assert len(boards) == 1
+    assert boards[0].allowed_targets == [
+        {"type": "team", "id": result.teams[str(team.id)]},
+        {"type": "agent", "id": result.agents[str(agent.id)]},
+    ]

@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -136,7 +134,6 @@ export function ToolkitLogo({
   }
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- favicons come from many external hosts; next/image remote patterns are impractical here
     <img
       src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`}
       alt=""

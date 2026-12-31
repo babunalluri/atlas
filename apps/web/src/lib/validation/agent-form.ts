@@ -2,12 +2,25 @@ import { z } from "zod";
 
 import {
   ALLOWED_MODELS,
+  DEFAULT_AGENT_SETTINGS,
   TOOL_CATALOG,
   type ModelId,
+  type PlatformModelId,
   type ToolKind,
 } from "@/lib/api/types";
 
-const modelIds = ALLOWED_MODELS.map((m) => m.id) as [ModelId, ...ModelId[]];
+const modelIds = ALLOWED_MODELS.map((m) => m.id) as [
+  PlatformModelId,
+  ...PlatformModelId[],
+];
+// A platform model, or a workspace model (`llm:<uuid>`) from the LLMs page.
+export const modelIdSchema: z.ZodType<ModelId, z.ZodTypeDef, unknown> = z.union([
+  z.enum(modelIds),
+  z
+    .string()
+    .regex(/^llm:[0-9a-f-]{36}$/i, "Unknown model")
+    .transform((value) => value as `llm:${string}`),
+]);
 const toolKinds = TOOL_CATALOG.map((t) => t.kind) as [ToolKind, ...ToolKind[]];
 
 export const toolBindingSchema = z.object({
@@ -43,11 +56,11 @@ export const agentDraftSchema = z.object({
     .trim()
     .min(16, "Instructions need more detail for a reliable agent")
     .max(20_000),
-  model: z.enum(modelIds),
+  model: modelIdSchema,
   temperature: z.number().min(0).max(1.5),
   memoryMode: z.enum(["session", "persistent"]),
   tools: z.array(toolBindingSchema),
-  knowledgeBaseId: z.string().nullable(),
+  knowledgeBaseIds: z.array(z.string()).max(10, "Attach at most 10 knowledge bases"),
   frameworkAdapter: z.enum([
     "agno",
     "langgraph",
@@ -60,7 +73,58 @@ export const agentDraftSchema = z.object({
     piiDetection: z.boolean(),
     openaiModeration: z.boolean(),
   }),
+  category: z.string().trim().max(100, "Category is too long").nullable().default(null),
+  settings: z
+    .object({
+    goal: z.string().trim().max(4000, "Goal is too long"),
+    expectedOutput: z.string().trim().max(8000, "Expected output is too long"),
+    toolCallLimit: z
+      .number()
+      .int("Tool call limit must be a whole number")
+      .min(1, "Tool call limit must be between 1 and 50")
+      .max(50, "Tool call limit must be between 1 and 50"),
+    outputSchema: z.record(z.unknown()).nullable(),
+    learning: z.boolean(),
+    impressions: z.boolean(),
+    storage: z.boolean(),
+    storageScope: z.enum(["all", "selected"]),
+    storageIds: z.array(z.string()).max(10, "Choose at most 10 storages"),
+    storageWrite: z.boolean(),
+    memoryLearning: z.boolean(),
+    memoryRetrieval: z.boolean(),
+    memoryGroupId: z.string().nullable(),
+  })
+    .default({ ...DEFAULT_AGENT_SETTINGS }),
 });
+
+const MAX_OUTPUT_SCHEMA_CHARS = 32_000;
+
+/**
+ * Read the output-schema textarea. Blank means "no schema". The server
+ * checks the schema fully; this catches the mistakes worth showing inline.
+ */
+export function parseOutputSchema(
+  text: string,
+): { schema: Record<string, unknown> | null; error: string | null } {
+  const trimmed = text.trim();
+  if (!trimmed) return { schema: null, error: null };
+  if (trimmed.length > MAX_OUTPUT_SCHEMA_CHARS) {
+    return { schema: null, error: "The output schema is too large (32 KB at most)." };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { schema: null, error: "The output schema is not valid JSON." };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { schema: null, error: "The output schema must be a JSON object." };
+  }
+  if ((parsed as Record<string, unknown>).type !== "object") {
+    return { schema: null, error: 'The output schema needs "type": "object" at the top.' };
+  }
+  return { schema: parsed as Record<string, unknown>, error: null };
+}
 
 export type AgentDraftFormValues = z.infer<typeof agentDraftSchema>;
 

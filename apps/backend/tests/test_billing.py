@@ -175,3 +175,117 @@ async def test_scheduler_only_debits_tenant_wallet(session, tenant_a):
     )
     assert wallet_available(user_wallet) == user_before
     assert wallet_available(tenant_wallet) < tenant_before
+
+
+@pytest.mark.asyncio
+async def test_two_first_runs_at_once_share_one_wallet(session, tenant_a, monkeypatch):
+    """Regression: a person's first two runs starting at the same moment both
+    created their wallet (and their organization's plan); the second broke the
+    unique constraint and the run failed with a server error."""
+    billing = BillingService(session, tenant_a)
+    plan = await billing.ensure_default_tenant_plan(tenant_a.tenant_id)
+    wallet = await billing.provision_user_wallet(tenant_a.tenant_id, "user_racing")
+
+    # The other request looked before the first one's rows were there.
+    real_scalar = session.scalar
+    missed = {"done": False}
+
+    async def miss_once(statement, *args, **kwargs):
+        if not missed["done"]:
+            missed["done"] = True
+            return None
+        return await real_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "scalar", miss_once)
+    assert (await billing.ensure_default_tenant_plan(tenant_a.tenant_id)).id == plan.id
+    missed["done"] = False
+    again = await billing.get_or_create_wallet(
+        tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing", plan=plan
+    )
+    assert again.id == wallet.id
+    # The session is still usable afterwards.
+    assert (
+        await billing.get_wallet(
+            tenant_id=tenant_a.tenant_id, owner_type="user", owner_id="user_racing"
+        )
+    ).id == wallet.id
+
+
+@pytest.mark.asyncio
+async def test_the_dummy_provider_never_completes_a_checkout_outside_development():
+    """Without a real payment provider, a checkout anywhere but a developer's machine
+    is refused: completing it would be free credits."""
+    import uuid
+
+    from app.billing.provider import DummyBillingProvider, get_billing_provider
+    from app.core.settings import Settings
+
+    pack = {
+        "wallet_id": uuid.uuid4(),
+        "tenant_id": uuid.uuid4(),
+        "pack_credits": 1000,
+        "pack_price_cents": 1000,
+        "success_url": "https://app.example/billing",
+        "cancel_url": "https://app.example/billing",
+        "customer_id": None,
+    }
+    assert (await DummyBillingProvider().create_credit_pack_checkout(**pack)).status == "completed"
+    refusing = DummyBillingProvider(allowed=False)
+    with pytest.raises(ValueError, match="Payments are not set up"):
+        await refusing.create_credit_pack_checkout(**pack)
+    with pytest.raises(ValueError, match="Payments are not set up"):
+        await refusing.create_subscription_checkout(
+            wallet_id=uuid.uuid4(),
+            tenant_id=uuid.uuid4(),
+            plan_name="Pro",
+            monthly_price_cents=1000,
+            provider_plan_id=None,
+            billing_plan_id=None,
+            success_url="https://app.example/billing",
+            cancel_url="https://app.example/billing",
+            customer_id=None,
+        )
+    # Razorpay chosen but its keys missing falls back to the dummy, which then refuses.
+    production = Settings.model_construct(
+        billing_provider="razorpay", environment="production", razorpay_key_id=""
+    )
+    provider = get_billing_provider(production)
+    assert isinstance(provider, DummyBillingProvider) and not provider.allowed
+
+
+def test_only_platform_admins_add_to_an_organization_wallet_without_paying(tenant_a):
+    from app.api.billing import _organization_wallet_is_the_platforms
+
+    admin = TenantContext(tenant_a.tenant_id, "admin", Role.tenant_admin, tenant_a.auth_org_id)
+    platform = TenantContext(tenant_a.tenant_id, "owner", Role.platform_admin, tenant_a.auth_org_id)
+    _organization_wallet_is_the_platforms(admin, "user")
+    _organization_wallet_is_the_platforms(platform, "tenant")
+    with pytest.raises(HTTPException) as refused:
+        _organization_wallet_is_the_platforms(admin, "tenant")
+    assert refused.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_persons_wallet_is_only_for_this_organizations_people(session, tenant_a):
+    import uuid
+
+    from app.api.billing import _owner_is_ours
+    from app.db.models import Membership
+
+    session.info["tenant_id"] = tenant_a.tenant_id
+    session.add(
+        Membership(
+            id=uuid.uuid4(),
+            tenant_id=tenant_a.tenant_id,
+            user_id="ours-1",
+            display_name="Ours",
+            role=Role.end_user,
+        )
+    )
+    await session.flush()
+    await _owner_is_ours(session, tenant_a, "user", "ours-1")
+    await _owner_is_ours(session, tenant_a, "user", tenant_a.user_id)
+    await _owner_is_ours(session, tenant_a, "tenant", str(tenant_a.tenant_id))
+    with pytest.raises(HTTPException) as refused:
+        await _owner_is_ours(session, tenant_a, "user", "someone-elsewhere")
+    assert refused.value.status_code == 404

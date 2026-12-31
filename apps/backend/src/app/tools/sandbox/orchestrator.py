@@ -52,19 +52,15 @@ _SENSITIVE_HEADER_NAMES = frozenset(
     }
 )
 
-# Kite (and similar) use POST + JSON for read-only margin quotes. Allow these
-# paths on non-mutating sandbox runs without opening POST /orders.
-_READ_POST_PATH_PREFIXES = ("/margins",)
-
-
 def _proxy_allowed_methods(url: str, *, mutating: bool) -> tuple[str, ...]:
+    """HTTP methods a sandboxed function may use.
+
+    Only functions marked as needing approval (mutating) may write; every other
+    function is read-only (GET/HEAD), whatever the URL.
+    """
+    del url
     if mutating:
         return ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
-    from urllib.parse import urlparse
-
-    path = (urlparse(url).path or "").lower()
-    if any(path == prefix or path.startswith(prefix + "/") for prefix in _READ_POST_PATH_PREFIXES):
-        return ("GET", "HEAD", "POST")
     return ("GET", "HEAD")
 
 
@@ -111,6 +107,8 @@ class SandboxRunRequest:
     timeout_seconds: int = DEFAULT_WALL_SECONDS
     # When False, HttpProxy may only issue safe methods (GET/HEAD).
     mutating: bool = False
+    # The tool's self.storage access (app.storages.tools.StorageAccess.to_dict()), or None.
+    storage: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
@@ -119,6 +117,16 @@ class SandboxRunResult:
     value: Any = None
     error: str | None = None
     run_id: str = ""
+    # The tool's traceback: shown to its builders when they test it, never to callers.
+    trace: str | None = None
+
+
+class SandboxToolError(RuntimeError):
+    """A sandboxed tool failed; the message is safe to show, the trace is for builders."""
+
+    def __init__(self, message: str, trace: str | None = None) -> None:
+        super().__init__(message)
+        self.trace = trace
 
 
 def _run_redis_key(run_id: str) -> str:
@@ -219,6 +227,8 @@ class SandboxOrchestrator:
             # Non-sensitive guest headers only (never Authorization / API keys).
             "public_headers": _public_headers(request.headers),
             "mutating": bool(request.mutating),
+            # Which storages self.storage may use (ids and flags, nothing secret).
+            "storage": request.storage,
         }
         sealed = _seal_sensitive_headers(request.headers)
         if sealed:
@@ -402,6 +412,7 @@ class SandboxOrchestrator:
             value=value,
             error=body.get("error"),
             run_id=run_id,
+            trace=body.get("trace"),
         )
 
 
@@ -491,3 +502,15 @@ async def resolve_proxy_handler(
     )
     stub = SandboxOrchestrator(manager_url="", client=rest)
     return stub, request, meta
+
+
+async def storage_for_run(run_id: str) -> tuple[bool, dict[str, Any] | None]:
+    """(known run, its self.storage access) from this process or the run's Redis record."""
+    request = _RUN_REQUESTS.get(run_id)
+    if request is not None:
+        return True, request.storage
+    meta = await _load_meta_from_redis(run_id)
+    if meta is None:
+        return False, None
+    storage = meta.get("storage")
+    return True, storage if isinstance(storage, dict) else None

@@ -1,8 +1,11 @@
+import logging
+import time
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +23,7 @@ from app.api.schemas import (
 )
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
-from app.db.models import Role, ToolDefinition
+from app.db.models import BUILD_ROLES, ToolDefinition
 from app.db.repositories import (
     CredentialRepository,
     PlatformPythonPackageRepository,
@@ -30,11 +33,19 @@ from app.db.repositories import (
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
 from app.tools.custom import CUSTOM_TOOL_BY_KEY
+from app.tools.direct_call import (
+    DirectCallError,
+    check_arguments,
+    describe_tool_functions,
+    invoke_tool_function,
+    prepare_tool_function,
+)
 from app.tools.providers import (
     PROVIDERS,
     custom_tool_catalog,
     provider_catalog,
     toolkit_catalog,
+    toolkit_option_urls,
 )
 from app.tools.registry import SafeRestClient, UnsafeOutboundRequest
 from app.tools.sandbox.templates import (
@@ -45,11 +56,13 @@ from app.tools.sandbox.templates import (
 from app.tools.sandbox.validator import SandboxValidationError, validate_dependencies
 from app.tools.toolkit_catalog import TOOLKIT_BY_KEY, toolkit_availability
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/admin/tools", tags=["admin-tools"])
 AdminContext = Annotated[
-    TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
+    TenantContext, Depends(require_roles(*BUILD_ROLES))
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 def _out(row: ToolDefinition) -> ToolDefinitionOut:
@@ -58,6 +71,7 @@ def _out(row: ToolDefinition) -> ToolDefinitionOut:
         name=row.name,
         slug=row.slug,
         description=row.description,
+        category=row.category,
         kind=row.kind,
         http_method=row.http_method,
         base_url=row.base_url,
@@ -99,6 +113,8 @@ async def _validate_targets(kind: str, config: dict[str, Any], settings: Setting
         spec = CUSTOM_TOOL_BY_KEY[str(config["custom_tool"])]
         parsed = spec.settings_model.model_validate(config.get("settings", {}))
         urls.extend(str(getattr(parsed, field_name)) for field_name in spec.url_fields)
+    elif kind == "python_toolkit":
+        urls.extend(toolkit_option_urls(config.get("options") or {}))
     elif kind == "tenant_python":
         base = (config.get("settings") or {}).get("base_url")
         if base:
@@ -109,6 +125,27 @@ async def _validate_targets(kind: str, config: dict[str, Any], settings: Setting
             await client.validate_url(url)
     except UnsafeOutboundRequest as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _validate_storage_access(
+    kind: str, config: dict[str, Any], session: AsyncSession, context: TenantContext
+) -> None:
+    """A Python tool's Storage access must be valid and name only this workspace's storages."""
+    from pydantic import ValidationError
+
+    from app.storages.service import check_ids
+    from app.storages.tools import TOOL_ACCESS_KEY, ToolStorageSettings
+
+    raw = (config.get("settings") or {}).get(TOOL_ACCESS_KEY)
+    if kind != "tenant_python" or raw is None:
+        return
+    try:
+        parsed = ToolStorageSettings.model_validate(raw)
+        await check_ids(session, context, parsed.storage_ids)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Storage access is not valid") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=422, detail="Storage not found") from exc
 
 
 async def _validate_tenant_python_deps(
@@ -123,11 +160,26 @@ async def _validate_tenant_python_deps(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+# The HTTP fields a tool row keeps beside its config (the older flat shape).
+_HTTP_TOP_LEVEL_FIELDS = frozenset(
+    {
+        "http_method",
+        "base_url",
+        "path",
+        "request_schema",
+        "response_description",
+        "response_schema",
+        "headers",
+    }
+)
+
+
 def _row_values(row: ToolDefinition) -> dict[str, Any]:
     return {
         "name": row.name,
         "slug": row.slug,
         "description": row.description,
+        "category": row.category,
         "kind": row.kind,
         "http_method": row.http_method,
         "base_url": row.base_url,
@@ -263,14 +315,6 @@ async def _serialize_tool(session: AsyncSession, row: ToolDefinition) -> ToolDef
     return _out(row)
 
 
-def _apply_mutating_approval(values: dict[str, Any]) -> None:
-    if values.get("kind") != "tenant_python":
-        return
-    caps = (values.get("config") or {}).get("capabilities") or []
-    if any(bool(item.get("mutating")) for item in caps if isinstance(item, dict)):
-        values["approval_required"] = True
-
-
 async def _inspect_definition(
     row: ToolDefinition,
     context: TenantContext,
@@ -337,6 +381,12 @@ async def _inspect_definition(
 @router.get("/providers", response_model=list[ToolProviderCatalogOut])
 async def list_providers(context: AdminContext) -> list[ToolProviderCatalogOut]:
     return [ToolProviderCatalogOut.model_validate(item) for item in provider_catalog()]
+
+
+@router.get("/categories", response_model=list[str])
+async def list_tool_categories(context: AdminContext, session: TenantSession) -> list[str]:
+    """Categories already used by this workspace's tools, for suggestions."""
+    return await ToolDefinitionRepository(session, context).categories()
 
 
 @router.get("/toolkits")
@@ -412,18 +462,21 @@ async def create_tool(
 ) -> ToolDefinitionOut:
     await _validate_targets(body.kind, body.config, settings)
     await _validate_tenant_python_deps(body.kind, body.config, session)
+    await _validate_storage_access(body.kind, body.config, session, context)
     await _validate_python_toolkit_credential(
         body.kind, body.config, body.credential_id, context, session
     )
     await _validate_custom_python_credential(
         body.kind, body.config, body.credential_id, context, session
     )
+    tools = ToolDefinitionRepository(session, context)
+    if await tools.get_by_slug(body.slug) is not None:
+        raise HTTPException(status_code=409, detail="A tool with that slug already exists")
     values = body.model_dump()
     if body.kind == "tenant_python":
         values["config"] = {**values["config"], "version_status": "draft"}
-    _apply_mutating_approval(values)
     try:
-        row = await ToolDefinitionRepository(session, context).create(values)
+        row = await tools.create(values)
     except LookupError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     await _sync_tenant_python_draft(row, context, session)
@@ -440,6 +493,43 @@ async def get_tool(
     return _out(row)
 
 
+@router.get("/{tool_id}/functions")
+async def list_tool_functions(
+    tool_id: uuid.UUID,
+    context: AdminContext,
+    session: TenantSession,
+    version: Annotated[Literal["draft", "published"], Query()] = "published",
+) -> dict[str, Any]:
+    """The functions a tool exposes, for a flow tool step or the test panel.
+
+    ``version=draft`` describes an editable Python tool's latest saved draft.
+    """
+    row = await ToolDefinitionRepository(session, context).get(tool_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        functions = await describe_tool_functions(
+            session, context, row, prefer_draft=version == "draft"
+        )
+    except DirectCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"id": str(row.id), "slug": row.slug, "name": row.name, "functions": functions}
+
+
+def _not_managed(row: ToolDefinition) -> None:
+    """A connected app's tool belongs to the Integrations page."""
+    if row.kind == "integration":
+        raise HTTPException(
+            status_code=409,
+            detail="This tool comes from Integrations: turn the app on or off there",
+        )
+    if row.kind == "agentmail":
+        raise HTTPException(
+            status_code=409,
+            detail="This tool comes from the platform's AgentMail setup",
+        )
+
+
 @router.post("/{tool_id}/clone", response_model=ToolDefinitionOut, status_code=201)
 async def clone_tool(
     tool_id: uuid.UUID,
@@ -451,6 +541,7 @@ async def clone_tool(
     source = await repo.get(tool_id)
     if source is None:
         raise HTTPException(status_code=404, detail="Tool not found")
+    _not_managed(source)
 
     async def slug_taken(slug: str) -> bool:
         return await repo.get_by_slug(slug) is not None
@@ -465,7 +556,6 @@ async def clone_tool(
     values["slug"] = new_slug
     if values["kind"] == "tenant_python":
         values["config"] = {**dict(values.get("config") or {}), "version_status": "draft"}
-    _apply_mutating_approval(values)
     await _validate_targets(values["kind"], values["config"], settings)
     await _validate_tenant_python_deps(values["kind"], values["config"], session)
     await _validate_python_toolkit_credential(
@@ -494,17 +584,32 @@ async def update_tool(
     current = await repo.get(tool_id)
     if current is None:
         raise HTTPException(status_code=404, detail="Tool not found")
+    _not_managed(current)
     changes = body.model_dump(exclude_unset=True)
-    merged = ToolDefinitionBase.model_validate(_row_values(current) | changes)
+    stored = _row_values(current)
+    new_http_config = "config" in changes and changes.get("kind", current.kind) in {
+        "http",
+        "rest",
+        "webhook",
+    }
+    if new_http_config:
+        # A new HTTP config decides; the stored top-level copies of its fields would
+        # otherwise win over it (they are authoritative when sent), and are rewritten
+        # from it below.
+        for key in _HTTP_TOP_LEVEL_FIELDS - changes.keys():
+            stored.pop(key, None)
+    merged = ToolDefinitionBase.model_validate(stored | changes)
     await _validate_targets(merged.kind, merged.config, settings)
     await _validate_tenant_python_deps(merged.kind, merged.config, session)
+    await _validate_storage_access(merged.kind, merged.config, session, context)
     await _validate_python_toolkit_credential(
         merged.kind, merged.config, merged.credential_id, context, session
     )
     await _validate_custom_python_credential(
         merged.kind, merged.config, merged.credential_id, context, session
     )
-    validated_changes = {key: value for key, value in merged.model_dump().items() if key in changes}
+    written = changes.keys() | (_HTTP_TOP_LEVEL_FIELDS if new_http_config else set())
+    validated_changes = {key: value for key, value in merged.model_dump().items() if key in written}
     if merged.kind == "http" and merged.http_method != "GET":
         validated_changes["approval_required"] = True
     if merged.kind == "tenant_python":
@@ -513,7 +618,6 @@ async def update_tool(
         if config.get("version_status") == "published" and "config" in changes:
             config["version_status"] = "draft"
         validated_changes["config"] = config
-        _apply_mutating_approval({"kind": "tenant_python", "config": config, **validated_changes})
     try:
         row = await repo.update(tool_id, validated_changes)
     except LookupError as exc:
@@ -683,6 +787,91 @@ async def test_tool(
     return await _inspect_definition(row, context, session, settings, test=True)
 
 
+class ToolRunIn(BaseModel):
+    function: str = Field(min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    # Editable Python tools: run the latest saved draft instead of the live version.
+    version: Literal["draft", "published"] = "published"
+    # A function that needs approval runs only when the admin confirmed it.
+    confirm: bool = False
+
+
+class ToolRunOut(BaseModel):
+    function: str
+    ok: bool
+    result: Any = None
+    error: str | None = None
+    duration_ms: int
+
+
+MAX_RUN_ERROR_CHARS = 2000
+
+
+@router.post("/{tool_id}/run", response_model=ToolRunOut)
+async def run_tool_function(
+    tool_id: uuid.UUID,
+    body: ToolRunIn,
+    context: AdminContext,
+    session: TenantSession,
+) -> ToolRunOut:
+    """Call one function of a tool with the given arguments (the Test Tool panel).
+
+    The tool is built exactly as an agent run builds it, so the same outbound
+    allowlist, credentials and sandbox apply. Every run is audited.
+    """
+    repo = ToolDefinitionRepository(session, context)
+    row = await repo.get(tool_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Tool not found")
+    try:
+        target = await prepare_tool_function(
+            session,
+            context,
+            row,
+            body.function,
+            prefer_draft=body.version == "draft",
+            approved=body.confirm,
+        )
+    except DirectCallError as exc:
+        if exc.status_code == 403:
+            raise HTTPException(
+                status_code=403,
+                detail="This function needs approval. Confirm the run to call it.",
+            ) from exc
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    try:
+        check_arguments(target, body.arguments)
+    except DirectCallError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    started = time.monotonic()
+    ok, result, error = True, None, None
+    try:
+        result = await invoke_tool_function(target, body.arguments)
+    except DirectCallError as exc:  # timeouts, oversized results
+        ok, error = False, str(exc)
+    except Exception as exc:  # the tool's own failure is the test result
+        message = str(exc) or type(exc).__name__
+        trace = getattr(exc, "trace", None)  # builders testing their tool see where it broke
+        if trace:
+            message = f"{message}\n{trace}"
+        ok, error = False, message[:MAX_RUN_ERROR_CHARS]
+    duration_ms = int((time.monotonic() - started) * 1000)
+    await repo.audit(
+        action="tool.run",
+        resource_type="tool_definition",
+        resource_id=str(row.id),
+        details={
+            "function": body.function,
+            "version": body.version,
+            "ok": ok,
+            "confirmed": bool(body.confirm and target.requires_approval),
+        },
+    )
+    return ToolRunOut(
+        function=body.function, ok=ok, result=result, error=error, duration_ms=duration_ms
+    )
+
+
 @router.get("/{tool_id}/capabilities", response_model=ToolValidationOut)
 async def enumerate_tool_capabilities(
     tool_id: uuid.UUID,
@@ -700,8 +889,13 @@ async def enumerate_tool_capabilities(
 async def delete_tool(
     tool_id: uuid.UUID, context: AdminContext, session: TenantSession
 ) -> Response:
+    existing = await ToolDefinitionRepository(session, context).get(tool_id)
+    if existing is not None:
+        _not_managed(existing)
     try:
         deleted = await ToolDefinitionRepository(session, context).delete(tool_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except IntegrityError as exc:
         raise HTTPException(
             status_code=409,
@@ -710,3 +904,63 @@ async def delete_tool(
     if not deleted:
         raise HTTPException(status_code=404, detail="Tool not found")
     return Response(status_code=204)
+
+
+assist_router = APIRouter(prefix="/admin/tool-assist", tags=["admin-tools"])
+
+
+class GeneratePythonToolIn(BaseModel):
+    prompt: str = Field(min_length=10, max_length=4000)
+    model_id: str | None = None
+
+
+class GeneratedPythonToolOut(BaseModel):
+    name: str
+    slug: str
+    description: str
+    category: str | None
+    source_code: str
+    settings: dict[str, Any]
+    functions: list[str]
+    # Set when the sandbox validator rejects the draft; the admin can fix it.
+    problem: str | None = None
+
+
+@assist_router.post("/generate-python", response_model=GeneratedPythonToolOut)
+async def generate_python_tool(
+    body: GeneratePythonToolIn, context: AdminContext, session: TenantSession
+) -> GeneratedPythonToolOut:
+    """Draft an editable Python tool from a description. Nothing is saved."""
+    from app.billing.enforcement import require_credits_for_run
+    from app.db.repositories import clean_category
+    from app.teams.assist import slugify
+    from app.tools import assist
+
+    await require_credits_for_run(session, context, preview=True)
+    try:
+        draft = await assist.generate_python_tool(
+            session,
+            context,
+            prompt=body.prompt,
+            model_id=body.model_id,
+            categories=await ToolDefinitionRepository(session, context).categories(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # model/provider failures: log, don't echo internals
+        logger.exception("Python tool generation failed")
+        raise HTTPException(
+            status_code=502, detail="The model could not draft a tool"
+        ) from exc
+    check = assist.check_source(draft.source_code)
+    slug = slugify(draft.name)
+    return GeneratedPythonToolOut(
+        name=draft.name,
+        slug="python-tool" if slug == "team" else slug,
+        description=draft.description,
+        category=clean_category(draft.category),
+        source_code=draft.source_code,
+        settings=dict(draft.settings),
+        functions=check.functions,
+        problem=check.problem,
+    )

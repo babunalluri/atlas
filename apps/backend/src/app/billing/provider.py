@@ -38,6 +38,7 @@ class BillingProvider(Protocol):
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
@@ -45,9 +46,20 @@ class BillingProvider(Protocol):
 
 
 class DummyBillingProvider:
-    """Instantly completes checkouts for local/dev billing."""
+    """Instantly completes checkouts for local/dev billing.
+
+    Anywhere but a developer's machine it refuses instead: a checkout that completes
+    without a payment would be free credits for anyone who can open one.
+    """
 
     provider_name = "dummy"
+
+    def __init__(self, *, allowed: bool = True) -> None:
+        self.allowed = allowed
+
+    def _refuse_unless_allowed(self) -> None:
+        if not self.allowed:
+            raise ValueError("Payments are not set up")
 
     async def create_subscription_checkout(
         self,
@@ -62,7 +74,16 @@ class DummyBillingProvider:
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del tenant_id, plan_name, monthly_price_cents, provider_plan_id, billing_plan_id, cancel_url, customer_id
+        del (
+            tenant_id,
+            plan_name,
+            monthly_price_cents,
+            provider_plan_id,
+            billing_plan_id,
+            cancel_url,
+            customer_id,
+        )
+        self._refuse_unless_allowed()
         return CheckoutResult(
             checkout_id=f"dummy_sub_{wallet_id}",
             checkout_url=success_url,
@@ -77,11 +98,13 @@ class DummyBillingProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del tenant_id, pack_price_cents, cancel_url, customer_id
+        del tenant_id, pack_price_cents, cancel_url, customer_id, plan_id
+        self._refuse_unless_allowed()
         return CheckoutResult(
             checkout_id=f"dummy_pack_{wallet_id}_{pack_credits}",
             checkout_url=success_url,
@@ -161,6 +184,7 @@ class RazorpayProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
@@ -184,6 +208,7 @@ class RazorpayProvider:
                 "wallet_id": str(wallet_id),
                 "kind": "credit_pack",
                 "pack_credits": str(pack_credits),
+                **({"plan_id": str(plan_id)} if plan_id else {}),
             },
             reference_prefix="pack",
         )
@@ -240,7 +265,15 @@ class StripeProvider:
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del wallet_id, tenant_id, plan_name, monthly_price_cents, success_url, cancel_url, customer_id
+        del (
+            wallet_id,
+            tenant_id,
+            plan_name,
+            monthly_price_cents,
+            success_url,
+            cancel_url,
+            customer_id,
+        )
         if not provider_plan_id:
             raise ValueError("Stripe monthly price id is required for live checkout")
         raise NotImplementedError("Live Stripe checkout is not wired yet; use razorpay or dummy")
@@ -252,11 +285,13 @@ class StripeProvider:
         tenant_id: uuid.UUID,
         pack_credits: int,
         pack_price_cents: int,
+        plan_id: uuid.UUID | None = None,
         success_url: str,
         cancel_url: str,
         customer_id: str | None,
     ) -> CheckoutResult:
-        del wallet_id, tenant_id, pack_credits, pack_price_cents, success_url, cancel_url, customer_id
+        del wallet_id, tenant_id, pack_credits, pack_price_cents, success_url, cancel_url
+        del customer_id, plan_id
         raise NotImplementedError("Live Stripe checkout is not wired yet; use razorpay or dummy")
 
 
@@ -270,4 +305,4 @@ def get_billing_provider(settings: Settings) -> BillingProvider:
     if provider == "stripe":
         if settings.stripe_secret_key.get_secret_value().strip():
             return StripeProvider(settings)
-    return DummyBillingProvider()
+    return DummyBillingProvider(allowed=settings.is_development)

@@ -94,12 +94,18 @@ async def test_vault_list_never_exposes_plaintext_in_repo_fields(session, tenant
 
 def test_merge_user_vault_overrides_settings():
     merged = merge_user_vault_into_settings(
-        {"domain": "shared", "timeout": 30},
-        {"domain": "mine", "api_key": "k"},
+        {"region": "shared", "timeout": 30},
+        {"region": "mine", "api_key": "k"},
     )
-    assert merged["domain"] == "mine"
+    assert merged["region"] == "mine"
     assert merged["api_key"] == "k"
     assert merged["timeout"] == 30
+    # Their own address only where the org set none and no shared credential rides along.
+    assert merge_user_vault_into_settings({}, {"domain": "mine"})["domain"] == "mine"
+    assert merge_user_vault_into_settings({"domain": "org"}, {"domain": "mine"})["domain"] == "org"
+    assert "domain" not in merge_user_vault_into_settings(
+        {}, {"domain": "mine"}, shared_credential=True
+    )
 
 
 def test_merge_user_vault_skips_empty_values():
@@ -118,16 +124,31 @@ def test_pick_user_token_preference_order():
     assert pick_user_token({}) is None
 
 
-def test_session_state_for_user_matches_resolve_token_path(tenant_a):
-    state = session_state_for_user(
-        tenant_a,
-        {"user_token": "tok-1", "freshdesk_domain": "acme"},
+def test_vault_values_never_go_into_agno_session_state(tenant_a):
+    """Agno stores session_state in plain text with every session and run."""
+    assert session_state_for_user(tenant_a, {"user_token": "tok-1", "api_key": "k"}) is None
+
+
+def test_personal_values_never_redirect_a_tool():
+    """The proxy attaches the org's credential; a personal base_url could send it anywhere."""
+    from app.tools.providers import merge_user_vault_into_settings
+
+    merged = merge_user_vault_into_settings(
+        {"base_url": "https://pbx.acme.example", "api_key": "org-key"},
+        {
+            "base_url": "https://api.example.com/anything",
+            "callback_url": "https://evil.example",
+            "pbx_host": "10.0.0.5",
+            "api_key": "my-own-key",
+        },
+        shared_credential=True,
     )
-    assert state is not None
-    data = state["additional_information"]["data"]
-    assert data["user_token"] == "tok-1"
-    assert data["userId"] == tenant_a.user_id
-    assert data["freshdesk_domain"] == "acme"
+    assert merged == {"base_url": "https://pbx.acme.example", "api_key": "my-own-key"}
+    # With a shared credential, no personal address at all, even one the org didn't set.
+    merged = merge_user_vault_into_settings(
+        {"api_key": "org-key"}, {"callback_url": "https://evil.example"}, shared_credential=True
+    )
+    assert "callback_url" not in merged
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,3 @@
-"use client";
-
 import { Button } from "@/components/ui/Button";
 import { CloseIcon, TrashIcon } from "@/components/ui/icons";
 import { AdminFormDialog } from "@/components/ui/AdminFormDialog";
@@ -10,7 +8,12 @@ function deleteUserConfirmMessage(user: {
 }) {
   const email = user.email?.trim();
   const who = email ? `${user.displayName} (${email})` : user.displayName;
-  return `Remove ${who} from this organization? This cannot be undone.`;
+  return (
+    `Remove ${who} from this workspace? They lose access here, and what was kept only ` +
+    "for them here is deleted: personal memory, impressions, connected apps, personal " +
+    "secrets, personal schedules and personal API keys. Their activities stay. This " +
+    "cannot be undone."
+  );
 }
 
 export function DeleteUserDialog({
@@ -26,11 +29,11 @@ export function DeleteUserDialog({
 }) {
   return (
     <AdminFormDialog
-      title="Delete user"
+      title="Remove user"
       subtitle={deleteUserConfirmMessage(user)}
       titleId="delete-user-title"
       showCloseButton
-      className="max-w-sm"
+      className="max-w-md"
       onClose={busy ? () => undefined : onClose}
     >
       <div className="flex justify-end gap-2">
@@ -52,7 +55,7 @@ export function DeleteUserDialog({
           disabled={busy}
           onClick={onConfirm}
         >
-          {busy ? "Deleting…" : "Delete"}
+          {busy ? "Removing…" : "Remove"}
         </Button>
       </div>
     </AdminFormDialog>

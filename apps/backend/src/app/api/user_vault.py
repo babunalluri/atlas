@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import require_roles
 from app.core.settings import Settings, get_settings
 from app.credentials.provider import AwsKmsCipher, LocalFernetCipher
-from app.db.models import Role
+from app.db.models import MEMBER_ROLES
 from app.db.repositories import UserVaultRepository
 from app.db.session import tenant_session
 from app.tenancy.context import TenantContext
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/api/me/vault", tags=["user-vault"])
 MeContext = Annotated[
     TenantContext,
     Depends(
-        require_roles(Role.platform_admin, Role.tenant_admin, Role.end_user)
+        require_roles(*MEMBER_ROLES)
     ),
 ]
 
@@ -71,7 +71,7 @@ def _validate_name(name: str) -> str:
 @router.get("", response_model=list[VaultEntryOut])
 async def list_vault(
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[VaultEntryOut]:
     rows = await UserVaultRepository(session, context).list_for_user(context.user_id)
     return [
@@ -85,7 +85,7 @@ async def upsert_vault_entry(
     name: str,
     body: VaultUpsertIn,
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> VaultEntryOut:
     key = _validate_name(name)
@@ -108,7 +108,7 @@ async def upsert_vault_entry(
 async def delete_vault_entry(
     name: str,
     context: MeContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> Response:
     key = _validate_name(name)
     deleted = await UserVaultRepository(session, context).delete_for_user(

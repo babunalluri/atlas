@@ -47,10 +47,43 @@ def _find_requirement(run_output: Any, requirement_id: str) -> tuple[Any | None,
     for step in list(getattr(run_output, "step_requirements", None) or []):
         if str(getattr(step, "id", "")) == requirement_id:
             return step, "workflow"
-        for nested in list(getattr(step, "executor_requirements", None) or []):
-            if str(getattr(nested, "id", "")) == requirement_id:
-                return nested, "workflow"
+        nested_items = getattr(step, "executor_requirements", None) or []
+        for index, nested in enumerate(nested_items):
+            # A paused agent or team step keeps its requirements as plain dicts.
+            nested_id = nested.get("id") if isinstance(nested, dict) else getattr(nested, "id", "")
+            if str(nested_id or "") != requirement_id:
+                continue
+            if isinstance(nested, dict):
+                from agno.run.requirement import RunRequirement
+
+                # Decided as an object here; written back as a dict before the
+                # flow continues from this same list.
+                nested = RunRequirement.from_dict(nested)
+                nested_items[index] = nested
+            return nested, "workflow"
     return None, ""
+
+
+def _decided_into_tools(run_output: Any) -> None:
+    """Put each decided requirement's tool call into the run's own tool list.
+
+    A run read back from storage holds its requirements' tool calls as copies of the
+    ones in ``run_output.tools``, which is what Agno reads when the run goes on: without
+    this an approved call would be taken as rejected.
+    """
+    decided = {
+        tool.tool_call_id: tool
+        for tool in (
+            getattr(item, "tool_execution", None)
+            for item in list(getattr(run_output, "requirements", None) or [])
+        )
+        if tool is not None and getattr(tool, "tool_call_id", None)
+    }
+    tools = list(getattr(run_output, "tools", None) or [])
+    if decided and tools:
+        run_output.tools = [
+            decided.get(getattr(tool, "tool_call_id", None), tool) for tool in tools
+        ]
 
 
 @router.get("", response_model=list[ApprovalOut])
@@ -58,7 +91,7 @@ async def list_approvals(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[ApprovalOut]:
     repo = ApprovalRepository(session, context)
     rows = await repo.list_pending()
@@ -77,7 +110,7 @@ async def resolve_approval(
     context: Annotated[
         TenantContext, Depends(require_roles(Role.platform_admin, Role.tenant_admin))
     ],
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> ApprovalOut:
     repo = ApprovalRepository(session, context)
     row = await repo.get(approval_id)
@@ -130,10 +163,10 @@ async def resolve_approval(
             )
         )
 
+    # Agno looks a run up by its session alone (the session is this person's).
     run_output = await component.aget_run_output(
         run_id=row.run_id,
         session_id=conversation.runtime_session_id,
-        user_id=conversation.runtime_user_id,
     )
     if run_output is None:
         raise HTTPException(status_code=409, detail="Paused run was not found or expired")
@@ -155,13 +188,22 @@ async def resolve_approval(
             if hasattr(requirement, "reject"):
                 requirement.reject(body.reason or "Rejected by tenant administrator")
         if kind == "workflow" or conversation.target_type == "workflow":
+            # A decided step requirement goes back as the dict Agno stores
+            # (an object there can't be saved, so the flow's run would be lost).
+            step_requirements = list(getattr(run_output, "step_requirements", None) or [])
+            for step in step_requirements:
+                nested_items = getattr(step, "executor_requirements", None) or []
+                for index, nested in enumerate(nested_items):
+                    if not isinstance(nested, dict) and hasattr(nested, "to_dict"):
+                        nested_items[index] = nested.to_dict()
             await component.acontinue_run(
                 run_response=run_output,
-                step_requirements=list(getattr(run_output, "step_requirements", None) or []),
+                step_requirements=step_requirements,
                 stream=False,
                 session_id=conversation.runtime_session_id,
             )
         else:
+            _decided_into_tools(run_output)
             await component.acontinue_run(
                 run_response=run_output,
                 requirements=list(getattr(run_output, "requirements", None) or []),

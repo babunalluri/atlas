@@ -1,13 +1,12 @@
+import { appUrl } from "@/lib/env";
+
 export type EmbedKind = "team" | "workflow";
 
 export function appOrigin(): string {
   if (typeof window !== "undefined") {
     return window.location.origin;
   }
-  return (
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
-    "http://localhost:3000"
-  );
+  return appUrl();
 }
 
 export function buildEmbedPaths(

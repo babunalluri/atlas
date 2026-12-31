@@ -1,7 +1,8 @@
-"use client";
-
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+
+import { OPEN_ACTIVITY_EVENT } from "@/components/notifications/NotificationBell";
 
 import {
   activityStatusTone,
@@ -61,6 +62,28 @@ function messagesFromTrace(detail: UserTraceDetail): ChatMessage[] {
 export function WorkspaceTracesButton() {
   const t = useTranslations("common.traces");
   const [open, setOpen] = useState(false);
+  const [activityId, setActivityId] = useState<string | null>(null);
+
+  // Notifications open one of the member's activities: from the bell (an event) or
+  // from a push on another device (an ?activity= link).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const fromLink = url.searchParams.get("activity");
+    if (fromLink) {
+      setActivityId(fromLink);
+      setOpen(true);
+      url.searchParams.delete("activity");
+      window.history.replaceState(window.history.state, "", url.toString());
+    }
+    function onOpenActivity(event: Event) {
+      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+      if (!id) return;
+      setActivityId(id);
+      setOpen(true);
+    }
+    window.addEventListener(OPEN_ACTIVITY_EVENT, onOpenActivity);
+    return () => window.removeEventListener(OPEN_ACTIVITY_EVENT, onOpenActivity);
+  }, []);
 
   return (
     <>
@@ -74,12 +97,32 @@ export function WorkspaceTracesButton() {
       >
         {t("open")}
       </Button>
-      {open ? <WorkspaceTracesPanel onClose={() => setOpen(false)} /> : null}
+      {/* In a portal: the header animates, and a transformed parent traps a fixed panel. */}
+      {open
+        ? createPortal(
+            <WorkspaceTracesPanel
+              key={activityId ?? "all"}
+              initialSessionId={activityId}
+              onClose={() => {
+                setOpen(false);
+                setActivityId(null);
+              }}
+            />,
+            document.body,
+          )
+        : null}
     </>
   );
 }
 
-export function WorkspaceTracesPanel({ onClose }: { onClose: () => void }) {
+export function WorkspaceTracesPanel({
+  onClose,
+  initialSessionId = null,
+}: {
+  onClose: () => void;
+  /** Open the latest run of this activity (conversation) straight away. */
+  initialSessionId?: string | null;
+}) {
   const t = useTranslations("common.traces");
   const tCommon = useTranslations("common");
   const { getAccessToken } = useAgentOsToken();
@@ -92,9 +135,13 @@ export function WorkspaceTracesPanel({ onClose }: { onClose: () => void }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  const [missing, setMissing] = useState(false);
+
   const refresh = useCallback(async () => {
     const token = await getAccessToken();
-    setRows(await listMyTraces(token, { limit: 100 }));
+    const next = await listMyTraces(token, { limit: 100 });
+    setRows(next);
+    return next;
   }, [getAccessToken]);
 
   useEffect(() => {
@@ -102,8 +149,15 @@ export function WorkspaceTracesPanel({ onClose }: { onClose: () => void }) {
     setLoading(true);
     void (async () => {
       try {
-        await refresh();
-        if (!cancelled) setError(null);
+        const next = await refresh();
+        if (!cancelled) {
+          setError(null);
+          if (initialSessionId) {
+            const run = next.find((row) => row.activityId === initialSessionId);
+            if (run) setSelectedId(run.id);
+            else setMissing(true);
+          }
+        }
       } catch (reason) {
         if (!cancelled) {
           setError(
@@ -117,7 +171,7 @@ export function WorkspaceTracesPanel({ onClose }: { onClose: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [refresh, t]);
+  }, [initialSessionId, refresh, t]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -235,7 +289,14 @@ export function WorkspaceTracesPanel({ onClose }: { onClose: () => void }) {
               {t("empty")}
             </p>
           ) : (
-            <TraceList rows={rows} onSelect={setSelectedId} />
+            <>
+              {missing ? (
+                <p className="mb-3 rounded-md border border-line bg-mist/60 px-3 py-2 text-xs text-slate-muted">
+                  {t("activityMissing")}
+                </p>
+              ) : null}
+              <TraceList rows={rows} onSelect={setSelectedId} />
+            </>
           )}
         </div>
       </aside>

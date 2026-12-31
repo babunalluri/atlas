@@ -34,7 +34,8 @@ export type PublicApiWorkflowRowInput = {
     steps: Array<{
       name: string;
       target_type: string;
-      target_config_id: string;
+      /** Null for a parallel-agents step. */
+      target_config_id: string | null;
       target_name?: string | null;
       target_slug?: string | null;
     }>;
@@ -51,14 +52,18 @@ export function teamStepsFromPublished(
   published: PublicApiWorkflowRowInput["published"],
 ): PublicApiTeamOption[] {
   if (!published) return [];
-  return published.steps
-    .filter((step) => step.target_type === "team")
-    .map((step) => ({
-      id: step.target_config_id,
-      name: step.target_name || step.name,
-      slug: step.target_slug || step.target_config_id,
-      stepName: step.name,
-    }));
+  return published.steps.flatMap((step) =>
+    step.target_type === "team" && step.target_config_id
+      ? [
+          {
+            id: step.target_config_id,
+            name: step.target_name || step.name,
+            slug: step.target_slug || step.target_config_id,
+            stepName: step.name,
+          },
+        ]
+      : [],
+  );
 }
 
 function publishedTeamsAsOptions(
@@ -113,7 +118,7 @@ export function buildPublicApiRunCatalog(
 
 export function publicApiCatalogEmptyHint(load: PublicApiCatalogLoad): string {
   if (load.rows.length > 0) return "";
-  return "No published workflows yet. Publish a workflow first.";
+  return "No published flows yet. Publish a flow first.";
 }
 
 export function publicApiTeamEmptyLabel(row: PublicApiCatalogRow | undefined): string {
@@ -127,11 +132,11 @@ export function publicApiWorkflowTeamHint(
 ): string {
   if (!row || row.teamsFromWorkflowSteps) return "";
   if (row.teams.length === 0) {
-    return "This workflow has no team steps, and there are no published teams yet.";
+    return "This flow has no team steps, and there are no published teams yet.";
   }
   return (
-    "This workflow has no team steps. Public runs require a team that is a " +
-    "step on the published workflow — selecting a published team below will " +
+    "This flow has no team steps. Public runs require a team that is a " +
+    "step on the published flow — selecting a published team below will " +
     "fail until you add it as a step and republish."
   );
 }
@@ -140,12 +145,12 @@ export function publicApiWorkflowTeamHint(
 export function formatPublicApiRunError(message: string): string {
   if (/Team is not a step in this published workflow/i.test(message)) {
     return (
-      "That team is not a step on the selected published workflow. " +
-      "Add the team as a workflow step and republish, then try again."
+      "That team is not a step on the selected published flow. " +
+      "Add the team as a flow step and republish, then try again."
     );
   }
   if (/Published workflow not found/i.test(message)) {
-    return "Published workflow not found. Publish the workflow and try again.";
+    return "Published flow not found. Publish the flow and try again.";
   }
   if (/Published team not found/i.test(message)) {
     return "Published team not found. Publish the team and try again.";

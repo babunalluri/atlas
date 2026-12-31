@@ -1,8 +1,7 @@
-"use client";
-
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/components/ui/icons";
+import type { CatalogPage } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
 export type CatalogStatusFilter = "all" | "published" | "draft";
@@ -20,6 +19,18 @@ export const DEFAULT_CATALOG_QUERY: CatalogQuery = {
   page: 1,
   pageSize: 25,
 };
+
+/**
+ * A page that just loaded, without the rows deleted here meanwhile: a load that
+ * started before a delete finished can still answer with them.
+ */
+export function withoutRemoved<T extends { id: string }>(
+  page: CatalogPage<T>,
+  removed: ReadonlySet<string>,
+): CatalogPage<T> {
+  const items = page.items.filter((item) => !removed.has(item.id));
+  return { ...page, items, total: Math.max(0, page.total - (page.items.length - items.length)) };
+}
 
 const STATUS_OPTIONS: Array<{ value: CatalogStatusFilter; label: string }> = [
   { value: "all", label: "All" },

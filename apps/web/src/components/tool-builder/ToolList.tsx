@@ -1,11 +1,9 @@
-"use client";
-
 import { Link, useRouter } from "@/i18n/navigation";
 import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClassName } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Field";
+import { Input, Select } from "@/components/ui/Field";
 import {
   CloneIcon,
   ChevronLeftIcon,
@@ -32,8 +30,11 @@ import type { ToolDefinition } from "@/lib/api/types";
 import { useAgentOsToken } from "@/lib/auth/token";
 import { cn, formatRelative } from "@/lib/utils";
 
-type ToolFamily = "api" | "python" | "mcp" | "toolkits";
+type ToolFamily = "api" | "python" | "mcp" | "toolkits" | "apps";
 type StatusFilter = "all" | "active" | "inactive";
+
+/** Category filter values: every tool, tools with none, or one category name. */
+const ALL_CATEGORIES = "__all__";
 
 type ViewingSource = {
   version: number;
@@ -48,10 +49,11 @@ const FAMILY_KINDS: Record<ToolFamily, ReadonlyArray<ToolDefinition["kind"]>> = 
   python: ["tenant_python"],
   mcp: ["mcp"],
   toolkits: ["python_toolkit", "custom_python"],
+  apps: ["integration", "agentmail"],
 };
 
 const FAMILY_CREATE_KIND: Record<
-  Exclude<ToolFamily, "toolkits">,
+  Exclude<ToolFamily, "toolkits" | "apps">,
   ToolDefinition["kind"]
 > = {
   api: "http",
@@ -64,6 +66,7 @@ const PRIMARY_TABS: Array<{ id: ToolFamily; label: string }> = [
   { id: "python", label: "Python Tools" },
   { id: "mcp", label: "MCP Tools" },
   { id: "toolkits", label: "Toolkits" },
+  { id: "apps", label: "Connected apps" },
 ];
 
 function kindLabel(tool: ToolDefinition): string {
@@ -80,9 +83,30 @@ function kindLabel(tool: ToolDefinition): string {
       return "Python Toolkit";
     case "custom_python":
       return "Custom Python";
+    case "integration":
+      return "Connected app";
+    case "agentmail":
+      return "Email inbox";
     default:
       return String(tool.kind).replaceAll("_", " ");
   }
+}
+
+const ROW_CLASS =
+  "grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr]";
+
+/** A tool's row opens its editor; managed tools open where they are managed, or nowhere. */
+function ToolRowLink({ tool, children }: { tool: ToolDefinition; children: React.ReactNode }) {
+  // An AgentMail inbox's tools are set up by platform admins; there is nothing to open here.
+  if (tool.kind === "agentmail") return <div className={ROW_CLASS}>{children}</div>;
+  return (
+    <Link
+      href={tool.kind === "integration" ? "/admin/integrations" : `/admin/tools/${tool.id}`}
+      className={ROW_CLASS}
+    >
+      {children}
+    </Link>
+  );
 }
 
 function truncate(text: string, max = 120): string {
@@ -101,6 +125,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
   const [family, setFamily] = useState<ToolFamily>("api");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [category, setCategory] = useState<string>(ALL_CATEGORIES);
   const [page, setPage] = useState(1);
 
   const [versionsTool, setVersionsTool] = useState<ToolDefinition | null>(null);
@@ -113,6 +138,17 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
 
   const tabs = PRIMARY_TABS;
 
+  const categories = useMemo(() => {
+    const kinds = FAMILY_KINDS[family];
+    return [
+      ...new Set(
+        tools
+          .filter((tool) => kinds.includes(tool.kind) && tool.category)
+          .map((tool) => tool.category as string),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  }, [family, tools]);
+
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase();
     const kinds = FAMILY_KINDS[family];
@@ -120,13 +156,14 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
       if (!kinds.includes(tool.kind)) return false;
       if (status === "active" && !tool.active) return false;
       if (status === "inactive" && tool.active) return false;
+      if (category !== ALL_CATEGORIES && (tool.category ?? "") !== category) return false;
       if (!query) return true;
-      const haystack = [tool.name, tool.slug, tool.description]
+      const haystack = [tool.name, tool.slug, tool.description, tool.category ?? ""]
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [family, q, status, tools]);
+  }, [category, family, q, status, tools]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -136,10 +173,13 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
 
   const createHref =
     family === "toolkits"
-      ? "/admin/integrations"
-      : `/admin/tools/new?family=${family}&kind=${FAMILY_CREATE_KIND[family]}`;
+      ? "/admin/integrations?tab=toolkits"
+      : family === "apps"
+        ? "/admin/integrations"
+        : `/admin/tools/new?family=${family}&kind=${FAMILY_CREATE_KIND[family]}`;
 
-  const createLabel = family === "toolkits" ? "Browse catalog" : "Create";
+  const createLabel =
+    family === "toolkits" ? "Browse catalog" : family === "apps" ? "Manage apps" : "Create";
 
   async function onClone(tool: ToolDefinition) {
     setCloningIds((current) => new Set(current).add(tool.id));
@@ -325,7 +365,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
         <div className="flex flex-wrap gap-2">
           {family !== "toolkits" ? (
             <Link
-              href="/admin/integrations"
+              href="/admin/integrations?tab=toolkits"
               className={buttonClassName({ variant: "secondary" })}
             >
               <SearchIcon />
@@ -336,7 +376,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
             href={createHref}
             className={buttonClassName({ variant: "accent" })}
           >
-            {family === "toolkits" ? <SearchIcon /> : <PlusIcon />}
+            {family === "toolkits" || family === "apps" ? <SearchIcon /> : <PlusIcon />}
             {createLabel}
           </Link>
         </div>
@@ -358,6 +398,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
               aria-selected={selected}
               onClick={() => {
                 setFamily(tab.id);
+                setCategory(ALL_CATEGORIES);
                 setPage(1);
               }}
               className={cn(
@@ -378,7 +419,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
           <div className="flex flex-wrap items-center gap-2">
             <Input
               value={q}
-              placeholder="Search by name or slug…"
+              placeholder="Search by name, slug or category…"
               className="min-w-[220px] flex-1"
               onChange={(event) => {
                 setQ(event.target.value);
@@ -409,6 +450,24 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                 {label}
               </button>
             ))}
+            <div className="w-44">
+              <Select
+                aria-label="Filter by category"
+                value={category}
+                onChange={(event) => {
+                  setCategory(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value={ALL_CATEGORIES}>All categories</option>
+                <option value="">No category</option>
+                {categories.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-muted">
             <p>
@@ -445,8 +504,9 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
         </div>
 
         <div className="hidden items-center gap-3 border-b border-line px-4 py-2.5 md:flex">
-          <div className="grid min-w-0 flex-1 grid-cols-[1.6fr_0.7fr_0.55fr] gap-3">
+          <div className="grid min-w-0 flex-1 grid-cols-[1.6fr_0.6fr_0.7fr_0.55fr] gap-3">
             <span className="th-label">Name</span>
+            <span className="th-label">Category</span>
             <span className="th-label">Kind</span>
             <span className="th-label">Status</span>
           </div>
@@ -458,10 +518,7 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
           {pageItems.map((tool) => (
             <li key={tool.id} className="border-b border-line/60 last:border-0">
               <div className="flex items-center gap-3 px-4 py-2.5 transition hover:bg-mist/70">
-                <Link
-                  href={`/admin/tools/${tool.id}`}
-                  className="grid min-w-0 flex-1 items-center gap-3 md:grid-cols-[1.6fr_0.7fr_0.55fr]"
-                >
+                <ToolRowLink tool={tool}>
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{tool.name}</p>
                     <p className="mt-0.5 line-clamp-2 text-xs text-slate-muted">
@@ -470,6 +527,9 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                         : `/${tool.slug}`}
                     </p>
                   </div>
+                  <p className="truncate text-sm text-ink-soft">
+                    {tool.category ?? <span className="text-slate-muted">—</span>}
+                  </p>
                   <div>
                     <Badge tone="info">{kindLabel(tool)}</Badge>
                   </div>
@@ -481,49 +541,55 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                       {formatRelative(tool.updatedAt)}
                     </span>
                   </div>
-                </Link>
-                <div className="flex shrink-0 items-center justify-end gap-0.5">
-                  <Link
-                    href={`/admin/tools/${tool.id}`}
-                    className={buttonClassName({
-                      variant: "ghost",
-                      size: "icon",
-                    })}
-                    aria-label={`Edit ${tool.name}`}
-                    title="Edit"
-                  >
-                    <PencilIcon />
-                  </Link>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`Versions for ${tool.name}`}
-                    title="Versions"
-                    onClick={() => void openVersions(tool)}
-                  >
-                    <HistoryIcon />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={`Clone ${tool.name}`}
-                    title="Clone"
-                    disabled={cloningIds.has(tool.id)}
-                    onClick={() => void onClone(tool)}
-                  >
-                    {cloningIds.has(tool.id) ? "…" : <CloneIcon />}
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="danger"
-                    aria-label={`Delete ${tool.name}`}
-                    title="Delete"
-                    disabled={deletingIds.has(tool.id)}
-                    onClick={() => void onDelete(tool)}
-                  >
-                    {deletingIds.has(tool.id) ? "…" : <TrashIcon />}
-                  </Button>
-                </div>
+                </ToolRowLink>
+                {tool.kind === "integration" ? (
+                  <span className="shrink-0 text-xs text-slate-muted">Managed in Integrations</span>
+                ) : tool.kind === "agentmail" ? (
+                  <span className="shrink-0 text-xs text-slate-muted">Managed by the platform</span>
+                ) : (
+                  <div className="flex shrink-0 items-center justify-end gap-0.5">
+                    <Link
+                      href={`/admin/tools/${tool.id}`}
+                      className={buttonClassName({
+                        variant: "ghost",
+                        size: "icon",
+                      })}
+                      aria-label={`Edit ${tool.name}`}
+                      title="Edit"
+                    >
+                      <PencilIcon />
+                    </Link>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Versions for ${tool.name}`}
+                      title="Versions"
+                      onClick={() => void openVersions(tool)}
+                    >
+                      <HistoryIcon />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Clone ${tool.name}`}
+                      title="Clone"
+                      disabled={cloningIds.has(tool.id)}
+                      onClick={() => void onClone(tool)}
+                    >
+                      {cloningIds.has(tool.id) ? "…" : <CloneIcon />}
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="danger"
+                      aria-label={`Delete ${tool.name}`}
+                      title="Delete"
+                      disabled={deletingIds.has(tool.id)}
+                      onClick={() => void onDelete(tool)}
+                    >
+                      {deletingIds.has(tool.id) ? "…" : <TrashIcon />}
+                    </Button>
+                  </div>
+                )}
               </div>
             </li>
           ))}
@@ -533,7 +599,9 @@ export function ToolList({ tools: initialTools }: { tools: ToolDefinition[] }) {
                 ? "No reusable tools yet."
                 : family === "toolkits"
                   ? "No toolkit tools yet — enable one from the catalog."
-                  : "No tools in this category."}
+                  : family === "apps"
+                    ? "No connected apps are on. Turn one on in Integrations."
+                    : "No tools in this category."}
             </li>
           ) : null}
         </ul>

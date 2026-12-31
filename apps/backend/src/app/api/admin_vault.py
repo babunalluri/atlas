@@ -54,7 +54,7 @@ async def _require_membership_user(
 @router.get("/users", response_model=list[AdminVaultTargetOut])
 async def list_vault_targets(
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[AdminVaultTargetOut]:
     rows = await MembershipRepository(session, context).list_users()
     return [
@@ -72,7 +72,7 @@ async def list_vault_targets(
 async def list_user_vault_for_admin(
     user_id: str,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> list[VaultEntryOut]:
     await _require_membership_user(session, context, user_id)
     rows = await UserVaultRepository(session, context).list_for_user(user_id)
@@ -88,7 +88,7 @@ async def upsert_user_vault_for_admin(
     name: str,
     body: VaultUpsertIn,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> VaultEntryOut:
     await _require_membership_user(session, context, user_id)
@@ -113,7 +113,7 @@ async def delete_user_vault_for_admin(
     user_id: str,
     name: str,
     context: AdminContext,
-    session: Annotated[AsyncSession, Depends(tenant_session)],
+    session: Annotated[AsyncSession, Depends(tenant_session, scope="function")],
 ) -> Response:
     await _require_membership_user(session, context, user_id)
     key = _validate_name(name)

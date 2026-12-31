@@ -2,8 +2,8 @@ import type {
   AgentConfig,
   AgentSummary,
   ApprovalRequest,
-  KnowledgeSource,
 } from "@/lib/api/types";
+import { DEFAULT_AGENT_SETTINGS } from "@/lib/api/types";
 
 export const MOCK_AGENTS: AgentSummary[] = [
   {
@@ -63,47 +63,14 @@ export const MOCK_AGENT_DETAIL: AgentConfig = {
       requiresApproval: true,
     },
   ],
-  knowledgeBaseId: "kb_main",
+  knowledgeBaseIds: ["kb_main"],
   frameworkAdapter: "agno",
+  category: "Support",
+  settings: { ...DEFAULT_AGENT_SETTINGS },
   guardrails: {
     promptInjection: true,
     piiDetection: false,
     openaiModeration: false,
-  },
-  knowledgeBase: {
-    id: "kb_main",
-    name: "Product docs",
-    sources: [
-      {
-        id: "src_1",
-        name: "billing-faq.pdf",
-        mimeType: "application/pdf",
-        byteSize: 482_112,
-        status: "ready",
-        createdAt: "2026-07-10T10:00:00.000Z",
-        updatedAt: "2026-07-10T10:04:00.000Z",
-      },
-      {
-        id: "src_2",
-        name: "returns-policy.md",
-        mimeType: "text/markdown",
-        byteSize: 12_480,
-        status: "processing",
-        createdAt: "2026-07-19T06:40:00.000Z",
-        updatedAt: "2026-07-19T06:41:00.000Z",
-      },
-      {
-        id: "src_3",
-        name: "legacy-notes.docx",
-        mimeType:
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        byteSize: 90_112,
-        status: "failed",
-        errorMessage: "Unsupported embedded object",
-        createdAt: "2026-07-12T08:00:00.000Z",
-        updatedAt: "2026-07-12T08:01:00.000Z",
-      },
-    ],
   },
   draftVersion: 4,
   publishedVersion: 3,
@@ -147,5 +114,3 @@ export const MOCK_APPROVALS: ApprovalRequest[] = [
   },
 ];
 
-export const MOCK_INGESTION: KnowledgeSource[] =
-  MOCK_AGENT_DETAIL.knowledgeBase?.sources ?? [];

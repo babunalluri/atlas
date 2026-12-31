@@ -2,7 +2,7 @@
 #
 # Usage (on the VM, after editing Caddyfile + URLs):
 #   docker compose -f docker-compose.yml -f docker-compose.pilot.yml \
-#     -f docker-compose.pilot.tls.yml up -d --build caddy web backend keycloak
+#     -f docker-compose.pilot.tls.yml up -d --build caddy web backend
 #
 # See docs/oci-pilot-tls.md
 
@@ -20,32 +20,25 @@ services:
     depends_on:
       web:
         condition: service_started
-      keycloak:
-        condition: service_healthy
 
   backend:
+    # Only Caddy reaches the API: its port answers on the VM itself, not the internet,
+    # so nobody can go around Caddy and write their own X-Forwarded-For.
+    ports: !override
+      - "127.0.0.1:7777:7777"
     environment:
+      # Caddy is on the compose network; take the client address it forwards, so the
+      # per-visitor limits see each visitor rather than one Caddy address for everyone.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
       CORS_ORIGINS: https://pilot.example.com
       APP_PUBLIC_URL: https://pilot.example.com
-
-  keycloak:
-    environment:
-      KC_HOSTNAME: https://auth.pilot.example.com
-      KC_HOSTNAME_STRICT: "true"
-      KC_PROXY_HEADERS: xforwarded
+      API_PUBLIC_URL: https://api.pilot.example.com
 
   web:
     build:
       args:
-        NEXT_PUBLIC_AGENTOS_URL: https://pilot.example.com
-        NEXT_PUBLIC_APP_URL: https://pilot.example.com
-        NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
-    environment:
-      NEXT_PUBLIC_AGENTOS_URL: https://pilot.example.com
-      NEXT_PUBLIC_APP_URL: https://pilot.example.com
-      NEXT_PUBLIC_AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
-      AUTH_URL: https://pilot.example.com
-      AUTH_KEYCLOAK_ISSUER: https://auth.pilot.example.com/realms/atlas
+        VITE_API_URL: https://api.pilot.example.com
+        VITE_APP_URL: https://pilot.example.com
 
 volumes:
   caddy_data:

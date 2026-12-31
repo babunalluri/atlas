@@ -1,7 +1,4 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 import { ChatAccountBar } from "@/components/chat/ChatAccountBar";
 import { WorkspaceSettingsBody } from "@/components/chat/WorkspaceSettingsBody";
@@ -10,16 +7,14 @@ import type { TenantBranding } from "@/lib/api/types";
 
 export function WorkspaceSettingsPage({
   tenant,
-  serverSession = null,
   embedded = false,
 }: {
   /** Only slug (routing) and name (header) are read, so a dialog host may
       pass just those rather than full branding. */
   tenant: Pick<TenantBranding, "slug"> & Partial<Pick<TenantBranding, "name">>;
-  serverSession?: Session | null;
   /**
    * Render just the settings body, for hosts that supply their own chrome
-   * (the trader workspace opens this in a dialog). Skips the page shell, the
+   * (e.g. a dialog). Skips the page shell, the
    * account bar, and the back link — the dialog already provides all three.
    */
   embedded?: boolean;
@@ -51,7 +46,6 @@ export function WorkspaceSettingsPage({
           <ChatAccountBar
             tenantSlug={tenant.slug}
             signInRedirect={`/t/${tenant.slug}/settings`}
-            serverSession={serverSession}
             theme={theme}
             onThemeChange={changeTheme}
           />

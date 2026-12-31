@@ -16,6 +16,7 @@ const TENANT_ADMIN_NAV_KEYS = [
   "schedules",
   "metrics",
   "knowledge",
+  "memory",
   "users",
   "notifications",
   "credentials",

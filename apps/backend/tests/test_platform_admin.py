@@ -18,8 +18,6 @@ from app.auth.identity_admin import IdentityUserExistsError, ProvisionedIdentity
 from app.db.email_uniqueness import EMAIL_ALREADY_IN_USE
 from app.db.models import Membership, PlatformAuditEvent, Role, Tenant
 from app.db.repositories import TeamRepository
-from app.domains.setup import apply_tenant_domain
-from app.domains.types import STOCK_BROKER_ADMIN_DESK_TEAMS
 from app.tenancy.context import TenantContext
 from app.tenancy.ids import new_id
 
@@ -115,7 +113,6 @@ async def test_create_tenant_assigns_desk_teams_to_owner_sub(
             name="Acme Broker",
             slug="acme-broker",
             auth_org_id="org_acme_broker",
-            domain="stock_broker",
             owner_email="ceo@broker.test",
             owner_display_name="Broker CEO",
             owner_password=OWNER_PASSWORD,
@@ -138,8 +135,7 @@ async def test_create_tenant_assigns_desk_teams_to_owner_sub(
             created.id, "kc-owner-sub", Role.tenant_admin, "org_acme_broker"
         ),
     )
-    assigned = await teams.assigned_team_ids("kc-owner-sub")
-    assert len(assigned) == len(STOCK_BROKER_ADMIN_DESK_TEAMS)
+    assert await teams.assigned_team_ids("kc-owner-sub") == []
     assert await teams.assigned_team_ids("platform-owner") == []
 
 
@@ -297,7 +293,7 @@ async def test_list_tenants_includes_owner_email_or_none(session, platform_admin
 
 
 @pytest.mark.asyncio
-async def test_update_tenant_without_owner_creates_keycloak_owner(
+async def test_update_tenant_without_owner_creates_owner_account(
     session, platform_admin, monkeypatch
 ):
     tenant = Tenant(
@@ -305,19 +301,12 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
         name="StockBroker",
         slug="stockbroker-legacy",
         auth_org_id="org_stockbroker_legacy",
-        domain="stock_broker",
         branding={},
         timezone="Asia/Kolkata",
         is_active=True,
     )
     session.add(tenant)
     await session.flush()
-    await apply_tenant_domain(
-        session,
-        tenant=tenant,
-        actor_user_id="legacy-platform",
-        domain="stock_broker",
-    )
     recorder = _install_fake_identity(monkeypatch)
     updated = await update_tenant(
         tenant.id,
@@ -345,20 +334,6 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
     assert membership.user_id == "kc-owner@stockbroker.test"
     assert membership.email == "owner@stockbroker.test"
 
-    session.info["tenant_id"] = tenant.id
-    teams = TeamRepository(
-        session,
-        TenantContext(
-            tenant.id,
-            membership.user_id,
-            Role.tenant_admin,
-            "org_stockbroker_legacy",
-        ),
-    )
-    assert len(await teams.assigned_team_ids(membership.user_id)) == len(
-        STOCK_BROKER_ADMIN_DESK_TEAMS
-    )
-
     events = (
         await session.scalars(
             select(PlatformAuditEvent)
@@ -375,7 +350,7 @@ async def test_update_tenant_without_owner_creates_keycloak_owner(
 
 
 @pytest.mark.asyncio
-async def test_update_tenant_with_owner_sets_keycloak_password(
+async def test_update_tenant_with_owner_sets_owner_password(
     session, platform_admin, monkeypatch
 ):
     recorder = _install_fake_identity(monkeypatch)
@@ -384,7 +359,6 @@ async def test_update_tenant_with_owner_sets_keycloak_password(
             name="Acme Broker",
             slug="acme-broker-owned",
             auth_org_id="org_acme_broker_owned",
-            domain="stock_broker",
             owner_email="ceo@broker.test",
             owner_password=OWNER_PASSWORD,
             owner_password_confirm=OWNER_PASSWORD,
@@ -561,3 +535,63 @@ async def test_non_platform_admin_cannot_edit_tenant(tenant_a):
     with pytest.raises(HTTPException) as error:
         await dependency(tenant_a)
     assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scopes", [(), ("agent_os:admin",)])
+async def test_admin_service_account_fails_platform_role_check(scopes):
+    """A workspace admin can make an admin service account; it must stay in the workspace."""
+    context = TenantContext(
+        tenant_id=uuid.uuid4(),
+        user_id="sa:robot",
+        role=Role.tenant_admin,
+        auth_org_id="org_acme",
+        principal_type="service_account",
+        scopes=scopes,
+    )
+    with pytest.raises(HTTPException) as error:
+        await require_roles(Role.platform_admin)(context)
+    assert error.value.status_code == 403
+    assert await require_roles(Role.platform_admin, Role.tenant_admin)(context) is context
+
+
+@pytest.mark.asyncio
+async def test_platform_credit_grant_is_saved(own_auth, monkeypatch):
+    """The grant answers with the new balance, and that balance is still there after."""
+    from app.api.platform import (
+        PlatformGrantIn,
+        get_tenant_platform_wallet,
+        grant_tenant_platform_credits,
+    )
+    from app.db.models import BillingWallet
+
+    http_db = own_auth
+    monkeypatch.setattr("app.api.platform.SessionFactory", http_db)
+    acme = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    owner = TenantContext(
+        tenant_id=acme,
+        user_id="platform-owner",
+        role=Role.platform_admin,
+        auth_org_id="org_demo_acme",
+    )
+
+    async def wallet() -> BillingWallet | None:
+        async with http_db() as db:
+            return await db.scalar(
+                select(BillingWallet).where(
+                    BillingWallet.owner_type == "tenant", BillingWallet.owner_id == str(acme)
+                )
+            )
+
+    async with http_db() as db:
+        shown = await get_tenant_platform_wallet(acme, owner, db)
+    assert (await wallet()) is not None
+
+    async with http_db() as db:
+        granted = await grant_tenant_platform_credits(
+            acme, PlatformGrantIn(credits=500, description="Top-up"), owner, db
+        )
+        await db.commit()
+    assert granted.balance_credits == shown.balance_credits + 500
+    saved = await wallet()
+    assert saved is not None and saved.balance_credits == granted.balance_credits

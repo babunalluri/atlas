@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.traces import _span, _summary
 from app.auth.dependencies import require_roles
 from app.db.models import (
+    MEMBER_ROLES,
     AgentConfig,
     ConversationSession,
-    Role,
     TeamConfig,
     TraceRecord,
     WorkflowConfig,
@@ -26,9 +26,9 @@ from app.tenancy.context import TenantContext
 router = APIRouter(prefix="/api/me/traces", tags=["user-traces"])
 MeContext = Annotated[
     TenantContext,
-    Depends(require_roles(Role.platform_admin, Role.tenant_admin, Role.end_user)),
+    Depends(require_roles(*MEMBER_ROLES)),
 ]
-TenantSession = Annotated[AsyncSession, Depends(tenant_session)]
+TenantSession = Annotated[AsyncSession, Depends(tenant_session, scope="function")]
 
 
 def _trace_error(trace: TraceRecord) -> str | None:
@@ -99,6 +99,8 @@ def _user_summary(
 ) -> dict[str, Any]:
     return {
         **_summary(trace, span_count),
+        # The activity (conversation) this run belongs to, as notifications name it.
+        "activity_id": trace.session_id,
         "session_title": session_title,
         "target_name": target_name,
         "error": _trace_error(trace),

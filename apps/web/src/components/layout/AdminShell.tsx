@@ -1,14 +1,10 @@
-"use client";
-
-import type { Session } from "next-auth";
-import { useSession } from "next-auth/react";
-import { useLocale, useTranslations } from "next-intl";
+import { useSession } from "@/lib/auth/session";
+import { useLocale, useTranslations } from "use-intl";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { AuthControls } from "@/components/auth/AuthControls";
 import {
   sessionLooksSignedIn,
-  visibleAuthSession,
 } from "@/lib/auth/auth-session";
 import { BrandMark } from "@/components/layout/BrandMark";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
@@ -18,6 +14,7 @@ import {
   tokenIsPlatformAdmin,
 } from "@/lib/auth/access-context";
 import { getOnboardingStatus, getWorkspaceInfo } from "@/lib/api/admin";
+import { forgetSetupStep, setupReturnStep, type SetupStepKey } from "@/lib/api/setup-guide";
 import { useAgentOsToken } from "@/lib/auth/token";
 import {
   ThemeToggle,
@@ -25,9 +22,17 @@ import {
 } from "@/components/layout/ThemeToggle";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { filterAdminNavItems } from "@/lib/admin-nav";
+import {
+  BUILDER_HOME_HREF,
+  builderMayOpen,
+  isBuilderOnly,
+  isSupportOnly,
+  SUPPORT_DESK_HREF,
+} from "@/lib/auth/desk-admin";
 import { buttonClassName } from "@/components/ui/Button";
 import { BUTTON_ICON_CLASS, WorkspaceIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/utils";
+import { devAuth } from "@/lib/env";
 
 type NavItem = {
   navKey: string;
@@ -61,6 +66,13 @@ const icons = {
       <path d="M5 20c1.5-3.2 4-5 7-5s5.5 1.8 7 5" />
     </>,
   ),
+  wings: icon(
+    <>
+      <path d="M12 6.5c-1.8-2-4.8-2.6-8.5-1.5.3 5.6 3.4 9 8.5 10.5" />
+      <path d="M12 6.5c1.8-2 4.8-2.6 8.5-1.5-.3 5.6-3.4 9-8.5 10.5" />
+      <path d="M12 6.5V20" />
+    </>,
+  ),
   teams: icon(
     <>
       <circle cx="9" cy="9" r="3.5" />
@@ -78,6 +90,26 @@ const icons = {
   ),
   tools: icon(
     <path d="M14.5 6.5a4 4 0 0 1 5-5l-3 3 .7 2.3 2.3.7 3-3a4 4 0 0 1-5 5L8 19a2.1 2.1 0 0 1-3-3l9.5-9.5Z" />,
+  ),
+  llms: icon(
+    <>
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+      <path d="M9 9h6v6H9z" />
+      <path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />
+    </>,
+  ),
+  activities: icon(
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </>,
+  ),
+  support: icon(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="m5.6 5.6 3.9 3.9M14.5 14.5l3.9 3.9M18.4 5.6l-3.9 3.9M9.5 14.5l-3.9 3.9" />
+    </>,
   ),
   knowledge: icon(
     <>
@@ -131,12 +163,57 @@ const icons = {
       <path d="M8 17h6" />
     </>,
   ),
+  impressions: icon(
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" />
+      <path d="M15.5 4.5h5v4h-2l-1.5 1.5v-1.5h-1.5z" />
+    </>,
+  ),
+  storages: icon(
+    <>
+      <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+      <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" />
+      <path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+    </>,
+  ),
+  training: icon(
+    <>
+      <path d="M3 9l9-5 9 5-9 5-9-5Z" />
+      <path d="M7 11.2V16c1.4 1.3 3 2 5 2s3.6-.7 5-2v-4.8" />
+      <path d="M21 9v5" />
+    </>,
+  ),
   credentials: icon(
     <>
       <circle cx="8" cy="14" r="4" />
       <path d="m11 11 8-8" />
       <path d="M16 6l2 2" />
       <path d="M19 3l2 2" />
+    </>,
+  ),
+  secrets: icon(
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+      <path d="M12 15v2" />
+    </>,
+  ),
+  mail: icon(
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="m4 7 8 6 8-6" />
+    </>,
+  ),
+  setup: icon(
+    <>
+      <path d="M4 6h10M4 12h7M4 18h10" />
+      <path d="m15 11 2 2 4-4" />
+    </>,
+  ),
+  crown: icon(
+    <>
+      <path d="m3 8 4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8Z" />
     </>,
   ),
   integrations: icon(
@@ -192,6 +269,13 @@ const icons = {
       <path d="M10 19a2 2 0 0 0 4 0" />
     </>,
   ),
+  alerts: icon(
+    <>
+      <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </>,
+  ),
   billing: icon(
     <>
       <rect x="3" y="6" width="18" height="14" rx="2" />
@@ -201,7 +285,7 @@ const icons = {
   ),
 };
 
-function useLocalizedNav(isPlatformAdmin: boolean) {
+function useLocalizedNav(isPlatformAdmin: boolean, supportOnly: boolean, builderOnly = false) {
   const t = useTranslations("nav");
   return useMemo(() => {
     const item = (
@@ -215,21 +299,60 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       hint: t(`items.${navKey}Hint`),
       icon,
     });
+    if (supportOnly) {
+      // Support users get the desk and nothing else; the API enforces the same.
+      return [
+        {
+          label: t("groups.support"),
+          items: [item(SUPPORT_DESK_HREF, "supportTickets", icons.support)],
+        },
+      ];
+    }
+    if (builderOnly) {
+      // Builders build the workspace; people, billing, monitoring stay with admins.
+      return [
+        {
+          label: t("groups.build"),
+          items: [
+            item("/admin/onboarding", "setupGuide", icons.setup),
+            item("/admin/wings", "wings", icons.wings),
+            item("/admin/teams", "teams", icons.teams),
+            item("/admin/workflows", "workflows", icons.workflows),
+            item("/admin/agents", "agents", icons.agents),
+            item("/admin/tools", "tools", icons.tools),
+            item("/admin/llms", "llms", icons.llms),
+          ],
+        },
+        {
+          label: t("groups.configure"),
+          items: [
+            item("/admin/knowledge", "knowledge", icons.knowledge),
+            item("/admin/storages", "storages", icons.storages),
+            item("/admin/credentials", "credentials", icons.credentials),
+            item("/admin/secrets-variables", "secretsVariables", icons.secrets),
+          ],
+        },
+      ];
+    }
     const groups = [
       {
         label: t("groups.build"),
         items: [
+          item("/admin/onboarding", "setupGuide", icons.setup),
+          item("/admin/wings", "wings", icons.wings),
           item("/admin/teams", "teams", icons.teams),
           item("/admin/workflows", "workflows", icons.workflows),
           item("/admin/agents", "agents", icons.agents),
           item("/admin/tools", "tools", icons.tools),
-          item("/admin/integrations", "toolkitCatalog", icons.integrations),
+          item("/admin/llms", "llms", icons.llms),
+          item("/admin/integrations", "integrations", icons.integrations),
         ],
       },
       {
         label: t("groups.monitor"),
         items: [
-          item("/admin/traces", "traces", icons.traces),
+          item("/admin/activities", "activities", icons.activities),
+          item(SUPPORT_DESK_HREF, "supportTickets", icons.support),
           item("/admin/approvals", "approvals", icons.approvals),
           item("/admin/schedules", "schedules", icons.schedules),
           item("/admin/metrics", "metrics", icons.metrics),
@@ -240,14 +363,19 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
         label: t("groups.configure"),
         items: [
           item("/admin/knowledge", "knowledge", icons.knowledge),
-          item("/admin/memories", "memories", icons.memories),
+          item("/admin/impressions", "impressions", icons.impressions),
+          item("/admin/storages", "storages", icons.storages),
+          item("/admin/memory", "memory", icons.memories),
           item("/admin/learnings", "learnings", icons.learnings),
+          item("/admin/training", "training", icons.training),
           item("/admin/users", "users", icons.users),
           item("/admin/notifications", "notifications", icons.notifications),
+          item("/admin/alerts", "alerts", icons.alerts),
           item("/admin/billing", "billing", icons.billing),
           item("/admin/credentials", "credentials", icons.credentials),
+          item("/admin/secrets-variables", "secretsVariables", icons.secrets),
           item("/admin/public-api", "publicApi", icons.publicApi),
-          item("/admin/service-accounts", "serviceAccounts", icons.access),
+          item("/admin/api-keys", "apiKeys", icons.access),
           item("/admin/mcp", "mcpServer", icons.mcp),
         ],
       },
@@ -262,7 +390,10 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       {
         label: t("groups.platform"),
         items: [
-          item("/admin/platform/tenants", "superAdmin", icons.platform),
+          item("/admin/organizations", "organizations", icons.platform),
+          item("/admin/platform-secrets", "platformSecrets", icons.secrets),
+          item("/admin/agent-mail", "agentMail", icons.mail),
+          item("/admin/support-mode", "supportMode", icons.crown),
           item(
             "/admin/platform/sandbox-packages",
             "sandboxPackages",
@@ -272,19 +403,23 @@ function useLocalizedNav(isPlatformAdmin: boolean) {
       },
       ...groups,
     ];
-  }, [isPlatformAdmin, t]);
+  }, [builderOnly, isPlatformAdmin, supportOnly, t]);
 }
 
 function NavLinks({
   pathname,
   isPlatformAdmin,
+  supportOnly,
+  builderOnly = false,
   onNavigate,
 }: {
   pathname: string;
   isPlatformAdmin: boolean;
+  supportOnly: boolean;
+  builderOnly?: boolean;
   onNavigate?: () => void;
 }) {
-  const groups = useLocalizedNav(isPlatformAdmin);
+  const groups = useLocalizedNav(isPlatformAdmin, supportOnly, builderOnly);
   // Ignore repeat clicks while a navigation is still in flight (slow RSC).
   const pendingHref = useRef<string | null>(null);
 
@@ -347,10 +482,8 @@ function NavLinks({
 
 export function AdminShell({
   children,
-  serverSession = null,
 }: {
   children: React.ReactNode;
-  serverSession?: Session | null;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -358,18 +491,24 @@ export function AdminShell({
   const tNav = useTranslations("nav");
   const tCommon = useTranslations("common");
   const { getAccessToken, isLoaded, isSignedIn } = useAgentOsToken();
-  const { data: clientSession, status } = useSession();
-  const session = visibleAuthSession(status, clientSession, serverSession);
+  const { data: session, status } = useSession();
   const orgId = (session as { orgId?: string } | null)?.orgId;
-  const allowDevBypass = process.env.NEXT_PUBLIC_DEV_AUTH === "true";
+  const allowDevBypass = devAuth();
   const { theme, changeTheme } = useSurfaceTheme("admin");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [supportOnly, setSupportOnly] = useState(false);
+  const [builderOnly, setBuilderOnly] = useState(false);
   const [selectedTenantName, setSelectedTenantName] = useState<string | null>(
     null,
   );
   const [workspaceHref, setWorkspaceHref] = useState<string | null>(null);
   const onOnboardingRoute = pathname.startsWith("/admin/onboarding");
+  // Left the setup guide to create something: offer the way back.
+  const [setupReturn, setSetupReturn] = useState<SetupStepKey | null>(null);
+  useEffect(() => {
+    setSetupReturn(onOnboardingRoute ? null : setupReturnStep());
+  }, [onOnboardingRoute, pathname]);
   const mobileNavId = useId();
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -378,7 +517,7 @@ export function AdminShell({
   useEffect(() => {
     if (allowDevBypass) return;
     if (status === "loading") return;
-    if (status === "authenticated" || sessionLooksSignedIn(clientSession)) {
+    if (status === "authenticated" || sessionLooksSignedIn(session)) {
       return;
     }
     if (status !== "unauthenticated") return;
@@ -388,7 +527,7 @@ export function AdminShell({
     );
   }, [
     allowDevBypass,
-    clientSession,
+    session,
     locale,
     pathname,
     router,
@@ -467,7 +606,13 @@ export function AdminShell({
           setWorkspaceHref(`/t/${slug}/chat`);
         }
         if (workspace.can_administer === false) {
-          router.replace(`/t/${workspace.slug}/chat`);
+          if (isBuilderOnly(workspace)) {
+            setBuilderOnly(true);
+          } else if (isSupportOnly(workspace)) {
+            setSupportOnly(true);
+          } else {
+            router.replace(`/t/${workspace.slug}/chat`);
+          }
         }
       } catch {
         // Ignore — individual pages still surface API errors.
@@ -482,6 +627,13 @@ export function AdminShell({
   useEffect(() => {
     setMobileNavOpen(false);
   }, [pathname]);
+
+  const offDesk =
+    (supportOnly && !pathname.startsWith(SUPPORT_DESK_HREF)) ||
+    (builderOnly && !builderMayOpen(pathname));
+  useEffect(() => {
+    if (offDesk) router.replace(builderOnly ? BUILDER_HOME_HREF : SUPPORT_DESK_HREF);
+  }, [builderOnly, offDesk, router]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -531,7 +683,7 @@ export function AdminShell({
   function leaveTenantWorkspace() {
     clearPlatformTenantSelection();
     setSelectedTenantName(null);
-    router.replace("/admin/platform/tenants");
+    router.replace("/admin/organizations");
   }
 
   return (
@@ -543,6 +695,7 @@ export function AdminShell({
         <div className="flex items-center justify-between gap-6 px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <button
+              hidden={onOnboardingRoute}
               ref={menuButtonRef}
               type="button"
               aria-label="Toggle navigation"
@@ -556,6 +709,27 @@ export function AdminShell({
             <BrandMark subtitle={tNav("brandSubtitle")} />
           </div>
           <div className="flex shrink-0 items-center gap-3">
+            {setupReturn ? (
+              <span className="flex items-center rounded-md border border-teal/30 bg-teal/10 text-xs font-medium text-teal">
+                <Link
+                  href={`/admin/onboarding?step=${setupReturn}`}
+                  className="px-2.5 py-1.5 hover:bg-teal/15"
+                >
+                  ← Back to setup
+                </Link>
+                <button
+                  type="button"
+                  aria-label="Hide the link back to setup"
+                  onClick={() => {
+                    forgetSetupStep();
+                    setSetupReturn(null);
+                  }}
+                  className="border-l border-teal/30 px-2 py-1.5 hover:bg-teal/15"
+                >
+                  ×
+                </button>
+              </span>
+            ) : null}
             {workspaceHref && !onOnboardingRoute ? (
               <Link
                 href={workspaceHref}
@@ -576,8 +750,8 @@ export function AdminShell({
               </button>
             ) : null}
             <ThemeToggle theme={theme} onChange={changeTheme} />
-            <NotificationBell />
-            <AuthControls serverSession={serverSession} />
+            <NotificationBell surface="admin" />
+            <AuthControls />
           </div>
         </div>
       </header>
@@ -600,19 +774,25 @@ export function AdminShell({
               <NavLinks
                 pathname={pathname}
                 isPlatformAdmin={isPlatformAdmin}
+                supportOnly={supportOnly}
+                builderOnly={builderOnly}
                 onNavigate={() => setMobileNavOpen(false)}
               />
             </aside>
           </div>
         ) : null}
-        <aside className="overlay-y-auto hidden min-h-0 w-60 shrink-0 border-r border-line/70 px-3 py-6 lg:block">
-          <NavLinks
-            pathname={pathname}
-            isPlatformAdmin={isPlatformAdmin}
-          />
-        </aside>
+        {onOnboardingRoute ? null : (
+          <aside className="overlay-y-auto hidden min-h-0 w-60 shrink-0 border-r border-line/70 px-3 py-6 lg:block">
+            <NavLinks
+              pathname={pathname}
+              isPlatformAdmin={isPlatformAdmin}
+              supportOnly={supportOnly}
+              builderOnly={builderOnly}
+            />
+          </aside>
+        )}
         <main className="overlay-y-auto flex min-h-0 min-w-0 flex-1 flex-col px-5 py-8">
-          {children}
+          {offDesk ? null : children}
         </main>
       </div>
     </div>
